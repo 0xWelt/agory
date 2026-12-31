@@ -1,143 +1,208 @@
-"""Local exchange interface. All money moves through balanced postings."""
+"""Serialized order lifecycle with price-time priority and atomic settlement."""
 
 import re
-from collections import defaultdict
-from typing import TYPE_CHECKING, Self
+from dataclasses import replace
 
-from agory.journal import Journal, milliseconds
-from agory.models import Account, Balance, Bill, ExchangeError, Instrument, Movement, Receipt, fixed
-
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-    from pathlib import Path
-
-ISSUER = '@issuer'
-FEES = '@fees'
+from agory import spot
+from agory.book import Order, Plan, depth, plan, validate_kind
+from agory.ledger import Ledger
+from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
 
 
-def asset_code(code: str) -> str:
-    if not re.fullmatch('[A-Z0-9]{1,16}', code):
-        raise ExchangeError('51000', 'Invalid asset code')
-    return code
-
-
-class Exchange:
-    def __init__(self, path: str | Path = ':memory:', *, clock: Callable[[], int] = milliseconds):
-        self.store = Journal(path, clock)
-
-    @classmethod
-    def open(cls, path: str | Path) -> Self:
-        return cls(path)
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self.close()
-
-    def close(self) -> None:
-        self.store.close()
-
-    def add_spot(
+class Exchange(Ledger):
+    def orders(
         self,
+        owner: str | None = None,
+        symbol: str | None = None,
+        *,
+        active: bool | None = True,
+        limit: int = -1,
+    ) -> list[Order]:
+        return self.store.records(Order, owner=owner, symbol=symbol, active=active, limit=limit)
+
+    def get_order(
+        self, owner: str, order_id: str = '', *, client_id: str = '', symbol: str = ''
+    ) -> Order:
+        order = None
+        if order_id:
+            order = self.store.get(Order, order_id)
+        elif client_id:
+            order = next(
+                (
+                    o
+                    for o in self.orders(owner, symbol or None, active=None)
+                    if o.client_id == client_id
+                ),
+                None,
+            )
+        if not order or order.owner != owner or (symbol and order.symbol != symbol):
+            raise ExchangeError('51603', 'Order does not exist')
+        return order
+
+    def order_book(self, symbol: str, limit: int = 20) -> dict[str, list[tuple[int, int, int]]]:
+        self.instrument(symbol)
+        return depth(self.orders(symbol=symbol), limit)
+
+    def trades(self, symbol: str, *, limit: int = 100, before: int | None = None) -> list[Trade]:
+        return self.store.records(Trade, symbol=symbol, limit=limit, before=before)
+
+    def fills(
+        self, owner: str, symbol: str | None = None, *, limit: int = 100, before: int | None = None
+    ) -> list[Fill]:
+        return self.store.records(Fill, owner=owner, symbol=symbol, limit=limit, before=before)
+
+    def _save(self, order: Order) -> None:
+        self.store.put(order.id, order, owner=order.owner, symbol=order.symbol, active=order.active)
+
+    def _cancel(self, order: Order, reason: str) -> None:
+        if not order.active:
+            raise ExchangeError('51401', 'Order already completed')
+        canceled = spot.release(self, self.instrument(order.symbol), order)
+        self._save(replace(canceled, state='canceled', reason=reason, updated=self.store.clock()))
+
+    def cancel_order(self, owner: str, order_id: str, *, command_id: str | None = None) -> Receipt:
+        def cancel() -> str:
+            self.account(owner)
+            self._cancel(self.get_order(owner, order_id), 'user')
+            return order_id
+
+        return self.store.execute(owner, command_id, ['cancel', order_id], cancel)
+
+    def _record_fill(
+        self, previous: Order, paid: Order, trade: Trade, *, maker: bool, partial: bool = False
+    ) -> Order:
+        filled = paid.filled + trade.size
+        order = replace(
+            paid,
+            updated=trade.time,
+            filled=filled,
+            value=paid.value + multiply(trade.price, trade.size),
+            state='filled' if filled == paid.size and not partial else 'partially_filled',
+        )
+        self._save(order)
+        fill = Fill(
+            str(self.store.sequence + 1),
+            trade.id,
+            order.id,
+            order.owner,
+            order.symbol,
+            order.side,
+            trade.price,
+            trade.size,
+            trade.time,
+            maker,
+            paid.fee - previous.fee,
+            paid.fee_ccy,
+        )
+        self.store.put(fill.id, fill, owner=order.owner, symbol=order.symbol)
+        return order
+
+    def _execute(self, market: Instrument, taker: Order, matched: Plan) -> None:
+        taker = spot.reserve(self, market, taker, matched)
+        self._save(taker)
+        for action in matched.actions:
+            maker = action.maker
+            if action.cancel_maker:
+                self._cancel(maker, 'self_trade')
+                continue
+            trade = Trade(
+                str(self.store.sequence + 1),
+                market.symbol,
+                self.store.clock(),
+                maker.price,
+                action.size,
+                taker.side,
+            )
+            self.store.put(trade.id, trade, symbol=market.symbol)
+            paid_maker, paid_taker = spot.settle(self, market, maker, taker, trade)
+            self._record_fill(maker, paid_maker, trade, maker=True)
+            taker = self._record_fill(
+                taker, paid_taker, trade, maker=False, partial=bool(matched.cancel_reason)
+            )
+        if matched.cancel_reason and taker.active:
+            self._cancel(taker, matched.cancel_reason)
+        elif not taker.active and taker.held:
+            self._save(spot.release(self, market, taker))
+
+    def _prepare(self, market: Instrument, order: Order) -> tuple[Order, Plan]:
+        validate_kind(order)
+        market.validate(
+            order.price or market.tick, order.size if not order.budget else market.minimum
+        )
+        book = self.orders(symbol=order.symbol)
+        if order.budget:
+            capacity = sum(o.remaining for o in book if o.side != order.side)
+            order = replace(order, size=capacity)
+        matched = plan(order, book, market.lot)
+        if order.budget:
+            if matched.filled < market.minimum:
+                raise ExchangeError('51020', 'Budget too small or book empty')
+            if order.buying and self.balance(order.owner, market.quote).available < order.budget:
+                raise ExchangeError('51008', 'Insufficient balance')
+            # Quote-denominated market orders report sz in quote units and fills in base.
+            order = replace(order, size=matched.filled)
+        return order, matched
+
+    def place_order(
+        self,
+        owner: str,
         symbol: str,
         *,
-        tick_size: str = '0.01',
-        lot_size: str = '0.000001',
-        min_size: str | None = None,
-        maker_fee: str = '0',
-        taker_fee: str = '0',
-    ) -> Instrument:
-        base, _, quote = symbol.partition('-')
-        market = Instrument(
-            symbol,
-            asset_code(base),
-            asset_code(quote),
-            fixed(tick_size),
-            fixed(lot_size),
-            fixed(lot_size if min_size is None else min_size),
-            fixed(maker_fee, zero=True),
-            fixed(taker_fee, zero=True),
-        )
-        with self.store.transaction(write=True):
-            if self.store.get(Instrument, symbol):
-                raise ExchangeError('51000', 'Instrument already exists')
-            self.store.put(symbol, market, symbol=symbol)
-        return market
-
-    def instrument(self, symbol: str) -> Instrument:
-        market = self.store.get(Instrument, symbol)
-        if not market:
-            raise ExchangeError('51001', 'Unknown instrument')
-        return market
-
-    def create_account(self, name: str) -> Account:
-        if not re.fullmatch('[a-zA-Z0-9_-]{1,48}', name):
-            raise ExchangeError('51000', 'Invalid account name')
-        account = Account(name)
-        with self.store.transaction(write=True):
-            if self.store.get(Account, name):
-                raise ExchangeError('51000', 'Account already exists')
-            self.store.put(name, account, owner=name)
-        return account
-
-    def account(self, name: str) -> Account:
-        account = self.store.get(Account, name)
-        if not account or not account.enabled:
-            raise ExchangeError('50120', 'Account unavailable')
-        return account
-
-    def balance(self, owner: str, currency: str) -> Balance:
-        return self.store.get(Balance, f'{owner}:{currency}') or Balance(owner, currency)
-
-    def bills(self, owner: str, *, before: int | None = None, limit: int = 100) -> list[Bill]:
-        return self.store.records(Bill, owner=owner, before=before, limit=limit)
-
-    def credit(
-        self, owner: str, currency: str, amount: str, *, command_id: str | None = None
+        side: str,
+        size: str,
+        price: str | None = None,
+        kind: str = 'limit',
+        target: str = '',
+        client_id: str = '',
+        command_id: str | None = None,
+        stp: str = 'cancel_maker',
+        tag: str = '',
     ) -> Receipt:
-        units = fixed(amount)
-        asset_code(currency)
+        if not re.fullmatch('[a-zA-Z0-9]{0,32}', client_id) or not re.fullmatch(
+            '[a-zA-Z0-9]{0,16}', tag
+        ):
+            raise ExchangeError('51000', 'Invalid client ID or tag')
+        quantity = fixed(size)
+        if kind == 'market':
+            if price or target not in ('', 'base_ccy', 'quote_ccy'):
+                raise ExchangeError('51000', 'Invalid market price or target')
+            target = target or ('quote_ccy' if side == 'buy' else 'base_ccy')
+            px = 0
+        else:
+            if target:
+                raise ExchangeError('51000', 'Target only applies to market orders')
+            px = fixed(price or '')
 
-        def issue() -> str:
+        def place() -> str:
             self.account(owner)
-            self._post(
-                'deposit',
-                str(self.store.sequence + 1),
-                [Movement(ISSUER, currency, -units), Movement(owner, currency, units)],
-            )
-            return ''
-
-        return self.store.execute(owner, command_id, ['credit', currency, units], issue)
-
-    def _post(self, reason: str, reference: str, moves: Sequence[Movement]) -> None:
-        totals: dict[str, int] = defaultdict(int)
-        for m in moves:
-            totals[m.currency] += m.available + m.frozen
-        if any(totals.values()):
-            raise RuntimeError('Unbalanced posting')
-        now = self.store.clock()
-        for m in moves:
-            if not m.available and not m.frozen:
-                continue
-            previous = self.balance(m.owner, m.currency)
-            updated = Balance(
-                m.owner, m.currency, previous.available + m.available, previous.frozen + m.frozen
-            )
-            if updated.frozen < 0 or (updated.available < 0 and m.owner != ISSUER):
-                raise ExchangeError('51008', 'Insufficient balance')
-            self.store.put(f'{m.owner}:{m.currency}', updated, owner=m.owner)
-            bill = Bill(
-                str(self.store.sequence + 1),
+            market = self.instrument(symbol)
+            if client_id and any(o.client_id == client_id for o in self.orders(owner)):
+                raise ExchangeError('51016', 'Client ID already in use')
+            seq = self.store.sequence + 1
+            now = self.store.clock()
+            order = Order(
+                str(seq),
+                owner,
+                symbol,
+                side,
+                px,
+                quantity,
+                seq,
                 now,
-                reason,
-                reference,
-                m.owner,
-                m.currency,
-                m.available,
-                m.frozen,
-                updated.available,
-                updated.frozen,
+                now,
+                kind,
+                client_id,
+                stp,
+                budget=quantity if target == 'quote_ccy' else 0,
+                tag=tag,
             )
-            self.store.put(bill.id, bill, owner=m.owner)
+            order, matched = self._prepare(market, order)
+            self._execute(market, order, matched)
+            return order.id
+
+        return self.store.execute(
+            owner,
+            command_id,
+            ['place', symbol, side, quantity, px, kind, target, client_id, stp, tag],
+            place,
+        )

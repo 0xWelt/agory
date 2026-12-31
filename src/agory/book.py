@@ -31,6 +31,8 @@ class Order:
     reason: str = ''
     budget: int = 0
     tag: str = ''
+    fee: int = 0
+    fee_ccy: str = ''
 
     @property
     def active(self) -> bool:
@@ -80,10 +82,18 @@ def validate_kind(taker: Order) -> None:
         raise ExchangeError('51000', 'Invalid self-trade prevention mode')
 
 
+def crosses(taker: Order, maker: Order) -> bool:
+    if maker.symbol != taker.symbol or not maker.active or maker.side == taker.side:
+        return False
+    if taker.kind == 'market':
+        return True
+    return maker.price <= taker.price if taker.buying else maker.price >= taker.price
+
+
 def plan(taker: Order, book: Iterable[Order], lot: int) -> Plan:
     """Plan all effects up front so failed FOK and post-only cannot mutate the book."""
     validate_kind(taker)
-    makers = [o for o in book if o.symbol == taker.symbol and o.active and o.side != taker.side]
+    makers = [o for o in book if crosses(taker, o)]
     makers.sort(key=lambda o: (o.price if taker.buying else -o.price, o.priority))
     actions: list[Match] = []
     left = taker.remaining
@@ -92,17 +102,13 @@ def plan(taker: Order, book: Iterable[Order], lot: int) -> Plan:
     for maker in makers:
         if left <= 0:
             break
-        if taker.kind != 'market' and (
-            maker.price > taker.price if taker.buying else maker.price < taker.price
-        ):
-            break
         if taker.kind == 'post_only':
             return Plan((), 'post_only')
         size = min(left, maker.remaining)
         if taker.budget:
             size = min(size, budget * UNIT // (maker.price * lot) * lot)
             if not size:
-                break
+                return Plan(tuple(actions))
         if maker.owner == taker.owner:
             if taker.stp != 'cancel_taker':
                 actions.append(Match(maker, 0))
@@ -114,9 +120,11 @@ def plan(taker: Order, book: Iterable[Order], lot: int) -> Plan:
         left -= size
         if taker.budget:
             budget -= multiply(maker.price, size)
+            if budget < multiply(maker.price, lot):
+                return Plan(tuple(actions))
     if left and taker.kind == 'fok':
         return Plan((), 'fok')
-    if left and taker.kind in ('ioc', 'market') and not reason:
+    if (left or budget) and taker.kind in ('ioc', 'market') and not reason:
         reason = 'unfilled'
     return Plan(tuple(actions), reason)
 
