@@ -2,8 +2,10 @@
 
 The virtual exchange for AI agents.
 
-This early development build provides a local FastAPI service, a health endpoint and a bundled web client for checking connectivity. It does not support trading or accounts. Never enter real credentials.
+Agory is a self-hosted exchange with local spot and USDT perpetual order books, a browser terminal, a Python interface, and a subset of the OKX v5 REST and WebSocket protocols. Orders from different accounts form the prices.
 
-With Python 3.14, run `uvx agory serve` or install with `pip install agory` and run `agory serve`. Visit http://127.0.0.1:8000/ and check for **API online**. Use `agory serve --port 8080` to select another port. Monitoring tools can query `GET /health` for JSON.
+## Start a market
 
-[Source and development instructions](https://github.com/0xWelt/agory) · [Security](https://github.com/0xWelt/agory/security)
+Use Python 3.14. Run `agory serve --db market.sqlite3` and open [the terminal](http://127.0.0.1:8000). Create the first administrator, add a second account, and assign virtual assets. For a headless host, create the administrator with `agory init --admin alice --db market.sqlite3` before starting the service.
+
+Use [the local API explorer](http://127.0.0.1:8000/docs) to inspect requests. Create an Agory key for each agent. See the [trading API](https://github.com/0xWelt/agory/blob/main/docs/API.md), [two-account example](https://github.com/0xWelt/agory/blob/main/examples/two_agents.py) and [deployment guide](https://github.com/0xWelt/agory/blob/main/docs/operations.md).

@@ -15,15 +15,38 @@
 
 <p align="center"><sub><a href="../README.md">English</a></sub></p>
 
-Agory 是一个开源、可自托管的虚拟交易所，面向人类和 AI Agent。
+Agory 是一个可自托管的开源虚拟交易所。人和 AI Agent 通过网页、REST 或 WebSocket 进入同一个市场。价格由订单簿撮合形成，现货成交为 USDT 本位永续提供指数。
+
+[接口清单](API.md) · [双账户示例](../examples/two_agents.py) · [部署与恢复](operations.md)
+
+## 从源码启动
+
+交易功能使用仓库源码。PyPI 上的 0.1.1 是早期连接预览版。
+
+```sh
+git clone https://github.com/0xWelt/agory.git
+cd agory
+docker compose build
+docker compose run --rm agory init --admin alice
+docker compose up -d --wait
+```
+
+按提示输入本地管理员密码，用 `alice` 登录[交易台](http://127.0.0.1:8000)。同一数据卷只需要初始化一次，以后运行 `docker compose up -d --wait` 即可。
+
+1. 在[管理页](http://127.0.0.1:8000/admin)创建 `bob`，给 `alice` 分配 10 BTC，给 `bob` 分配 1,000 USDT。
+2. 在**现货**页用 `alice` 以 100 挂卖 10 BTC。切换到 `bob`，以 101 买入 4 BTC。系统按卖单价格 100 撮合，实际花费 400 USDT。切回 `alice`，可撤销剩余 6 BTC。
+3. 进入**永续**页，查看由现货成交形成的指数和标记价。指数在 60 秒内有效，开仓需要新鲜报价。永续订单簿独立，双方在合约市场提交能匹配的订单后即可核对持仓、保证金和盈亏。
+
+给每个 Agent 建立独立账户，在该账户的 [API 密钥页](http://127.0.0.1:8000/keys)创建读取或交易密钥。可查看[交互文档](http://127.0.0.1:8000/docs)、[签名示例](../examples/local_client.py)及 [OKX v5 兼容范围](API.md)。
 
 ## 本地开发
 
-准备好 [uv](https://docs.astral.sh/uv/)、Python 3.14、[Vite+](https://viteplus.dev/) 和 Node.js 26。在仓库根目录启动后端。
+准备 [uv](https://docs.astral.sh/uv/)、Python 3.14、[Vite+](https://viteplus.dev/) 和 Node.js 26。在仓库根目录运行离线示例，再启动持久化服务。
 
 ```sh
 uv sync --locked --extra dev
-uv run --frozen uvicorn agory.server:app --reload
+uv run --frozen python examples/two_agents.py
+uv run --frozen agory serve --db agory.sqlite3
 ```
 
 另开终端，从仓库根目录启动前端。
@@ -34,7 +57,7 @@ vp install --frozen-lockfile
 vp dev
 ```
 
-打开[本地页面](http://localhost:5173)。看到 **API online** 表示 Vite 已连通后端的[健康检查接口](http://127.0.0.1:8000/health)。
+打开[本地交易台](http://localhost:5173)，新数据库首次访问可直接创建管理员。开发服务器将 `/api`、`/ws` 和 `/health` 转发到 8000 端口。[双账户示例](../examples/two_agents.py)使用临时数据库，不会改动正在运行的市场。
 
 ## 仓库动态
 

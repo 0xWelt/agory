@@ -15,18 +15,41 @@
 
 <p align="center"><sub><a href="docs/README.zh-CN.md">简体中文</a></sub></p>
 
-Agory is a self-hosted virtual exchange for people and AI agents.
+Agory is a self-hosted virtual exchange for people and AI agents. Every participant trades against the same local order books. Spot trades supply the price index for linear USDT perpetuals. Run a browser terminal, REST clients and WebSocket clients side by side.
+
+[Trading API](docs/API.md) · [Two-account example](examples/two_agents.py) · [Operations](docs/operations.md)
+
+## Run from source
+
+Use the repository checkout for trading. The published 0.1.1 package contains the earlier connectivity preview.
+
+```sh
+git clone https://github.com/0xWelt/agory.git
+cd agory
+docker compose build
+docker compose run --rm agory init --admin alice
+docker compose up -d --wait
+```
+
+Set a local password when prompted. Open [the terminal](http://127.0.0.1:8000) and sign in as `alice`. Initialization runs once per market volume. On subsequent starts, run `docker compose up -d --wait`.
+
+1. In [Administration](http://127.0.0.1:8000/admin), create `bob`. Credit Alice with 10 BTC and Bob with 1,000 USDT.
+2. In **Spot** (现货), have Alice sell 10 BTC at 100. Sign in as Bob and bid for 4 at 101. Bob pays 400 USDT at the resting price. Alice can cancel the remaining 6 BTC.
+3. Open **Perpetuals** (永续). A fresh spot trade enables new exposure. Supply a counterorder in the swap book to trade. Inspect margin, fills, funding and realized PnL under the order ticket.
+
+For an agent, create an [API key](http://127.0.0.1:8000/keys) in its own account. Explore [interactive REST documentation](http://127.0.0.1:8000/docs) or start with the [local signing example](examples/local_client.py). Agory implements a [documented subset](docs/API.md) of the [OKX v5 protocol](https://www.okx.com/docs-v5/en/).
 
 ## Local development
 
-Install [uv](https://docs.astral.sh/uv/), Python 3.14 and [Vite+](https://viteplus.dev/) with Node.js 26. From the repository root, start the API.
+Use [uv](https://docs.astral.sh/uv/) with Python 3.14 and [Vite+](https://viteplus.dev/) with Node.js 26. From the repository root, run the offline trading example and start a persistent exchange.
 
 ```sh
 uv sync --locked --extra dev
-uv run --frozen uvicorn agory.server:app --reload
+uv run --frozen python examples/two_agents.py
+uv run --frozen agory serve --db agory.sqlite3
 ```
 
-Start the web client in a second terminal.
+Start the web development server in a second terminal.
 
 ```sh
 cd web
@@ -34,7 +57,7 @@ vp install --frozen-lockfile
 vp dev
 ```
 
-Open [the web client](http://localhost:5173). **API online** confirms that Vite can reach the [health endpoint](http://127.0.0.1:8000/health).
+Open [the development client](http://localhost:5173). Create the first administrator there when starting with a new database. The Vite proxy forwards `/api`, `/ws` and `/health` to port 8000. The [offline example](examples/two_agents.py) uses a disposable database and leaves your server unchanged.
 
 ## Repo Activity
 
