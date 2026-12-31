@@ -141,6 +141,8 @@ class Exchange(Ledger):
             value=paid.value + multiply(trade.price, trade.size),
             state='filled' if filled == paid.size and not partial else 'partially_filled',
         )
+        if not order.active and order.held:
+            order = spot.release(self, self.instrument(order.symbol), order)
         self._save(order)
         fill = Fill(
             str(self.store.sequence + 1),
@@ -183,8 +185,6 @@ class Exchange(Ledger):
             )
         if matched.cancel_reason and taker.active:
             self._cancel(taker, matched.cancel_reason)
-        elif not taker.active and taker.held:
-            self._save(spot.release(self, market, taker))
 
     def _prepare(self, market: Instrument, order: Order) -> tuple[Order, Plan]:
         validate_kind(order)
