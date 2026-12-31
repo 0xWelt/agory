@@ -1,0 +1,143 @@
+"""Local exchange interface. All money moves through balanced postings."""
+
+import re
+from collections import defaultdict
+from typing import TYPE_CHECKING, Self
+
+from agory.journal import Journal, milliseconds
+from agory.models import Account, Balance, Bill, ExchangeError, Instrument, Movement, Receipt, fixed
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from pathlib import Path
+
+ISSUER = '@issuer'
+FEES = '@fees'
+
+
+def asset_code(code: str) -> str:
+    if not re.fullmatch('[A-Z0-9]{1,16}', code):
+        raise ExchangeError('51000', 'Invalid asset code')
+    return code
+
+
+class Exchange:
+    def __init__(self, path: str | Path = ':memory:', *, clock: Callable[[], int] = milliseconds):
+        self.store = Journal(path, clock)
+
+    @classmethod
+    def open(cls, path: str | Path) -> Self:
+        return cls(path)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.store.close()
+
+    def add_spot(
+        self,
+        symbol: str,
+        *,
+        tick_size: str = '0.01',
+        lot_size: str = '0.000001',
+        min_size: str | None = None,
+        maker_fee: str = '0',
+        taker_fee: str = '0',
+    ) -> Instrument:
+        base, _, quote = symbol.partition('-')
+        market = Instrument(
+            symbol,
+            asset_code(base),
+            asset_code(quote),
+            fixed(tick_size),
+            fixed(lot_size),
+            fixed(lot_size if min_size is None else min_size),
+            fixed(maker_fee, zero=True),
+            fixed(taker_fee, zero=True),
+        )
+        with self.store.transaction(write=True):
+            if self.store.get(Instrument, symbol):
+                raise ExchangeError('51000', 'Instrument already exists')
+            self.store.put(symbol, market, symbol=symbol)
+        return market
+
+    def instrument(self, symbol: str) -> Instrument:
+        market = self.store.get(Instrument, symbol)
+        if not market:
+            raise ExchangeError('51001', 'Unknown instrument')
+        return market
+
+    def create_account(self, name: str) -> Account:
+        if not re.fullmatch('[a-zA-Z0-9_-]{1,48}', name):
+            raise ExchangeError('51000', 'Invalid account name')
+        account = Account(name)
+        with self.store.transaction(write=True):
+            if self.store.get(Account, name):
+                raise ExchangeError('51000', 'Account already exists')
+            self.store.put(name, account, owner=name)
+        return account
+
+    def account(self, name: str) -> Account:
+        account = self.store.get(Account, name)
+        if not account or not account.enabled:
+            raise ExchangeError('50120', 'Account unavailable')
+        return account
+
+    def balance(self, owner: str, currency: str) -> Balance:
+        return self.store.get(Balance, f'{owner}:{currency}') or Balance(owner, currency)
+
+    def bills(self, owner: str, *, before: int | None = None, limit: int = 100) -> list[Bill]:
+        return self.store.records(Bill, owner=owner, before=before, limit=limit)
+
+    def credit(
+        self, owner: str, currency: str, amount: str, *, command_id: str | None = None
+    ) -> Receipt:
+        units = fixed(amount)
+        asset_code(currency)
+
+        def issue() -> str:
+            self.account(owner)
+            self._post(
+                'deposit',
+                str(self.store.sequence + 1),
+                [Movement(ISSUER, currency, -units), Movement(owner, currency, units)],
+            )
+            return ''
+
+        return self.store.execute(owner, command_id, ['credit', currency, units], issue)
+
+    def _post(self, reason: str, reference: str, moves: Sequence[Movement]) -> None:
+        totals: dict[str, int] = defaultdict(int)
+        for m in moves:
+            totals[m.currency] += m.available + m.frozen
+        if any(totals.values()):
+            raise RuntimeError('Unbalanced posting')
+        now = self.store.clock()
+        for m in moves:
+            if not m.available and not m.frozen:
+                continue
+            previous = self.balance(m.owner, m.currency)
+            updated = Balance(
+                m.owner, m.currency, previous.available + m.available, previous.frozen + m.frozen
+            )
+            if updated.frozen < 0 or (updated.available < 0 and m.owner != ISSUER):
+                raise ExchangeError('51008', 'Insufficient balance')
+            self.store.put(f'{m.owner}:{m.currency}', updated, owner=m.owner)
+            bill = Bill(
+                str(self.store.sequence + 1),
+                now,
+                reason,
+                reference,
+                m.owner,
+                m.currency,
+                m.available,
+                m.frozen,
+                updated.available,
+                updated.frozen,
+            )
+            self.store.put(bill.id, bill, owner=m.owner)
