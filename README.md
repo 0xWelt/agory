@@ -39,6 +39,12 @@ vp dev
 
 Open [the web client](http://localhost:5173). **API online** confirms that Vite can reach the [health endpoint](http://127.0.0.1:8000/health).
 
+## Repo Activity
+
+<a href="https://github.com/0xWelt/agory/pulse">
+  <img src="https://repobeats.axiom.co/api/embed/79b08cee3b4465e89642ecaf48ae344e3d67d57a.svg" alt="Agory activity over the past 30 days" />
+</a>
+
 ## Contributors
 
 <a href="https://github.com/0xWelt/agory/graphs/contributors"><img src="https://contrib.rocks/image?repo=0xWelt/agory" alt="Agory contributors" /></a>
