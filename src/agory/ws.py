@@ -17,7 +17,7 @@ from agory.models import Balance, ExchangeError, Fill
 from agory.private import MAX_BODY, decode, expiry, throttle
 from agory.sessions import COOKIE, same_origin
 from agory.streams import Frame, MarketCursor, market_update
-from agory.trading import PRIVATE_POST, TRADE, _order_details, account_row, fill_row, trade_request
+from agory.trading import ORDER_POST, TRADE, _order_details, account_row, fill_row, trade_request
 
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from agory import Exchange
     from agory.identity import Identity, Principal
 
-OPS = {path.removeprefix(TRADE): path for path in PRIVATE_POST}
+OPS = {path.removeprefix(TRADE): path for path in ORDER_POST}
 
 
 def invalid() -> ExchangeError:

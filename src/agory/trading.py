@@ -1,11 +1,13 @@
-"""Owner-scoped OKX cash trading translations shared by HTTP and WebSocket."""
+"""Owner-scoped OKX spot and swap trading translations shared by HTTP and WebSocket."""
 
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
+from agory import swap_account
 from agory.ledger import asset_code
 from agory.market import inst_id_code, inst_type
 from agory.models import UNIT, Balance, ExchangeError, Instrument, fixed, fmt
+from agory.swap import CCY, free_collateral
 
 
 if TYPE_CHECKING:
@@ -18,20 +20,26 @@ if TYPE_CHECKING:
 type Row = dict[str, Any]
 TRADE = '/api/v5/trade/'
 ACCOUNT = '/api/v5/account/'
-PRIVATE_GET = tuple(
-    TRADE + n
-    for n in (
-        'order',
-        'orders-pending',
-        'orders-history',
-        'orders-history-archive',
-        'fills',
-        'fills-history',
+PRIVATE_GET = (
+    swap_account.READ
+    + (ACCOUNT + 'bills-archive',)
+    + tuple(
+        TRADE + n
+        for n in (
+            'order',
+            'orders-pending',
+            'orders-history',
+            'orders-history-archive',
+            'fills',
+            'fills-history',
+        )
     )
-) + tuple(
-    ACCOUNT + n for n in ('balance', 'bills', 'trade-fee', 'max-size', 'max-avail-size', 'config')
+    + tuple(
+        ACCOUNT + n
+        for n in ('balance', 'bills', 'trade-fee', 'max-size', 'max-avail-size', 'config')
+    )
 )
-PRIVATE_POST = tuple(
+ORDER_POST = tuple(
     TRADE + n
     for n in (
         'order',
@@ -42,9 +50,23 @@ PRIVATE_POST = tuple(
         'amend-batch-orders',
     )
 )
+PRIVATE_POST = ORDER_POST + swap_account.WRITE
 SYMBOL = {'instId', 'instIdCode'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
-PLACE = SYMBOL | {'tdMode', 'side', 'ordType', 'sz', 'px', 'tgtCcy', 'clOrdId', 'tag', 'stpMode'}
+PLACE = SYMBOL | {
+    'tdMode',
+    'side',
+    'ordType',
+    'sz',
+    'px',
+    'tgtCcy',
+    'clOrdId',
+    'tag',
+    'stpMode',
+    'posSide',
+    'reduceOnly',
+    'ccy',
+}
 AMEND = IDENTITY | {'newSz', 'newPx', 'reqId', 'cxlOnFail'}
 
 
@@ -68,8 +90,8 @@ def _symbol(ex: Exchange, p: Mapping[str, str]) -> str:
         if len(matches) != 1 or ('instId' in p and matches[0] != symbol):
             raise _invalid('Unknown, ambiguous or conflicting instrument code')
         symbol = matches[0]
-    if not symbol or inst_type(symbol) != 'SPOT':
-        raise _invalid('Expected SPOT instrument')
+    if not symbol:
+        raise _invalid('Expected instrument')
     ex.instrument(symbol)
     return symbol
 
@@ -78,9 +100,9 @@ def _lookup(ex: Exchange, owner: str, symbol: str, p: Mapping[str, str]) -> Orde
     oid, client = p.get('ordId', ''), p.get('clOrdId', '')
     if not (oid or client):
         raise _invalid('Missing order identifier')
-    for order in ex.orders(owner, symbol, active=None):
-        if (not oid or oid == order.id) and (not client or client == order.client_id):
-            return order
+    order = ex.get_order(owner, oid, client_id=client, symbol=symbol)
+    if not client or order.client_id == client:
+        return order
     raise ExchangeError('51603', 'Order does not exist')
 
 
@@ -93,14 +115,30 @@ def _params(item: object, action: str) -> dict[str, str]:
         value = raw
         if key == 'instIdCode' and isinstance(value, int) and not isinstance(value, bool):
             value = str(value)
-        if key == 'cxlOnFail' and isinstance(value, bool):
+        if key in ('cxlOnFail', 'reduceOnly') and isinstance(value, bool):
             value = 'true' if value else 'false'
         if not isinstance(value, str):
             raise _invalid('Expected string parameter')
         p[key] = value
     if p.get('cxlOnFail', 'false') not in ('true', 'false'):
         raise _invalid('Invalid cxlOnFail')
+    if p.get('reduceOnly', 'false') not in ('true', 'false'):
+        raise _invalid('Invalid reduceOnly')
     return p
+
+
+def _check_mode(symbol: str, p: Mapping[str, str]) -> None:
+    if inst_type(symbol) == 'SWAP':
+        if (
+            p.get('tdMode') not in ('cross', 'isolated')
+            or p.get('ccy', CCY) != CCY
+            or 'tgtCcy' in p
+        ):
+            raise _invalid('Expected a USDT swap in cross or isolated mode')
+        if p.get('posSide', 'net') != 'net' and p.get('reduceOnly') == 'true':
+            raise _invalid('Use side and posSide for hedge orders')
+    elif p.get('tdMode') != 'cash' or {'ccy', 'posSide', 'reduceOnly'} & p.keys():
+        raise _invalid('Expected cash trading mode')
 
 
 def _execute(ex: Exchange, owner: str, action: str, item: object, token: str | None) -> Row:
@@ -113,8 +151,7 @@ def _execute(ex: Exchange, owner: str, action: str, item: object, token: str | N
         p = _params(item, action)
         symbol = _symbol(ex, p)
         if action == 'order':
-            if p.get('tdMode') != 'cash':
-                raise _invalid('Expected cash trading mode')
+            _check_mode(symbol, p)
             receipt = ex.place_order(
                 owner,
                 symbol,
@@ -126,6 +163,9 @@ def _execute(ex: Exchange, owner: str, action: str, item: object, token: str | N
                 client_id=p.get('clOrdId', ''),
                 tag=p.get('tag', ''),
                 stp=p.get('stpMode', 'cancel_maker'),
+                mode=p['tdMode'],
+                pos_side=p.get('posSide', 'net'),
+                reduce_only=p.get('reduceOnly') == 'true',
                 command_id=token,
             )
             row.update(ordId=receipt.order_id, tag=p.get('tag', ''))
@@ -164,6 +204,11 @@ def trade_request(
         return {'code': '51000', 'msg': 'Expected 1 to 20 orders', 'data': []}
     if command_id is not None and not 1 <= len(command_id) <= 128:
         return {'code': '51000', 'msg': 'Invalid command identifier', 'data': []}
+    if path in swap_account.WRITE:
+        token = (
+            sha256(f'single:{command_id}'.encode()).hexdigest() if command_id is not None else None
+        )
+        return swap_account.change_account(ex, owner, path, body, token)
     action = path.removeprefix(TRADE).replace('batch-orders', 'order')
     rows = []
     for i, item in enumerate(items):
@@ -209,7 +254,7 @@ def _order_details(order: Order, latest: Fill | None) -> Row:
         'ordId': order.id,
         'clOrdId': order.client_id,
         'tag': order.tag,
-        'tdMode': 'cash',
+        'tdMode': order.mode,
         'side': order.side,
         'ordType': order.kind,
         'px': fmt(order.price) if order.price else '',
@@ -220,12 +265,14 @@ def _order_details(order: Order, latest: Fill | None) -> Row:
         'cTime': str(order.created),
         'uTime': str(order.updated),
         'stpMode': order.stp,
-        'tgtCcy': ('quote_ccy' if order.budget else 'base_ccy') if order.kind == 'market' else '',
+        'tgtCcy': ('quote_ccy' if order.budget else 'base_ccy')
+        if order.kind == 'market' and order.mode == 'cash'
+        else '',
         'fee': fmt(-order.fee),
         'feeCcy': order.fee_ccy,
         'rebate': '0',
         'rebateCcy': '',
-        'pnl': '0',
+        'pnl': fmt(order.pnl),
         'reqId': order.request_id,
         'amendResult': order.amend_result,
         'tradeId': '',
@@ -236,10 +283,11 @@ def _order_details(order: Order, latest: Fill | None) -> Row:
         'fillFee': '0',
         'fillFeeCcy': '',
         'fillPnl': '0',
-        'posSide': '',
-        'ccy': '',
-        'lever': '',
-        'reduceOnly': 'false',
+        'posSide': order.pos_side if order.mode != 'cash' else '',
+        'ccy': CCY if order.mode != 'cash' else '',
+        'lever': str(order.leverage) if order.leverage else '',
+        'category': 'full_liquidation' if order.liquidation else 'normal',
+        'reduceOnly': 'true' if order.reduce_only else 'false',
         'attachAlgoOrds': [],
         'cancelSourceReason': order.reason,
     }
@@ -262,7 +310,8 @@ def fill_row(ex: Exchange, fill: Fill) -> Row:
         fee=fmt(-fill.fee),
         feeCcy=fill.fee_ccy,
         ts=str(fill.time),
-        posSide='',
+        posSide=order.pos_side if order.mode != 'cash' else '',
+        tdMode=order.mode,
     )
 
 
@@ -276,22 +325,8 @@ def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
         balances = [ex.balance(owner, asset_code(code)) for code in dict.fromkeys(codes)]
     else:
         balances = ex.store.records(Balance, owner=owner)
-    details = [
-        {
-            'ccy': b.currency,
-            'eq': fmt(b.total),
-            'cashBal': fmt(b.total),
-            'availBal': fmt(b.available),
-            'availEq': fmt(b.available),
-            'frozenBal': fmt(b.frozen),
-            'ordFrozen': fmt(b.frozen),
-            'uTime': now,
-            'eqUsd': '',
-            'upl': '0',
-            'liab': '0',
-        }
-        for b in balances
-    ]
+    positions = ex.positions(owner)
+    details = [swap_account.balance_row(ex, b, now, positions) for b in balances]
     return {'uTime': now, 'totalEq': '', 'adjEq': '', 'ordFroz': '', 'details': details}
 
 
@@ -310,6 +345,7 @@ def _bill(b: Bill, fill: Fill | None, order: Order | None) -> Row:
         'tradeId': fill.trade_id if fill else '',
         'px': fmt(fill.price) if fill else '',
         'sz': fmt(fill.size) if fill else '',
+        'pnl': fmt(fill.pnl) if fill else '',
         'fee': fmt(-fill.fee) if fill and fill.fee_ccy == b.currency else '0',
         'notes': b.reason,
     }
@@ -319,10 +355,41 @@ def _bills(ex: Exchange, owner: str) -> list[Row]:
     fills = {f.trade_id: f for f in ex.fills(owner, limit=-1)}
     orders = {o.id: o for o in ex.orders(owner, active=None)}
     rows = []
+    closes = {c.trade_id for c in ex.position_history(owner, limit=-1)}
+    funding = {entry.id: entry for entry in ex.funding_entries(owner, limit=-1)}
     for bill in ex.bills(owner, limit=-1):
-        fill = fills.get(bill.reference) if bill.reason == 'trade' else None
+        fill = (
+            fills.get(bill.reference)
+            if bill.reason in ('trade', 'swap_trade', 'liquidation')
+            else None
+        )
         order = orders.get(fill.order_id if fill else bill.reference)
-        rows.append(_bill(bill, fill, order))
+        row = _bill(bill, fill, order)
+        if bill.reason == 'funding' and (entry := funding.get(bill.reference)):
+            row.update(
+                instId=entry.symbol,
+                instType='SWAP',
+                type='8',
+                subType='173' if entry.amount < 0 else '174',
+                pnl=fmt(entry.amount),
+                posSide=entry.pos_side,
+                mgnMode=entry.mode,
+                ordId='',
+                sz=fmt(abs(entry.size)),
+            )
+        if order and order.mode != 'cash':
+            row.update(posSide=order.pos_side, mgnMode=order.mode)
+            if fill:
+                if fill.trade_id in closes:
+                    row['subType'] = '6' if order.buying else '5'
+                else:
+                    row['subType'] = '3' if order.buying else '4'
+        if bill.reason in ('adjust_margin', 'leverage', 'margin_loss') and ':' in bill.reference:
+            _, symbol, mode, side = bill.reference.split(':')
+            row.update(instId=symbol, instType='SWAP', mgnMode=mode, posSide=side)
+        if bill.reason == 'liquidation':
+            row.update(type='5')
+        rows.append(row)
     return rows
 
 
@@ -334,6 +401,8 @@ def _number(p: Mapping[str, str], key: str, default: int) -> int:
 
 
 def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[Row]:
+    if name == 'bills-archive':
+        name = 'bills'
     filters = {'instType', 'instId'}
     if name == 'bills':
         filters.update(('ccy', 'type', 'subType'))
@@ -341,7 +410,10 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
         filters.add('ordId')
     else:
         filters.update(('state', 'ordType'))
-    _fields(p, filters | {'after', 'before', 'limit', 'begin', 'end', 'instIdCode'})
+    family = p.get('instFamily', p.get('uly', ''))
+    _fields(
+        p, filters | {'instFamily', 'uly', 'after', 'before', 'limit', 'begin', 'end', 'instIdCode'}
+    )
     limit = _number(p, 'limit', 100)
     if not 1 <= limit <= 100:
         raise _invalid('Invalid limit')
@@ -352,11 +424,7 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
     if name == 'bills':
         rows = _bills(ex, owner)
     elif name.startswith('fills'):
-        rows = [
-            fill_row(ex, f)
-            for f in ex.fills(owner, symbol, limit=-1)
-            if inst_type(f.symbol) == 'SPOT'
-        ]
+        rows = [fill_row(ex, f) for f in ex.fills(owner, symbol, limit=-1)]
     else:
         key, stamp = 'ordId', 'cTime'
         latest = {}
@@ -365,7 +433,6 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
         rows = [
             _order_details(o, latest.get(o.id))
             for o in ex.orders(owner, symbol, active=name == 'orders-pending')
-            if inst_type(o.symbol) == 'SPOT'
         ]
     return sorted(
         (
@@ -374,6 +441,7 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
             if before < int(row[key]) < after
             and begin <= int(row[stamp]) <= end
             and (not symbol or row['instId'] == symbol)
+            and (not family or row['instId'] == family + '-SWAP')
             and all(row[k] in p[k].split(',') for k in filters & p.keys())
         ),
         key=lambda r: int(r[key]),
@@ -382,12 +450,15 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
 
 
 def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> Row:
+    m = ex.instrument(_symbol(ex, p))
+    if m.swap:
+        _fields(p, SYMBOL | {'tdMode', 'ccy', 'px', 'leverage'})
+        return swap_account.swap_sizes(ex, owner, m, name, p)
     _fields(p, SYMBOL | {'tdMode'} | ({'px'} if name == 'max-size' else set()))
     if p.get('tdMode') != 'cash':
         raise _invalid('Expected cash trading mode')
-    m = ex.instrument(_symbol(ex, p))
-    buy = ex.balance(owner, m.quote).available
-    sell = ex.balance(owner, m.base).available
+    buy = free_collateral(ex, owner) if m.quote == CCY else ex.balance(owner, m.quote).available
+    sell = free_collateral(ex, owner) if m.base == CCY else ex.balance(owner, m.base).available
     if name == 'max-avail-size':
         return {'instId': m.symbol, 'availBuy': fmt(buy), 'availSell': fmt(sell)}
     if 'px' in p:
@@ -407,13 +478,17 @@ def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> Row:
 
 
 def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
-    _fields(p, SYMBOL | {'instType'})
-    if p.get('instType') != 'SPOT':
-        raise _invalid('Expected SPOT')
+    _fields(p, SYMBOL | {'instType', 'instFamily', 'uly'})
+    if p.get('instType') not in ('SPOT', 'SWAP'):
+        raise _invalid('Expected SPOT or SWAP')
+    family = p.get('instFamily', p.get('uly', ''))
     markets = [ex.instrument(_symbol(ex, p))] if SYMBOL & p.keys() else ex.store.records(Instrument)
     return [
         {
-            'instType': 'SPOT',
+            'instType': inst_type(m.symbol),
+            'instFamily': m.symbol.removesuffix('-SWAP') if m.swap else '',
+            'makerU': fmt(-m.maker) if m.swap else '',
+            'takerU': fmt(-m.taker) if m.swap else '',
             'instId': m.symbol,
             'maker': fmt(-m.maker),
             'taker': fmt(-m.taker),
@@ -421,7 +496,7 @@ def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
             'level': '',
         }
         for m in markets
-        if inst_type(m.symbol) == 'SPOT'
+        if inst_type(m.symbol) == p['instType'] and (not family or m.symbol == family + '-SWAP')
     ]
 
 
@@ -430,10 +505,16 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
     ex.account(owner)
     if path not in PRIVATE_GET:
         raise ExchangeError('50115', 'Unknown private endpoint')
-    if params.get('instType', 'SPOT') != 'SPOT' or not all(
+    if params.get('instType', 'SPOT') not in ('SPOT', 'SWAP') or not all(
         isinstance(v, str) for v in params.values()
     ):
-        raise _invalid('Expected SPOT query')
+        raise _invalid('Expected SPOT or SWAP query')
+    if path in swap_account.READ:
+        return swap_account.account_data(ex, owner, path, params)
+    return _query(ex, owner, path, params)
+
+
+def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> list[Row]:
     name = path.rsplit('/', 1)[1]
     if name == 'order':
         _fields(params, IDENTITY)
@@ -447,8 +528,8 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
             {
                 'uid': owner,
                 'mainUid': owner,
-                'acctLv': '1',
-                'posMode': 'net_mode',
+                'acctLv': '2',
+                'posMode': ex.position_mode(owner),
                 'stpMode': 'cancel_maker',
                 'autoLoan': False,
             }

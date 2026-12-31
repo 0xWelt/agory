@@ -121,7 +121,13 @@ class Ledger:
             raise RuntimeError('Unbalanced posting')
         now = self.store.clock()
         for m in moves:
-            if not m.available and not m.frozen:
+            # Converting a fully reserved swap order to margin may have no
+            # net wallet delta. Retain the trade reference for reconciliation.
+            if (
+                not m.available
+                and not m.frozen
+                and (reason not in ('swap_trade', 'liquidation') or m.owner.startswith('@'))
+            ):
                 continue
             previous = self.balance(m.owner, m.currency)
             updated = Balance(

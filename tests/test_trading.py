@@ -26,8 +26,8 @@ REF = {'instId': PAIR, 'clOrdId': 'abc'}
 def test_order_lifecycle_and_ownership():
     with Exchange(clock=lambda: 1234) as ex:
         setup(ex, fees=True)
-        assert len(PRIVATE_GET) == 12
-        assert len(PRIVATE_POST) == 6
+        assert len(PRIVATE_GET) == 18
+        assert len(PRIVATE_POST) == 10
         placed = trade_request(ex, 'A', T + 'order', SELL, command_id='place')
         assert placed['code'] == '0'
         assert trade_request(ex, 'A', T + 'order', SELL, command_id='place') == placed

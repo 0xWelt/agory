@@ -40,6 +40,7 @@ class Order:
     reduce_only: bool = False
     pnl: int = 0
     liquidation: bool = False
+    leverage: int = 0
 
     @property
     def active(self) -> bool:
