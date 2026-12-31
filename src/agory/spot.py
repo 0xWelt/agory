@@ -3,6 +3,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from agory import swap
 from agory.ledger import FEES, Ledger
 from agory.models import UNIT, ExchangeError, Movement, multiply
 
@@ -19,6 +20,8 @@ def reserve(ledger: Ledger, market: Instrument, order: Order, plan: Plan) -> Ord
         funds = (order.budget or cost) if order.buying else order.size
     else:
         funds = multiply(order.price, order.remaining) if order.buying else order.remaining
+    if ccy == swap.CCY:
+        swap.check_collateral(ledger, order.owner, funds, require_mark=True)
     ledger._post('reserve', order.id, [Movement(order.owner, ccy, -funds, funds)])
     return replace(order, held=funds)
 
@@ -32,6 +35,13 @@ def release(ledger: Ledger, market: Instrument, order: Order) -> Order:
 def settle(
     ledger: Ledger, market: Instrument, maker: Order, taker: Order, trade: Trade
 ) -> tuple[Order, Order]:
+    if (market.quote if maker.buying else market.base) == swap.CCY:
+        # A resting order can predate a loss. Its hold has already left available.
+        try:
+            swap.check_collateral(ledger, maker.owner, 0, require_mark=True)
+        except ExchangeError as exc:
+            raise swap.InsolventOrderError(maker) from exc
+    swap.observe(ledger, market, maker, taker, trade)
     buy, sell = (maker, taker) if maker.buying else (taker, maker)
     qty = trade.size
     cost = multiply(trade.price, qty)

@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
 ISSUER = '@issuer'
 FEES = '@fees'
+CLEARING = '@clearing'
+INSURANCE = '@insurance'
 
 
 def asset_code(code: str) -> str:
@@ -125,7 +127,9 @@ class Ledger:
             updated = Balance(
                 m.owner, m.currency, previous.available + m.available, previous.frozen + m.frozen
             )
-            if updated.frozen < 0 or (updated.available < 0 and m.owner != ISSUER):
+            if updated.frozen < 0 or (
+                updated.available < 0 and m.owner not in (ISSUER, CLEARING, INSURANCE)
+            ):
                 raise ExchangeError('51008', 'Insufficient balance')
             self.store.put(f'{m.owner}:{m.currency}', updated, owner=m.owner)
             bill = Bill(

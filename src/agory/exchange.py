@@ -3,13 +3,15 @@
 import re
 from dataclasses import replace
 
-from agory import spot
+from agory import spot, swap
 from agory.book import Order, Plan, depth, plan, validate_kind
-from agory.ledger import Ledger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
 
 
-class Exchange(Ledger):
+class Exchange(swap.SwapLedger):
+    def tick(self) -> Receipt:
+        return swap.tick(self)
+
     def orders(
         self,
         owner: str | None = None,
@@ -57,7 +59,8 @@ class Exchange(Ledger):
     def _cancel(self, order: Order, reason: str) -> None:
         if not order.active:
             raise ExchangeError('51401', 'Order already completed')
-        canceled = spot.release(self, self.instrument(order.symbol), order)
+        market = self.instrument(order.symbol)
+        canceled = (swap if market.swap else spot).release(self, market, order)
         self._save(replace(canceled, state='canceled', reason=reason, updated=self.store.clock()))
 
     def cancel_order(self, owner: str, order_id: str, *, command_id: str | None = None) -> Receipt:
@@ -110,10 +113,9 @@ class Exchange(Ledger):
                 if px == current.price and qty <= current.size
                 else self.store.sequence + 1
             )
-            released = spot.release(self, market, updated)
+            released = (swap if market.swap else spot).release(self, market, updated)
             amended = replace(released, price=px, size=qty, priority=priority)
-            order, matched = self._prepare(market, amended)
-            self._execute(market, order, matched)
+            self._submit(market, amended)
             return order_id
 
         def failed() -> None:
@@ -130,6 +132,90 @@ class Exchange(Ledger):
             on_failure=failed,
         )
 
+    def close_position(
+        self,
+        owner: str,
+        symbol: str,
+        mode: str,
+        *,
+        pos_side: str = 'net',
+        auto_cancel: bool = False,
+        client_id: str = '',
+        tag: str = '',
+        command_id: str | None = None,
+    ) -> Receipt:
+        """Close the current leg at market using the position size under the writer lock."""
+
+        def close() -> str:
+            self.account(owner)
+            market = self.instrument(symbol)
+            p = self.store.get(swap.Position, swap.key(owner, symbol, mode, pos_side))
+            if not market.swap or not p or not p.size:
+                raise ExchangeError('51023', 'Position does not exist')
+            if (
+                not re.fullmatch('[a-zA-Z0-9]{0,32}', client_id)
+                or not re.fullmatch('[a-zA-Z0-9]{0,16}', tag)
+                or not isinstance(auto_cancel, bool)
+            ):
+                raise ExchangeError('51000', 'Invalid close parameters')
+            for order in self.orders(owner):
+                if client_id and order.client_id == client_id:
+                    raise ExchangeError('51016', 'Client ID already in use')
+                if (order.symbol, order.mode, order.pos_side) == (
+                    symbol,
+                    mode,
+                    pos_side,
+                ) and swap.closing(p, order):
+                    if not auto_cancel:
+                        raise ExchangeError('51000', 'Cancel closing orders first')
+                    self._cancel(order, 'close_position')
+            seq = self.store.sequence + 1
+            now = self.store.clock()
+            order = Order(
+                str(seq),
+                owner,
+                symbol,
+                'sell' if p.size > 0 else 'buy',
+                0,
+                abs(p.size),
+                seq,
+                now,
+                now,
+                'market',
+                client_id,
+                tag=tag,
+                mode=mode,
+                pos_side=pos_side,
+                reduce_only=True,
+            )
+            self._submit(market, order)
+            return order.id
+
+        return self.store.execute(
+            owner,
+            command_id,
+            ['close_position', symbol, mode, pos_side, auto_cancel, client_id, tag],
+            close,
+        )
+
+    def _submit(self, market: Instrument, order: Order) -> None:
+        # If a resting order lost its collateral, roll back the whole attempted
+        # sweep before replanning, including all previous fills. FOK stays atomic.
+        while True:
+            prepared, matched = self._prepare(market, order)
+            self.store.db.execute('SAVEPOINT sweep')
+            try:
+                self._execute(market, prepared, matched)
+            except swap.InsolventOrderError as error:
+                if error.order_id == order.id:
+                    raise
+                self.store.db.execute('ROLLBACK TO sweep')
+                self._cancel(self.get_order(error.owner, error.order_id), 'insufficient_margin')
+            else:
+                return
+            finally:
+                self.store.db.execute('RELEASE sweep')
+
     def _record_fill(
         self, previous: Order, paid: Order, trade: Trade, *, maker: bool, partial: bool = False
     ) -> Order:
@@ -142,7 +228,8 @@ class Exchange(Ledger):
             state='filled' if filled == paid.size and not partial else 'partially_filled',
         )
         if not order.active and order.held:
-            order = spot.release(self, self.instrument(order.symbol), order)
+            market = self.instrument(order.symbol)
+            order = (swap if market.swap else spot).release(self, market, order)
         self._save(order)
         fill = Fill(
             str(self.store.sequence + 1),
@@ -157,12 +244,14 @@ class Exchange(Ledger):
             maker,
             paid.fee - previous.fee,
             paid.fee_ccy,
+            paid.pnl - previous.pnl,
         )
         self.store.put(fill.id, fill, owner=order.owner, symbol=order.symbol)
         return order
 
     def _execute(self, market: Instrument, taker: Order, matched: Plan) -> None:
-        taker = spot.reserve(self, market, taker, matched)
+        settlement = swap if market.swap else spot
+        taker = settlement.reserve(self, market, taker, matched)
         self._save(taker)
         for action in matched.actions:
             maker = action.maker
@@ -178,7 +267,7 @@ class Exchange(Ledger):
                 taker.side,
             )
             self.store.put(trade.id, trade, symbol=market.symbol)
-            paid_maker, paid_taker = spot.settle(self, market, maker, taker, trade)
+            paid_maker, paid_taker = settlement.settle(self, market, maker, taker, trade)
             self._record_fill(maker, paid_maker, trade, maker=True)
             taker = self._record_fill(
                 taker, paid_taker, trade, maker=False, partial=bool(matched.cancel_reason)
@@ -189,8 +278,11 @@ class Exchange(Ledger):
     def _prepare(self, market: Instrument, order: Order) -> tuple[Order, Plan]:
         validate_kind(order)
         market.validate(
-            order.price or market.tick, order.size if not order.budget else market.minimum
+            order.price or market.tick,
+            order.size if not order.budget and not order.reduce_only else market.minimum,
         )
+        if order.reduce_only and order.size % market.lot:
+            raise ExchangeError('51020', 'Invalid order size')
         book = self.orders(symbol=order.symbol)
         if order.budget:
             capacity = sum(o.remaining for o in book if o.side != order.side)
@@ -219,16 +311,26 @@ class Exchange(Ledger):
         command_id: str | None = None,
         stp: str = 'cancel_maker',
         tag: str = '',
+        mode: str = 'cash',
+        pos_side: str = 'net',
+        reduce_only: bool = False,
     ) -> Receipt:
         if not re.fullmatch('[a-zA-Z0-9]{0,32}', client_id) or not re.fullmatch(
             '[a-zA-Z0-9]{0,16}', tag
         ):
             raise ExchangeError('51000', 'Invalid client ID or tag')
+        derivative = symbol.endswith('-SWAP') and symbol.count('-') == 2
+        if (
+            not isinstance(reduce_only, bool)
+            or (derivative and target)
+            or (not derivative and (mode != 'cash' or pos_side != 'net' or reduce_only))
+        ):
+            raise ExchangeError('51000', 'Invalid order parameters')
         quantity = fixed(size)
         if kind == 'market':
             if price or target not in ('', 'base_ccy', 'quote_ccy'):
                 raise ExchangeError('51000', 'Invalid market price or target')
-            target = target or ('quote_ccy' if side == 'buy' else 'base_ccy')
+            target = target or ('quote_ccy' if side == 'buy' and not derivative else 'base_ccy')
             px = 0
         else:
             if target:
@@ -257,14 +359,17 @@ class Exchange(Ledger):
                 stp,
                 budget=quantity if target == 'quote_ccy' else 0,
                 tag=tag,
+                mode=mode,
+                pos_side=pos_side,
+                reduce_only=reduce_only,
             )
-            order, matched = self._prepare(market, order)
-            self._execute(market, order, matched)
+            self._submit(market, order)
             return order.id
 
         return self.store.execute(
             owner,
             command_id,
-            ['place', symbol, side, quantity, px, kind, target, client_id, stp, tag],
+            ['place', symbol, side, quantity, px, kind, target, client_id, stp, tag]
+            + ([mode, pos_side, reduce_only] if derivative else []),
             place,
         )

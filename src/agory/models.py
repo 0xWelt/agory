@@ -50,6 +50,7 @@ class Instrument:
     maker: int
     taker: int
     enabled: bool = True
+    swap: bool = False
 
     def __post_init__(self) -> None:
         if self.base == self.quote or self.minimum % self.lot:

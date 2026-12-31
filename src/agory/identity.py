@@ -117,6 +117,8 @@ class Identity:
             if not value:
                 if self.ex.orders(user):
                     raise ExchangeError('51000', 'Cancel active orders first')
+                if self.ex.positions(user):
+                    raise ExchangeError('51000', 'Close positions first')
                 self.db.execute('DELETE FROM sessions WHERE owner=?', (user,))
                 self.db.execute('DELETE FROM api_keys WHERE owner=?', (user,))
             self.store.put(user, Account(user, enabled=value), owner=user)
