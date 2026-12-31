@@ -24,7 +24,7 @@ assert subprocess.check_output([cli, '--version'], text=True).strip() == expecte
 with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))
     port = sock.getsockname()[1]
-process = subprocess.Popen([cli, 'serve', '--port', str(port)])  # noqa: S603
+process = subprocess.Popen([cli, 'serve', '--port', str(port), '--db', ':memory:'])  # noqa: S603
 try:
     for _ in range(100):
         try:
