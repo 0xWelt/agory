@@ -75,7 +75,13 @@ class Journal:
             return self.db.execute('SELECT coalesce(max(seq), 0) FROM events').fetchone()[0]
 
     def execute(
-        self, actor: str, token: str | None, request: object, apply: Callable[[], str]
+        self,
+        actor: str,
+        token: str | None,
+        request: object,
+        apply: Callable[[], str],
+        *,
+        on_failure: Callable[[], None] | None = None,
     ) -> Receipt:
         """Persist the outcome of a retryable command alongside all its effects."""
         if token is not None and (not isinstance(token, str) or not 1 <= len(token) <= 128):
@@ -100,6 +106,8 @@ class Journal:
             except ExchangeError as exc:
                 self.db.execute('ROLLBACK TO changes')
                 error, message = exc.code, str(exc)
+                if on_failure is not None:
+                    on_failure()
             self.db.execute('RELEASE changes')
             last = self.sequence
             if token:
