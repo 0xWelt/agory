@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from agory import Exchange, ExchangeError, __version__, private
+from agory import Exchange, ExchangeError, __version__, private, ws
 from agory.identity import Identity
 from agory.market import PUBLIC_PATHS, public_data
 from agory.models import Instrument
@@ -69,6 +69,7 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
     service.add_exception_handler(RequestValidationError, invalid)
     service.include_router(router)
     private.install(service)
+    ws.install(service)
     service.add_api_route('/health', health, include_in_schema=False)
     for url in PUBLIC_PATHS:
         service.add_api_route(
