@@ -1,14 +1,15 @@
 """Browser-only account management. Signed trading keys cannot administer users."""
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
 
 from agory.identity import SESSION_SECONDS, Identity, Principal
-from agory.models import Account, Balance, ExchangeError, fmt
+from agory.models import Account, Balance, ExchangeError, Instrument, fmt
 
 
 if TYPE_CHECKING:
@@ -37,6 +38,23 @@ class Credit(BaseModel):
 class Status(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     user: str
+    enabled: bool
+
+
+class Listing(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, alias_generator=to_camel)
+    inst_type: Literal['SPOT', 'SWAP']
+    inst_id: str
+    tick_sz: str = '0.01'
+    lot_sz: str = '0.000001'
+    min_sz: str | None = None
+    maker_fee: str = '0'
+    taker_fee: str = '0'
+
+
+class ListingStatus(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, alias_generator=to_camel)
+    inst_id: str
     enabled: bool
 
 
@@ -203,6 +221,45 @@ def fund(auth: Auth, body: Credit) -> JSONResponse:
 def set_status(auth: Auth, body: Status) -> JSONResponse:
     auth.enabled(body.user, value=body.enabled)
     return success()
+
+
+def _listing(m: Instrument) -> dict[str, object]:
+    return {
+        'instId': m.symbol,
+        'instType': 'SWAP' if m.swap else 'SPOT',
+        'enabled': m.enabled,
+        'tickSz': fmt(m.tick),
+        'lotSz': fmt(m.lot),
+        'minSz': fmt(m.minimum),
+        'makerFee': fmt(m.maker),
+        'takerFee': fmt(m.taker),
+        'baseCcy': m.base,
+        'quoteCcy': m.quote,
+    }
+
+
+@admin.get('/instruments')
+def instruments(auth: Auth) -> JSONResponse:
+    return success(*(_listing(m) for m in auth.store.records(Instrument)))
+
+
+@admin.post('/instruments')
+def add_instrument(auth: Auth, body: Listing) -> JSONResponse:
+    create = auth.ex.add_swap if body.inst_type == 'SWAP' else auth.ex.add_spot
+    market = create(
+        body.inst_id,
+        tick_size=body.tick_sz,
+        lot_size=body.lot_sz,
+        min_size=body.min_sz,
+        maker_fee=body.maker_fee,
+        taker_fee=body.taker_fee,
+    )
+    return success(_listing(market))
+
+
+@admin.post('/instruments/status')
+def instrument_status(auth: Auth, body: ListingStatus) -> JSONResponse:
+    return success(_listing(auth.ex.set_market_enabled(body.inst_id, enabled=body.enabled)))
 
 
 router.include_router(admin)

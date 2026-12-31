@@ -61,9 +61,8 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
         with Exchange.open(path) as ex:
             if not ex.store.records(Instrument):
                 ex.add_spot('BTC-USDT')
-            if ex.store.get(Instrument, 'BTC-USDT') and not ex.store.get(
-                Instrument, 'BTC-USDT-SWAP'
-            ):
+            spot = ex.store.get(Instrument, 'BTC-USDT')
+            if spot and spot.enabled and not ex.store.get(Instrument, 'BTC-USDT-SWAP'):
                 ex.add_swap('BTC-USDT-SWAP')
             application.state.exchange = ex
             application.state.identity = Identity(ex)

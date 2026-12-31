@@ -286,6 +286,8 @@ class SwapLedger(Ledger):
             swap=True,
         )
         with self.store.transaction(write=True):
+            if not self.instrument(spot.symbol).enabled:
+                raise ExchangeError('51000', 'Resume the spot market first')
             if self.store.get(Instrument, symbol):
                 raise ExchangeError('51000', 'Instrument already exists')
             self.store.put(symbol, market, symbol=symbol)

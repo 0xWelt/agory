@@ -12,6 +12,30 @@ class Exchange(swap.SwapLedger):
     def tick(self) -> Receipt:
         return swap.tick(self)
 
+    def set_market_enabled(self, symbol: str, *, enabled: bool) -> Instrument:
+        """Change listing state without stranding orders or open risk."""
+        with self.store.transaction(write=True):
+            market = self.instrument(symbol)
+            if market.enabled == enabled:
+                return market
+            if (
+                enabled
+                and market.swap
+                and not self.instrument(symbol.removesuffix('-SWAP')).enabled
+            ):
+                raise ExchangeError('51000', 'Resume the spot market first')
+            if not enabled:
+                if self.orders(symbol=symbol, limit=1) or self.store.records(
+                    swap.Position, symbol=symbol, active=True, limit=1
+                ):
+                    raise ExchangeError('51000', 'Cancel orders and close positions first')
+                derivative = self.store.get(Instrument, symbol + '-SWAP')
+                if derivative and derivative.enabled:
+                    raise ExchangeError('51000', 'Suspend the swap market first')
+            updated = replace(market, enabled=enabled)
+            self.store.put(symbol, updated, symbol=symbol)
+            return updated
+
     def orders(
         self,
         owner: str | None = None,
