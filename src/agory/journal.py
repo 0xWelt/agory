@@ -1,6 +1,7 @@
 """Append-only state changes and atomic, rebuildable SQLite projections."""
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -43,6 +44,13 @@ class Journal:
     def __init__(self, path: str | Path, clock: Callable[[], int] = milliseconds):
         self.lock = threading.RLock()
         self.clock = clock
+        if path != ':memory:':
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                pass
+            else:
+                os.close(fd)
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=FULL')
