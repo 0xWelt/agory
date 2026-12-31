@@ -1,0 +1,114 @@
+"""Exact quantities and immutable records shared by storage and matching."""
+
+import re
+from dataclasses import dataclass
+
+
+UNIT = 100_000_000
+NUMBER = re.compile(r'([0-9]{1,16})(?:\.([0-9]{1,8})0*)?')
+
+
+class ExchangeError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+def fixed(value: str, *, zero: bool = False) -> int:
+    """Parse an unsigned decimal without rounding through a float."""
+    match = NUMBER.fullmatch(value) if isinstance(value, str) and len(value) <= 40 else None
+    if not match:
+        raise ExchangeError('51000', 'Expected up to eight decimal places')
+    whole, fraction = match.groups('')
+    result = int(whole) * UNIT + int(fraction.ljust(8, '0'))
+    if not zero and not result:
+        raise ExchangeError('51000', 'Expected a positive value')
+    return result
+
+
+def fmt(value: int) -> str:
+    whole, fraction = divmod(abs(value), UNIT)
+    sign = '-' if value < 0 else ''
+    return f'{sign}{whole}.{fraction:08d}'.rstrip('0').rstrip('.')
+
+
+def multiply(price: int, size: int) -> int:
+    result, remainder = divmod(price * size, UNIT)
+    if remainder:
+        raise ExchangeError('51000', 'Notional exceeds settlement precision')
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class Instrument:
+    symbol: str
+    base: str
+    quote: str
+    tick: int
+    lot: int
+    minimum: int
+    maker: int
+    taker: int
+    enabled: bool = True
+
+    def __post_init__(self) -> None:
+        if self.base == self.quote or self.minimum % self.lot:
+            raise ExchangeError('51000', 'Invalid pair or minimum size')
+        multiply(self.tick, self.lot)
+        if not 0 <= min(self.maker, self.taker) <= max(self.maker, self.taker) < UNIT:
+            raise ExchangeError('51000', 'Invalid fee rate')
+
+    def validate(self, price: int, size: int) -> None:
+        if not self.enabled:
+            raise ExchangeError('51001', 'Market suspended')
+        if price <= 0 or price % self.tick:
+            raise ExchangeError('51000', 'Invalid tick size')
+        if size < self.minimum or size % self.lot:
+            raise ExchangeError('51020', 'Invalid order size')
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    name: str
+    enabled: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class Balance:
+    owner: str
+    currency: str
+    available: int = 0
+    frozen: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.available + self.frozen
+
+
+@dataclass(frozen=True, slots=True)
+class Movement:
+    owner: str
+    currency: str
+    available: int = 0
+    frozen: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Bill:
+    id: str
+    time: int
+    reason: str
+    reference: str
+    owner: str
+    currency: str
+    available_change: int
+    frozen_change: int
+    available: int
+    frozen: int
+
+
+@dataclass(frozen=True, slots=True)
+class Receipt:
+    first_seq: int
+    last_seq: int
+    order_id: str = ''

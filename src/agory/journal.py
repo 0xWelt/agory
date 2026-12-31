@@ -1,0 +1,171 @@
+"""Append-only state changes and atomic, rebuildable SQLite projections."""
+
+import json
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import asdict, is_dataclass
+from typing import TYPE_CHECKING, Any
+
+from agory.models import ExchangeError, Receipt
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS events(
+    seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL,
+    owner TEXT NOT NULL, symbol TEXT NOT NULL, active INTEGER NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS latest(
+    kind TEXT NOT NULL, key TEXT NOT NULL, owner TEXT NOT NULL, symbol TEXT NOT NULL,
+    active INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(kind,key)
+);
+CREATE INDEX IF NOT EXISTS by_owner ON latest(kind,owner,seq);
+CREATE INDEX IF NOT EXISTS by_market ON latest(kind,symbol,active,seq);
+CREATE TABLE IF NOT EXISTS receipts(
+    actor TEXT NOT NULL, token TEXT NOT NULL, request TEXT NOT NULL,
+    first_seq INTEGER, last_seq INTEGER, order_id TEXT, error TEXT, message TEXT,
+    PRIMARY KEY(actor,token)
+);
+"""
+
+
+def milliseconds() -> int:
+    return time.time_ns() // 1_000_000
+
+
+class Journal:
+    def __init__(self, path: str | Path, clock: Callable[[], int] = milliseconds):
+        self.lock = threading.RLock()
+        self.clock = clock
+        self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=FULL')
+        self.db.executescript(_SCHEMA)
+        self.db.row_factory = sqlite3.Row
+
+    @contextmanager
+    def transaction(self, *, write: bool = False) -> Generator[None]:
+        with self.lock:
+            if self.db.in_transaction:
+                if write:
+                    raise RuntimeError('Nested command')
+                yield
+                return
+            self.db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+            try:
+                yield
+                self.db.commit()
+            finally:
+                if self.db.in_transaction:
+                    self.db.rollback()
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
+    @property
+    def sequence(self) -> int:
+        with self.lock:
+            return self.db.execute('SELECT coalesce(max(seq), 0) FROM events').fetchone()[0]
+
+    def execute(
+        self, actor: str, token: str | None, request: object, apply: Callable[[], str]
+    ) -> Receipt:
+        """Persist the outcome of a retryable command alongside all its effects."""
+        if token is not None and (not isinstance(token, str) or not 1 <= len(token) <= 128):
+            raise ExchangeError('51000', 'Invalid command identifier')
+        identity = json.dumps(request, sort_keys=True, separators=(',', ':')) if token else ''
+        error = message = order_id = ''
+        with self.transaction(write=True):
+            if token:
+                row = self.db.execute(
+                    'SELECT * FROM receipts WHERE actor=? AND token=?', (actor, token)
+                ).fetchone()
+                if row:
+                    if row['request'] != identity:
+                        raise ExchangeError('51011', 'Command identifier already used')
+                    if row['error']:
+                        raise ExchangeError(row['error'], row['message'])
+                    return Receipt(row['first_seq'], row['last_seq'], row['order_id'])
+            first = self.sequence + 1
+            self.db.execute('SAVEPOINT changes')
+            try:
+                order_id = apply()
+            except ExchangeError as exc:
+                self.db.execute('ROLLBACK TO changes')
+                error, message = exc.code, str(exc)
+            self.db.execute('RELEASE changes')
+            last = self.sequence
+            if token:
+                self.db.execute(
+                    'INSERT INTO receipts VALUES (?,?,?,?,?,?,?,?)',
+                    (actor, token, identity, first, last, order_id, error, message),
+                )
+        if error:
+            raise ExchangeError(error, message)
+        return Receipt(first, last, order_id)
+
+    def put(
+        self, key: str, record: object, *, owner: str = '', symbol: str = '', active: bool = True
+    ) -> None:
+        if not self.db.in_transaction or not is_dataclass(record) or isinstance(record, type):
+            raise RuntimeError('Expected a record within a transaction')
+        fields = (type(record).__name__, key, owner, symbol, int(active))
+        seq = self.db.execute(
+            'INSERT INTO events(kind,key,owner,symbol,active,payload) VALUES(?,?,?,?,?,?)',
+            (*fields, json.dumps(asdict(record), separators=(',', ':'))),
+        ).lastrowid
+        self.db.execute('INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?)', (*fields, seq))
+
+    def get[T](self, model: type[T], key: str) -> T | None:
+        with self.lock:
+            row = self.db.execute(
+                'SELECT payload FROM latest JOIN events USING(seq) WHERE latest.kind=? AND latest.key=?',
+                (model.__name__, key),
+            ).fetchone()
+            return model(**json.loads(row[0])) if row else None
+
+    def records[T](
+        self,
+        model: type[T],
+        *,
+        owner: str | None = None,
+        symbol: str | None = None,
+        active: bool | None = None,
+        limit: int = -1,
+        before: int | None = None,
+        since: int = 0,
+    ) -> list[T]:
+        sql = 'SELECT payload FROM latest l JOIN events e USING(seq) WHERE l.kind=? AND l.seq>?'
+        args: list[Any] = [model.__name__, since]
+        if owner is not None:
+            sql += ' AND l.owner=?'
+            args.append(owner)
+        if symbol is not None:
+            sql += ' AND l.symbol=?'
+            args.append(symbol)
+        if active is not None:
+            sql += ' AND l.active=?'
+            args.append(int(active))
+        if before is not None:
+            sql += ' AND l.seq<?'
+            args.append(before)
+        with self.lock:
+            return [
+                model(**json.loads(row[0]))
+                for row in self.db.execute(sql + ' ORDER BY l.seq DESC LIMIT ?', (*args, limit))
+            ]
+
+    def rebuild(self) -> None:
+        """Recreate the query index without running business logic again."""
+        with self.transaction(write=True):
+            self.db.execute('DELETE FROM latest')
+            self.db.execute(
+                'INSERT OR REPLACE INTO latest SELECT kind,key,owner,symbol,active,seq FROM events ORDER BY seq'
+            )
