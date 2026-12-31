@@ -1,21 +1,21 @@
 """Owner-scoped OKX spot and swap trading translations shared by HTTP and WebSocket."""
 
 from hashlib import sha256
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from agory import swap_account
+from agory.book import Order
 from agory.ledger import asset_code
 from agory.market import inst_id_code, inst_type
-from agory.models import UNIT, Balance, ExchangeError, Instrument, fixed, fmt
-from agory.swap import CCY, free_collateral
+from agory.models import UNIT, Balance, Bill, ExchangeError, Fill, Instrument, fixed, fmt
+from agory.swap import CCY, FundingEntry, PositionClose, free_collateral
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agory.book import Order
     from agory.exchange import Exchange
-    from agory.models import Bill, Fill
 
 type Row = dict[str, Any]
 TRADE = '/api/v5/trade/'
@@ -241,8 +241,7 @@ def _execution(fill: Fill) -> Row:
 
 
 def order_row(ex: Exchange, order: Order) -> Row:
-    fills = ex.fills(order.owner, order.symbol, limit=-1) if order.filled else ()
-    latest = next((f for f in fills if f.order_id == order.id), None)
+    latest = ex.store.linked(Fill, order.owner, order_id=order.id) if order.filled else None
     return _order_details(order, latest)
 
 
@@ -351,46 +350,43 @@ def _bill(b: Bill, fill: Fill | None, order: Order | None) -> Row:
     }
 
 
-def _bills(ex: Exchange, owner: str) -> list[Row]:
-    fills = {f.trade_id: f for f in ex.fills(owner, limit=-1)}
-    orders = {o.id: o for o in ex.orders(owner, active=None)}
-    rows = []
-    closes = {c.trade_id for c in ex.position_history(owner, limit=-1)}
-    funding = {entry.id: entry for entry in ex.funding_entries(owner, limit=-1)}
-    for bill in ex.bills(owner, limit=-1):
-        fill = (
-            fills.get(bill.reference)
-            if bill.reason in ('trade', 'swap_trade', 'liquidation')
-            else None
+def _bill_details(ex: Exchange, bill: Bill) -> Row:
+    owner = bill.owner
+    fill = (
+        ex.store.linked(Fill, owner, trade_id=bill.reference)
+        if bill.reason in ('trade', 'swap_trade', 'liquidation')
+        else None
+    )
+    order = ex.store.get(Order, fill.order_id if fill else bill.reference)
+    if order and order.owner != owner:
+        order = None
+    row = _bill(bill, fill, order)
+    entry = ex.store.get(FundingEntry, bill.reference) if bill.reason == 'funding' else None
+    if entry and entry.owner == owner:
+        row.update(
+            instId=entry.symbol,
+            instType='SWAP',
+            type='8',
+            subType='173' if entry.amount < 0 else '174',
+            pnl=fmt(entry.amount),
+            posSide=entry.pos_side,
+            mgnMode=entry.mode,
+            ordId='',
+            sz=fmt(abs(entry.size)),
         )
-        order = orders.get(fill.order_id if fill else bill.reference)
-        row = _bill(bill, fill, order)
-        if bill.reason == 'funding' and (entry := funding.get(bill.reference)):
-            row.update(
-                instId=entry.symbol,
-                instType='SWAP',
-                type='8',
-                subType='173' if entry.amount < 0 else '174',
-                pnl=fmt(entry.amount),
-                posSide=entry.pos_side,
-                mgnMode=entry.mode,
-                ordId='',
-                sz=fmt(abs(entry.size)),
-            )
-        if order and order.mode != 'cash':
-            row.update(posSide=order.pos_side, mgnMode=order.mode)
-            if fill:
-                if fill.trade_id in closes:
-                    row['subType'] = '6' if order.buying else '5'
-                else:
-                    row['subType'] = '3' if order.buying else '4'
-        if bill.reason in ('adjust_margin', 'leverage', 'margin_loss') and ':' in bill.reference:
-            _, symbol, mode, side = bill.reference.split(':')
-            row.update(instId=symbol, instType='SWAP', mgnMode=mode, posSide=side)
-        if bill.reason == 'liquidation':
-            row.update(type='5')
-        rows.append(row)
-    return rows
+    if order and order.mode != 'cash':
+        row.update(posSide=order.pos_side, mgnMode=order.mode)
+        if fill:
+            if ex.store.linked(PositionClose, owner, trade_id=fill.trade_id):
+                row['subType'] = '6' if order.buying else '5'
+            else:
+                row['subType'] = '3' if order.buying else '4'
+    if bill.reason in ('adjust_margin', 'leverage', 'margin_loss') and ':' in bill.reference:
+        _, symbol, mode, side = bill.reference.split(':')
+        row.update(instId=symbol, instType='SWAP', mgnMode=mode, posSide=side)
+    if bill.reason == 'liquidation':
+        row.update(type='5')
+    return row
 
 
 def _number(p: Mapping[str, str], key: str, default: int) -> int:
@@ -420,33 +416,42 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
     after, before = _number(p, 'after', 10**19), _number(p, 'before', 0)
     begin, end = _number(p, 'begin', 0), _number(p, 'end', 10**19)
     symbol = _symbol(ex, p) if SYMBOL & p.keys() else None
-    key, stamp = 'billId', 'ts'
+    stamp = 'ts'
     if name == 'bills':
-        rows = _bills(ex, owner)
+        rows = (
+            _bill_details(ex, b) for b in ex.store.by_id(Bill, owner, after=after, before=before)
+        )
     elif name.startswith('fills'):
-        rows = [fill_row(ex, f) for f in ex.fills(owner, symbol, limit=-1)]
+        rows = (
+            fill_row(ex, f)
+            for f in ex.store.by_id(Fill, owner, symbol=symbol, after=after, before=before)
+        )
     else:
-        key, stamp = 'ordId', 'cTime'
-        latest = {}
-        for fill in ex.fills(owner, symbol, limit=-1):
-            latest.setdefault(fill.order_id, fill)
-        rows = [
-            _order_details(o, latest.get(o.id))
-            for o in ex.orders(owner, symbol, active=name == 'orders-pending')
-        ]
-    return sorted(
-        (
-            row
-            for row in rows
-            if before < int(row[key]) < after
-            and begin <= int(row[stamp]) <= end
-            and (not symbol or row['instId'] == symbol)
-            and (not family or row['instId'] == family + '-SWAP')
-            and all(row[k] in p[k].split(',') for k in filters & p.keys())
-        ),
-        key=lambda r: int(r[key]),
-        reverse=True,
-    )[:limit]
+        stamp = 'cTime'
+        rows = (
+            order_row(ex, o)
+            for o in ex.store.by_id(
+                Order,
+                owner,
+                active=name == 'orders-pending',
+                symbol=symbol,
+                after=after,
+                before=before,
+            )
+        )
+    return list(
+        islice(
+            (
+                row
+                for row in rows
+                if begin <= int(row[stamp]) <= end
+                and (not symbol or row['instId'] == symbol)
+                and (not family or row['instId'] == family + '-SWAP')
+                and all(row[k] in p[k].split(',') for k in filters & p.keys())
+            ),
+            limit,
+        )
+    )
 
 
 def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> Row:
