@@ -66,6 +66,8 @@ class Position:
     margin_ratio: int = 0
     opened: int = 0
     id: str = ''
+    fees: int = 0
+    peak: int = 0
 
     @property
     def avg_price(self) -> int:
@@ -135,6 +137,9 @@ class PositionClose:
     liquidation: bool
     remaining: int
     position_id: str
+    funding: int = 0
+    fees: int = 0
+    peak: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,6 +437,18 @@ def closing(p: Position, o: Order) -> bool:
     return bool(p.size) and (p.size < 0) == o.buying
 
 
+def free_collateral(ex: SwapLedger, owner: str) -> int:
+    """USDT available for new orders after reserving losses on cross positions."""
+    cross = [p for p in ex.positions(owner) if p.mode == 'cross']
+    if any(not p.mark_price for p in cross):
+        return 0
+    return max(0, ex.balance(owner, CCY).available + collateral_adjustment(cross))
+
+
+def collateral_adjustment(cross: list[Position]) -> int:
+    return sum(min(0, p.upl, p.margin + p.upl - p.mmr) for p in cross)
+
+
 def check_collateral(ex: Ledger, owner: str, funds: int, *, require_mark: bool = False) -> None:
     # The shared USDT wallet must also back losses when buying spot or
     # moving collateral to an isolated position.
@@ -439,7 +456,7 @@ def check_collateral(ex: Ledger, owner: str, funds: int, *, require_mark: bool =
         cross = [p for p in ex.positions(owner) if p.mode == 'cross']
         if require_mark and any(not p.mark_price for p in cross):
             raise ExchangeError('51008', 'Missing fresh cross mark')
-        deficit = sum(min(0, p.upl, p.margin + p.upl - p.mmr) for p in cross)
+        deficit = collateral_adjustment(cross)
         if deficit and ex.balance(owner, CCY).available + deficit < funds:
             raise ExchangeError('51008', 'Insufficient cross collateral')
 
@@ -486,7 +503,7 @@ def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Ord
     if funds:
         check_collateral(ex, order.owner, funds, require_mark=True)
     ex._post('reserve', order.id, [Movement(p.owner, CCY, -funds, funds)])
-    return replace(order, held=funds)
+    return replace(order, held=funds, leverage=p.leverage)
 
 
 def release(ex: Ledger, market: Instrument, order: Order) -> Order:
@@ -547,6 +564,8 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
         cost=cost,
         margin=p.margin - released,
         realized_pnl=0 if closed and opened else p.realized_pnl + pnl,
+        fees=value * rate // UNIT if closed and opened else p.fees + fee,
+        peak=abs(size) if closed and opened else max(abs(size), p.peak),
         opened=t.time if not p.size or (closed and opened) else p.opened,
         id=o.id if not p.size or (closed and opened) else p.id,
         funding=0 if closed and opened else p.funding,
@@ -592,6 +611,9 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
             o.liquidation,
             abs(p.size) - closed,
             p.id,
+            p.funding,
+            p.fees + fee - value * rate // UNIT,
+            p.peak,
         )
         ex.store.put(event.id, event, owner=p.owner, symbol=p.symbol)
     if closed and closed == abs(p.size):
