@@ -1,7 +1,8 @@
+import { message } from './market';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { Admin, Keys, ProtectedValue, LoginFields } from './Management';
-import { manage, revoke, isLocal } from './accountApi';
+import { creditCurrencies, creditId, manage, revoke, isLocal, type Instrument } from './accountApi';
 afterEach(() => vi.unstubAllGlobals());
 test('creation and login use the same username and password limits', () => {
   for (const create of [false, true]) {
@@ -49,4 +50,33 @@ test('management uses same-origin JSON and an escaped DELETE query', async () =>
 test('server failures cannot be reported as completed', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ code: '1', msg: 'denied', data: [] }));
   await expect(manage('admin/status', { user: 'demo', enabled: false })).rejects.toThrow('denied');
+});
+test('deposit assets follow the instruments and remain unique across books', () => {
+  const spot: Instrument = {
+    instType: 'SPOT',
+    instId: 'ETH-USDT',
+    enabled: true,
+    baseCcy: 'ETH',
+    quoteCcy: 'USDT',
+    tickSz: '0.01',
+    lotSz: '0.000001',
+    minSz: '0.000001',
+    makerFee: '0',
+    takerFee: '0',
+  };
+  expect(
+    creditCurrencies([
+      spot,
+      { ...spot, instType: 'SWAP', instId: 'ETH-USDT-SWAP' },
+      { ...spot, instId: 'ETH-BTC', quoteCcy: 'BTC' },
+    ]),
+  ).toEqual(['USDT', 'BTC', 'ETH']);
+  expect(render(<Admin user="root" />)).toContain('品种管理');
+  expect(creditId()).toMatch(/^[0-9a-f]{32}$/);
+  expect(creditId()).not.toEqual(creditId());
+});
+test('market suspension explains the dependent instrument and preserves unknown errors', () => {
+  expect(message(Error('Suspend the swap market first'))).toContain('先暂停对应的永续');
+  expect(message(Error('Resume the spot market first'))).toContain('先恢复对应的现货');
+  expect(message(Error('test-code'))).toBe('test-code');
 });
