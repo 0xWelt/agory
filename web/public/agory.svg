@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Agory</title>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="#0B172A" stroke="#34455D" stroke-width="2"/>
+  <path fill="#53E5C1" d="M7 50 27 13q2-4 5-4t5 4l4 8-6 11-3-6-13 24Z"/>
+  <path fill="#94ABFF" d="M43 25 57 50H45l-3-6H26l5-9h7Z"/>
+</svg>
