@@ -39,6 +39,12 @@ vp dev
 
 打开[本地页面](http://localhost:5173)。看到 **API online** 表示 Vite 已连通后端的[健康检查接口](http://127.0.0.1:8000/health)。
 
+## 仓库动态
+
+<a href="https://github.com/0xWelt/agory/pulse">
+  <img src="https://repobeats.axiom.co/api/embed/79b08cee3b4465e89642ecaf48ae344e3d67d57a.svg" alt="Agory 近 30 天的仓库动态" />
+</a>
+
 ## 贡献者
 
 <a href="https://github.com/0xWelt/agory/graphs/contributors"><img src="https://contrib.rocks/image?repo=0xWelt/agory" alt="Agory 贡献者" /></a>
