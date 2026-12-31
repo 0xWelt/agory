@@ -1,28 +1,245 @@
 import { useEffect, useState } from 'react';
+import { Admin, Keys, LoginFields } from './Management';
+import { isLocal } from './accountApi';
+import { Chart, OrderBook } from './Chart';
+import { Activity, Ticket } from './Trading';
+import {
+  message,
+  product,
+  request,
+  useSnapshot,
+  useStream,
+  type Level,
+  type Row,
+  type Session,
+} from './market';
 
+function Login({ setup, done }: { setup: boolean; done: (s: Session) => void }) {
+  const [busy, lock] = useState(false),
+    [error, show] = useState('');
+  return (
+    <section className="login">
+      <h1>{setup ? '创建管理员' : '登录模拟账户'}</h1>
+      <small>{setup ? '首次使用 · 创建本地管理员账户' : '仅限本地模拟交易'}</small>
+      {setup && !isLocal(location.hostname) ? (
+        <p role="alert">首次创建管理员请在服务器本机通过 localhost 访问。</p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const values = new FormData(e.currentTarget);
+            lock(true);
+            void request<Session>('/api/session', {
+              user: values.get('user'),
+              password: values.get('password'),
+            })
+              .then(done)
+              .catch((e) => show(message(e)))
+              .finally(() => lock(false));
+          }}
+        >
+          <LoginFields create={setup} />
+          <button disabled={busy} className="submit buyAct">
+            {setup ? '创建管理员' : '登录'}
+          </button>
+          <div role="alert">{error}</div>
+        </form>
+      )}
+    </section>
+  );
+}
+export function Terminal({ instrument: m, user }: { instrument: Row; user: string }) {
+  const id = m.instId,
+    query = '?instId=' + encodeURIComponent(id);
+  const market = useStream('public', id),
+    account = useStream('private', user);
+  const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch);
+  const books = useSnapshot<{ asks: Level[]; bids: Level[] }>(
+    'market/books' + query + '&sz=50',
+    market.epoch,
+  );
+  const balance = useSnapshot<{ details: Row[] }>('account/balance', account.epoch);
+  const [price, setPrice] = useState(''),
+    [qty, setQty] = useState(''),
+    [kind, setKind] = useState('limit');
+  const book = books.data?.[0] || { asks: [], bids: [] };
+  const t = ticker.data?.[0] || {},
+    change = +t.last / +t.open24h - 1;
+  const balances = balance.data ? (balance.data[0]?.details ?? []) : undefined;
+  const refresh = () => {
+    market.refresh();
+    account.refresh();
+  };
+  return (
+    <>
+      <div className="strip">
+        <div>
+          <b className="pair">
+            {id.replace('-', '/')} <small>{product.name}</small>
+          </b>
+          <small>{id}</small>
+        </div>
+        <div>
+          <b className={'price ' + (change > 0 ? 'pos' : change < 0 ? 'neg' : '')}>
+            {t.last || '—'}
+          </b>
+          <small>
+            {t.last && +t.open24h > 0
+              ? (change >= 0 ? '+' : '') + (change * 100).toFixed(2) + '%'
+              : '暂无涨跌幅'}
+          </small>
+        </div>
+        <div>
+          <small>24h 最高 / 最低</small>
+          <b>
+            {t.high24h || '—'} / {t.low24h || '—'}
+          </b>
+        </div>
+        <div>
+          <small>24h 成交量 ({id.split('-')[0]})</small>
+          <b>{t.vol24h || '—'}</b>
+        </div>
+        <div>
+          <small>最优买 / 卖</small>
+          <b>
+            <span className="pos">{book.bids[0]?.[0] || '—'}</span> /{' '}
+            <span className="neg">{book.asks[0]?.[0] || '—'}</span>
+          </b>
+        </div>
+        <div className="streams">
+          <small>行情 · {market.status}</small>
+          <small>账户 · {account.status}</small>
+        </div>
+      </div>
+      {(ticker.error || balance.error) && <p role="alert">{ticker.error || balance.error}</p>}
+      <div className="cols">
+        <Chart id={id} epoch={market.epoch} book={book} />
+        <OrderBook
+          id={id}
+          epoch={market.epoch}
+          book={book}
+          last={t.last}
+          error={books.error}
+          pick={(p) => {
+            setPrice(p);
+            if (kind === 'market') {
+              setQty('');
+              setKind('limit');
+            }
+          }}
+        />
+        <Ticket
+          {...{ instrument: m, qty, setQty, balances, refresh, price, setPrice, kind, setKind }}
+        />
+      </div>
+      <Activity epoch={account.epoch} refresh={refresh} balances={balances} error={balance.error} />
+    </>
+  );
+}
+function Workspace({ user }: { user: string }) {
+  const [id, set] = useState(''),
+    [epoch, bump] = useState(0);
+  const { data, error } = useSnapshot<Row>(
+    'public/instruments?instType=' + product.instType,
+    epoch,
+  );
+  const list = data?.filter((m) => !m.state || m.state === 'live') || [];
+  const current = list.find((m) => m.instId === id) || list[0];
+  if (!current)
+    return (
+      <div className="empty">
+        {error || (data ? '暂无可交易的现货交易对' : '加载交易对…')}{' '}
+        <button onClick={() => bump(epoch + 1)}>刷新</button>
+      </div>
+    );
+  return (
+    <>
+      {list.length > 1 && (
+        <select
+          aria-label="选择交易对"
+          value={current.instId}
+          onChange={(e) => set(e.target.value)}
+        >
+          {list.map((m) => (
+            <option key={m.instId}>{m.instId}</option>
+          ))}
+        </select>
+      )}
+      <Terminal key={current.instId} instrument={current} user={user} />
+    </>
+  );
+}
 export function App() {
-  const [status, setStatus] = useState('Checking API…');
+  const path = typeof location === 'undefined' ? '/' : location.pathname.replace(/\/$/, '');
+  const [health, status] = useState('Checking API…'),
+    [session, set] = useState<Session>(),
+    [error, show] = useState('');
   useEffect(() => {
-    const request = new AbortController();
-    fetch('/health', { signal: request.signal })
-      .then(async (response) => {
-        if (!response.ok || (await response.json()).status !== 'ok')
-          throw new Error('Health check failed');
-        setStatus('API online');
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setStatus('API unavailable');
-      });
-    return () => request.abort();
+    function check() {
+      void request<{ status: string }>('/health')
+        .then((r) => status(r.status === 'ok' ? 'API online' : 'API unavailable'))
+        .catch(() => status('API unavailable'));
+    }
+    check();
+    const timer = setInterval(check, 15000);
+    void request<Session>('/api/session')
+      .then(set)
+      .catch((e) => show(message(e)));
+    return () => clearInterval(timer);
   }, []);
   return (
-    <main className="mx-auto max-w-3xl px-8 py-24">
-      <p className="font-mono text-sm text-teal-300" role="status">
-        {status}
-      </p>
-      <h1 className="mt-6 text-6xl font-bold tracking-tight">Agory</h1>
-      <p className="mt-4 text-slate-300">Virtual exchange · Development build</p>
-      <p className="mt-2 text-slate-400">Trading is not available yet.</p>
+    <main className="desk">
+      <header>
+        <div className="bar">
+          <b className="logo">
+            <img src="/agory.svg" width="32" height="32" alt="" />
+            Agory
+          </b>
+          <span className="mode">模拟环境</span>
+          <small role="status" className={health === 'API online' ? 'pos' : ''}>
+            {health}
+          </small>
+        </div>
+        {session?.user && (
+          <div className="bar">
+            <b>{session.user}</b>
+            {path && <a href="/">返回交易台</a>}
+            {session.admin && <a href="/admin">管理</a>}
+            <a href="/keys">API 密钥</a>
+            <button
+              onClick={() =>
+                void request<Session>('/api/session', undefined, 'DELETE')
+                  .then(() => location.reload())
+                  .catch((e) => show(message(e)))
+              }
+            >
+              退出
+            </button>
+          </div>
+        )}
+      </header>
+      {error && (
+        <div role="alert">
+          {error} <button onClick={() => location.reload()}>重新连接</button>
+        </div>
+      )}
+      {session?.user ? (
+        path === '/admin' ? (
+          session.admin ? (
+            <Admin user={session.user} />
+          ) : (
+            <div className="empty">仅管理员可访问此页面</div>
+          )
+        ) : path === '/keys' ? (
+          <Keys />
+        ) : (
+          <Workspace key={session.user} user={session.user} />
+        )
+      ) : session ? (
+        <Login setup={session.setup} done={set} />
+      ) : (
+        !error && <div className="empty">正在连接本地交易所…</div>
+      )}
     </main>
   );
 }

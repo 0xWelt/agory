@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agory import Exchange, ExchangeError, __version__, private, ws
@@ -77,6 +77,12 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
         )
     assets = Path(__file__).with_name('static')
     if (assets / 'index.html').is_file():
+
+        @service.get('/admin', include_in_schema=False)
+        @service.get('/keys', include_in_schema=False)
+        def account_page() -> FileResponse:
+            return FileResponse(assets / 'index.html', headers={'Cache-Control': 'no-store'})
+
         service.mount('/', StaticFiles(directory=assets, html=True), name='web')
     return service
 
