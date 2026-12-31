@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import runpy
 import socket
 import subprocess
 import sys
@@ -44,6 +45,20 @@ try:
     assets = re.findall(r'"(/assets/[^"]+)"', html)
     assert assets
     assert all(get(asset) for asset in assets)
+    for route in ('/admin', '/keys'):
+        assert get(route).decode() == html
+    schema = json.loads(get('/openapi.json'))
+    assert '/api/v5/account/positions' in schema['paths']
+    assert schema['paths']['/api/v5/trade/order']['post']['requestBody']['required']
+    for market, symbol in [('SPOT', 'BTC-USDT'), ('SWAP', 'BTC-USDT-SWAP')]:
+        listing = json.loads(get('/api/v5/public/instruments?instType=' + market))
+        assert listing['data'][0]['instId'] == symbol
+    assert json.loads(get('/api/session'))['setup']
+    assert json.loads(get('/api/v5/account/balance'))['code'] == '50111'
 finally:
     process.terminate()
     process.wait(timeout=10)
+
+# Execute with -I, resolving agory from the installed wheel or source distribution.
+demo = Path(__file__).resolve().parents[1] / 'examples' / 'two_agents.py'
+runpy.run_path(str(demo), run_name='__main__')
