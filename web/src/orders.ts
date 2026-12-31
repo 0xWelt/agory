@@ -23,13 +23,23 @@ function fraction(value: string) {
   const digits = value.split('.')[1]?.length || 0;
   return [BigInt(value.replace('.', '')), 10n ** BigInt(digits)];
 }
-export function size(funds: string, price: string, lot: string, percent: number, leverage = '1') {
+export function size(
+  funds: string,
+  price: string,
+  lot: string,
+  percent: number,
+  leverage = '1',
+  fee = '0',
+) {
   if (![funds, price, lot, leverage].every(positive)) return '';
   const [f, fs] = fraction(funds),
     [p, ps] = fraction(price),
     [l, ls] = fraction(lot);
   const [a, b] = fraction(leverage);
-  const units = ((f * a * ps * ls * BigInt(percent)) / (fs * b * p * l * 100n)) * l;
+  if (fee !== '0' && !positive(fee)) return '';
+  const [r, rs] = fraction(fee);
+  const units =
+    ((f * a * ps * ls * BigInt(percent) * rs) / (fs * (b * rs + a * r) * p * l * 100n)) * l;
   const rest = (units % ls)
     .toString()
     .padStart(ls.toString().length - 1, '0')

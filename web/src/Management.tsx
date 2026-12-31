@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { positive } from './orders';
+import { Instruments } from './Instruments';
 import {
   manage,
+  creditCurrencies,
+  creditId,
+  type Instrument,
   revoke,
   useManagement,
   type Account,
@@ -67,6 +71,9 @@ function Heading({
 }
 export function Admin({ user }: { user: string }) {
   const model = useManagement<Account>('admin/accounts');
+  const markets = useManagement<Instrument>('admin/instruments');
+  const [listings, showListings] = useState(false);
+  const currencies = creditCurrencies(markets.rows);
   const [target, select] = useState(''),
     [ccy, currency] = useState('USDT'),
     [amount, setAmount] = useState('');
@@ -75,166 +82,199 @@ export function Admin({ user }: { user: string }) {
   const accounts = model.rows || [];
   const selected = accounts.find((a) => a.user === target);
   return (
-    <section className="manage">
-      <Heading
-        title="账户管理"
-        description="创建本地账户，分配模拟资产并管理访问权限。"
-        model={model}
-      />
-      <fieldset disabled={model.busy}>
-        <div className="panels">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = e.currentTarget,
-                values = new FormData(form);
-              const name = values.get('user');
-              if (typeof name !== 'string') return;
-              void model.run(async () => {
-                await manage('admin/accounts', { user: name, password: values.get('password') });
-                form.reset();
-                select(name);
-                setAmount('');
-              }, '已创建账户 ' + name);
-            }}
-          >
-            <h2>创建账户</h2>
-            <LoginFields create />
-            <button className="submit buyAct">创建账户</button>
-          </form>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!selected || !positive(amount)) return;
-              void model.run(
-                async () => {
-                  if (!crypto.randomUUID)
-                    throw Error('请通过 localhost 或 HTTPS 访问以生成入金指令编号');
-                  const key = JSON.stringify([target, ccy, amount]);
-                  if (pending.current?.key !== key)
-                    pending.current = { key, commandId: crypto.randomUUID() };
-                  await manage('admin/credit', {
-                    user: target,
-                    ccy,
-                    amount,
-                    commandId: pending.current.commandId,
-                  });
-                  pending.current = null;
-                  setAmount('');
-                },
-                target + ' 已入金 ' + amount + ' ' + ccy,
-              );
-            }}
-          >
-            <h2>模拟入金</h2>
-            <label className="field">
-              账户
-              <select
-                required
-                value={selected?.user || ''}
-                onChange={(e) => {
-                  select(e.target.value);
-                  setAmount('');
+    <>
+      <nav className="products manageTabs">
+        <button
+          className={!listings ? 'pick' : ''}
+          onClick={() => {
+            showListings(false);
+            model.refresh();
+          }}
+        >
+          账户与资金
+        </button>
+        <button
+          className={listings ? 'pick' : ''}
+          onClick={() => {
+            showListings(true);
+            markets.refresh();
+          }}
+        >
+          品种管理
+        </button>
+      </nav>
+      {listings ? (
+        <Instruments model={markets} />
+      ) : (
+        <section className="manage">
+          <Heading
+            title="账户管理"
+            description="创建本地账户，分配模拟资产并管理访问权限。"
+            model={model}
+          />
+          <fieldset disabled={model.busy}>
+            <div className="panels">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget,
+                    values = new FormData(form);
+                  const name = values.get('user');
+                  if (typeof name !== 'string') return;
+                  void model.run(async () => {
+                    await manage('admin/accounts', {
+                      user: name,
+                      password: values.get('password'),
+                    });
+                    form.reset();
+                    select(name);
+                    setAmount('');
+                  }, '已创建账户 ' + name);
                 }}
               >
-                <option value="">选择账户</option>
-                {accounts.map((a) => (
-                  <option key={a.user}>{a.user}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              金额
-              <input
-                required
-                ref={amountField}
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="0"
-              />
-              <select
-                aria-label="入金币种"
-                value={ccy}
-                onChange={(e) => {
-                  currency(e.target.value);
-                  setAmount('');
+                <h2>创建账户</h2>
+                <LoginFields create />
+                <button className="submit buyAct">创建账户</button>
+              </form>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!selected || !positive(amount)) return;
+                  void model.run(
+                    async () => {
+                      const key = JSON.stringify([target, ccy, amount]);
+                      if (pending.current?.key !== key)
+                        pending.current = { key, commandId: creditId() };
+                      await manage('admin/credit', {
+                        user: target,
+                        ccy,
+                        amount,
+                        commandId: pending.current.commandId,
+                      });
+                      pending.current = null;
+                      setAmount('');
+                    },
+                    target + ' 已入金 ' + amount + ' ' + ccy,
+                  );
                 }}
               >
-                <option>USDT</option>
-                <option>BTC</option>
-              </select>
-            </label>
-            <div className="percent">
-              {(ccy === 'BTC' ? ['0.1', '1', '10'] : ['1000', '10000', '100000']).map((n) => (
-                <button key={n} type="button" onClick={() => setAmount(n)}>
-                  {n} {ccy}
-                </button>
-              ))}
-            </div>
-            <button className="submit buyAct" disabled={!selected || !positive(amount)}>
-              确认入金
-            </button>
-          </form>
-        </div>
-        <h2>账户与资金</h2>
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                {['账户', '角色', '状态', '币种', '可用', '冻结', '操作'].map((n) => (
-                  <th key={n}>{n}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((a) => (
-                <tr key={a.user}>
-                  <td>{a.user}</td>
-                  <td>{a.admin ? '管理员' : '用户'}</td>
-                  <td className={a.enabled ? 'pos' : 'neg'}>{a.enabled ? '已启用' : '已停用'}</td>
-                  {(['ccy', 'availBal', 'frozenBal'] as const).map((k) => (
-                    <td key={k}>
-                      {a.balances.length
-                        ? a.balances.map((b) => <div key={b.ccy}>{b[k]}</div>)
-                        : '—'}
-                    </td>
-                  ))}
-                  <td>
-                    <button
-                      onClick={() => {
-                        select(a.user);
-                        setAmount('');
-                        amountField.current?.focus();
-                      }}
-                    >
-                      入金
+                <h2>模拟入金</h2>
+                <label className="field">
+                  账户
+                  <select
+                    required
+                    value={selected?.user || ''}
+                    onChange={(e) => {
+                      select(e.target.value);
+                      setAmount('');
+                    }}
+                  >
+                    <option value="">选择账户</option>
+                    {accounts.map((a) => (
+                      <option key={a.user}>{a.user}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  金额
+                  <input
+                    required
+                    ref={amountField}
+                    inputMode="decimal"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    placeholder="0"
+                  />
+                  <select
+                    aria-label="入金币种"
+                    value={ccy}
+                    onChange={(e) => {
+                      currency(e.target.value);
+                      setAmount('');
+                    }}
+                  >
+                    {currencies.map((code) => (
+                      <option key={code}>{code}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="percent">
+                  {(ccy === 'USDT' ? ['1000', '10000', '100000'] : ['0.1', '1', '10']).map((n) => (
+                    <button key={n} type="button" onClick={() => setAmount(n)}>
+                      {n} {ccy}
                     </button>
-                    {a.user !== user && (
-                      <button
-                        onClick={() => {
-                          const verb = a.enabled ? '停用' : '启用';
-                          if (window.confirm('确认' + verb + '账户 ' + a.user + '？'))
-                            void model.run(
-                              async () => {
-                                await manage('admin/status', { user: a.user, enabled: !a.enabled });
-                              },
-                              '已' + verb + ' ' + a.user,
-                            );
-                        }}
-                      >
-                        {a.enabled ? '停用' : '启用'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!model.rows && !model.error && <div className="empty">加载账户中…</div>}
-        </div>
-      </fieldset>
-    </section>
+                  ))}
+                </div>
+                <button className="submit buyAct" disabled={!selected || !positive(amount)}>
+                  确认入金
+                </button>
+              </form>
+            </div>
+            <h2>账户与资金</h2>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {['账户', '角色', '状态', '币种', '可用', '冻结', '操作'].map((n) => (
+                      <th key={n}>{n}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {accounts.map((a) => (
+                    <tr key={a.user}>
+                      <td>{a.user}</td>
+                      <td>{a.admin ? '管理员' : '用户'}</td>
+                      <td className={a.enabled ? 'pos' : 'neg'}>
+                        {a.enabled ? '已启用' : '已停用'}
+                      </td>
+                      {(['ccy', 'availBal', 'frozenBal'] as const).map((k) => (
+                        <td key={k}>
+                          {a.balances.length
+                            ? a.balances.map((b) => <div key={b.ccy}>{b[k]}</div>)
+                            : '—'}
+                        </td>
+                      ))}
+                      <td>
+                        <button
+                          onClick={() => {
+                            select(a.user);
+                            setAmount('');
+                            amountField.current?.focus();
+                          }}
+                        >
+                          入金
+                        </button>
+                        {a.user !== user && (
+                          <button
+                            onClick={() => {
+                              const verb = a.enabled ? '停用' : '启用';
+                              if (window.confirm('确认' + verb + '账户 ' + a.user + '？'))
+                                void model.run(
+                                  async () => {
+                                    await manage('admin/status', {
+                                      user: a.user,
+                                      enabled: !a.enabled,
+                                    });
+                                  },
+                                  '已' + verb + ' ' + a.user,
+                                );
+                            }}
+                          >
+                            {a.enabled ? '停用' : '启用'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!model.rows && !model.error && <div className="empty">加载账户中…</div>}
+            </div>
+          </fieldset>
+        </section>
+      )}
+    </>
   );
 }
 

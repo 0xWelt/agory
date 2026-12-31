@@ -1,6 +1,30 @@
 import { useState, useEffect } from 'react';
 import { request, message } from './market';
 
+export interface Instrument {
+  instId: string;
+  instType: 'SPOT' | 'SWAP';
+  baseCcy: string;
+  quoteCcy: string;
+  enabled: boolean;
+  tickSz: string;
+  lotSz: string;
+  minSz: string;
+  makerFee: string;
+  takerFee: string;
+}
+
+export function creditCurrencies(rows: Instrument[] | undefined) {
+  return [
+    ...new Set(rows?.length ? rows.flatMap((m) => [m.quoteCcy, m.baseCcy]) : ['USDT', 'BTC']),
+  ].sort((a, b) => (a === b ? 0 : a === 'USDT' ? -1 : b === 'USDT' ? 1 : a.localeCompare(b)));
+}
+
+export function creditId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
+    x.toString(16).padStart(2, '0'),
+  ).join('');
+}
 export interface Account {
   user: string;
   admin: boolean;

@@ -789,3 +789,46 @@ td input {
     font-size: 11px;
   }
 }
+.manageTabs {
+  max-width: 1120px;
+  margin: 26px auto 0;
+}
+.manageTabs + .manage {
+  margin-top: 0;
+}
+.venue.manage {
+  max-width: min(1360px, 100%);
+}
+.listing-grid {
+  display: grid;
+  grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+  gap: 24px;
+}
+.listing-grid h2 {
+  margin-top: 0;
+}
+.listing-grid .field {
+  padding-block: 9px;
+}
+.listing-grid button.on {
+  background: #314443;
+  color: #78ebce;
+}
+.listing-grid .seg button:hover {
+  color: white;
+}
+.listing-grid td button {
+  background: #242932;
+}
+.listing-grid th,
+.listing-grid td {
+  padding-inline: 8px;
+}
+.listing-grid form [role='alert']:not(:empty) {
+  margin: 8px 0 0;
+}
+@media (max-width: 900px) {
+  .listing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

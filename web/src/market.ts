@@ -8,7 +8,36 @@ export const clock = (ts: string) =>
   +ts ? new Date(+ts).toLocaleTimeString('zh-CN', { hour12: false }) : '—';
 export const number = (n: number) =>
   Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 12 }) : '—';
-export const message = (error: unknown) => (error instanceof Error ? error.message : '请求失败');
+const errors = new Map<string, string>([
+  ['Suspend the swap market first', '请先暂停对应的永续合约。'],
+  ['Resume the spot market first', '请先恢复对应的现货交易对。'],
+  ['Cancel orders and close positions first', '请先撤销该品种的挂单并平仓。'],
+  ['Invalid pair or minimum size', '交易对或最小数量无效。'],
+  ['Notional exceeds settlement precision', '价格步长与数量步长的乘积不能超过 8 位小数。'],
+  ['Instrument already exists', '该交易品种已存在。'],
+  ['Invalid or existing username', '用户名无效或已存在。'],
+  ['Invalid credentials', '用户名或密码错误。'],
+  ['Cancel active orders first', '请先撤销该账户的挂单。'],
+  ['Close positions first', '请先平掉该账户的仓位。'],
+  [
+    'Close positions and cancel orders before changing mode',
+    '切换持仓模式前，请先撤销挂单并平仓。',
+  ],
+  ['Cancel active orders before changing leverage', '调整杠杆前，请先撤销挂单。'],
+  ['Insufficient balance', '可用余额不足。'],
+  ['Insufficient cross collateral', '全仓可用保证金不足。'],
+  ['Cannot release collateral', '当前无法释放这部分保证金，请检查标记价格与仓位风险。'],
+  ['A fresh spot index is required to increase exposure', '指数待更新，暂时无法增加仓位。'],
+  ['Missing fresh cross mark', '全仓标记价格待更新。'],
+  ['Budget too small or book empty', '金额不足或暂无可用对手单。'],
+  ['Cancel closing orders first', '请先撤销该仓位的平仓委托。'],
+  ['Insufficient unreserved position', '可平数量不足。'],
+  ['Cancel competing orders before reversal', '反向开仓前，请先撤销该仓位的其他委托。'],
+  ['New size is below executed size', '新总数量不能小于已成交数量。'],
+  ['Market suspended', '该品种已暂停交易。'],
+]);
+export const message = (error: unknown) =>
+  error instanceof Error ? errors.get(error.message) || error.message : '请求失败';
 
 export async function request<T>(
   path: string,
@@ -25,7 +54,7 @@ export async function request<T>(
   if (
     path !== '/api/session' &&
     ((data.code === '50111' && data.msg === 'Missing API key or session') ||
-      (data.code === '50120' && data.msg === 'Sign in first'))
+      (data.code === '50111' && data.msg === 'Sign in first'))
   )
     location.reload();
   if (!res.ok) throw Error(data.msg || data.detail || res.statusText);

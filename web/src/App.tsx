@@ -167,6 +167,7 @@ export function Terminal({
 }
 function Workspace({ user }: { user: string }) {
   const [swap, change] = useState(false);
+  const [family, select] = useState('BTC-USDT');
   return (
     <>
       <nav className="products">
@@ -176,19 +177,52 @@ function Workspace({ user }: { user: string }) {
           </button>
         ))}
       </nav>
-      <Listing key={String(swap)} user={user} swap={swap} spot={() => change(false)} />
+      <Listing
+        key={String(swap)}
+        user={user}
+        swap={swap}
+        family={family}
+        select={select}
+        spot={() => change(false)}
+      />
     </>
   );
 }
-function Listing({ user, swap, spot }: { user: string; swap: boolean; spot: () => void }) {
-  const [id, set] = useState(''),
-    [epoch, bump] = useState(0);
+function Listing({
+  user,
+  swap,
+  spot,
+  family,
+  select,
+}: {
+  user: string;
+  swap: boolean;
+  spot: () => void;
+  family: string;
+  select: (s: string) => void;
+}) {
+  const [epoch, bump] = useState(0);
   const { data, error } = useSnapshot<Row>(
     'public/instruments?instType=' + (swap ? 'SWAP' : product.instType),
     epoch,
   );
-  const list = data?.filter((m) => !m.state || m.state === 'live') || [];
-  const current = list.find((m) => m.instId === id) || list[0];
+  useEffect(() => {
+    const update = () => bump((n) => n + 1);
+    const timer = window.setInterval(update, 15000);
+    window.addEventListener('focus', update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', update);
+    };
+  }, []);
+  const list = (data?.filter((m) => !m.state || m.state === 'live') || []).sort((a, b) =>
+    a.instId.localeCompare(b.instId),
+  );
+  const current = list.find((m) => (m.instFamily || m.instId) === family) || list[0];
+  const active = current?.instFamily || current?.instId;
+  useEffect(() => {
+    if (active && active !== family) select(active);
+  }, [active, family, select]);
   if (!current)
     return (
       <div className="empty">
@@ -202,7 +236,10 @@ function Listing({ user, swap, spot }: { user: string; swap: boolean; spot: () =
         <select
           aria-label="选择交易对"
           value={current.instId}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => {
+            const picked = list.find((m) => m.instId === e.target.value);
+            if (picked) select(picked.instFamily || picked.instId);
+          }}
         >
           {list.map((m) => (
             <option key={m.instId}>{m.instId}</option>

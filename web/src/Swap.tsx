@@ -88,6 +88,14 @@ export function SwapTicket({
   const hedged = s.mode === 'long_short_mode';
   const { side, posSide } = direction(hedged, buy, closing);
   const id = m.instId;
+  const fees = useSnapshot<Row>(
+    'account/trade-fee?instType=SWAP&instId=' + encodeURIComponent(id),
+    0,
+  );
+  const rate = fees.data?.[0];
+  const fee = rate
+    ? (+rate.maker < +rate.taker ? rate.maker : rate.taker).replace(/^-/, '')
+    : undefined;
   const lev = useSnapshot<Row>(
     'account/leverage-info?instId=' + encodeURIComponent(id) + '&mgnMode=' + tdMode,
     epoch,
@@ -193,7 +201,7 @@ export function SwapTicket({
             设置
           </button>
         </div>
-        {lev.error && <small role="alert">{lev.error}</small>}
+        {(lev.error || fees.error) && <small role="alert">{lev.error || fees.error}</small>}
         {hedged ? (
           <div className="tools">
             {['开仓', '平仓'].map((v, i) => (
@@ -280,13 +288,18 @@ export function SwapTicket({
               disabled={
                 closing
                   ? !positive(available)
-                  : !s.ready || !positive(free) || !ref || !positive(ref) || !lever
+                  : !s.ready ||
+                    !positive(free) ||
+                    !ref ||
+                    !positive(ref) ||
+                    !lever ||
+                    fee === undefined
               }
               onClick={() =>
                 setQty(
                   closing
                     ? size(available, '1', m.lotSz, n)
-                    : size(free, ref || '', m.lotSz, n, lever),
+                    : size(free, ref || '', m.lotSz, n, lever, fee),
                 )
               }
             >

@@ -119,3 +119,8 @@ test('swap feed subscribes to the spot index and private positions separately', 
     { channel: 'account' },
   ]);
 });
+test('full-balance sizing includes the fee on leveraged notional', () => {
+  expect(size('100.2', '100', '0.000001', 100, '1', '0.002')).toBe('1');
+  expect(size('20.2', '100', '0.000001', 100, '5', '0.002')).toBe('1');
+  expect(size('108.8', '300', '0.000001', 100, '1', '0.002')).toBe('0.361942');
+});
