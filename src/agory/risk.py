@@ -1,0 +1,46 @@
+"""Drive funding and liquidation from the same clock as incoming commands."""
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING
+
+from agory.models import ExchangeError
+from agory.swap import Funding
+from agory.swap_prices import MAX_AGE, Premium
+
+
+if TYPE_CHECKING:
+    from agory.exchange import Exchange
+
+
+class RiskDriver:
+    def __init__(self, ex: Exchange):
+        self.ex = ex
+        self.cursor = -1
+        self.due = 0
+
+    def step(self) -> None:
+        store = self.ex.store
+        now = store.clock()
+        if now < self.due and store.sequence == self.cursor:
+            return
+        receipt = self.ex.tick()
+        # A liquidation may have changed a previously visited account.
+        self.cursor = receipt.first_seq - 1
+        with store.transaction():
+            due = [f.next_time for f in store.records(Funding)]
+            due.extend(
+                p.time + MAX_AGE + 1 for p in store.records(Premium) if p.time + MAX_AGE >= now
+            )
+            self.due = min(due, default=now + MAX_AGE)
+
+    async def run(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await asyncio.to_thread(self.step)
+            except ExchangeError:
+                logging.getLogger(__name__).exception('Risk calculation rolled back')
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=0.25)
+            except TimeoutError:
+                pass
