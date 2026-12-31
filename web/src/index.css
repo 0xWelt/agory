@@ -691,3 +691,101 @@ td input {
     padding-top: 16px;
   }
 }
+.products {
+  margin-top: 18px;
+  font-size: 15px;
+}
+.products + .strip {
+  margin-top: 0;
+}
+.swapQuotes {
+  display: flex;
+  gap: 12px 30px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.swapQuotes > div {
+  display: grid;
+  gap: 3px;
+}
+.swapQuotes .stale {
+  display: block;
+  color: #eac68a;
+}
+.swapQuotes button {
+  color: #adc3ff;
+}
+.swapTicket select,
+.leverage input {
+  margin: 0;
+  background: #20242b;
+  min-width: 0;
+  border: none;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.leverage input {
+  width: 74px;
+  color: white;
+  margin-left: auto;
+}
+.leverage button {
+  background: #303743;
+}
+.reduce {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0;
+}
+.reduce input {
+  accent-color: var(--up);
+}
+.swapTicket .seg {
+  margin: 10px 0;
+}
+.swapTicket [role='status'],
+.positions [role='status'] {
+  color: #f4ce8e;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.positions .scroll {
+  min-height: 80px;
+}
+.positions .empty {
+  padding: 16px 0;
+}
+.positions td input {
+  margin-top: 6px;
+}
+.desk .positions nav button:last-child {
+  margin-left: 0;
+}
+@media (max-width: 600px) {
+  .swapTicket select,
+  .leverage input,
+  .desk .leverage button {
+    padding: 6px 4px;
+    font-size: 11px;
+  }
+  .leverage input {
+    width: 46px;
+  }
+  .swapTicket .row,
+  .reduce {
+    flex-wrap: wrap;
+  }
+  .swapTicket .seg button {
+    font-size: 11px;
+    padding: 6px 2px;
+  }
+  .swapQuotes {
+    gap: 10px 16px;
+  }
+  .swapTicket .field {
+    font-size: 11px;
+  }
+}

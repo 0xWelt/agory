@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { api, number, message, product, useSnapshot, type Row } from './market';
-import { kinds, payload, positive, size } from './orders';
+import { aligned, kinds, payload, positive, size } from './orders';
 
-type Props = {
+export type Props = {
   instrument: Row;
   qty: string;
   setQty: (v: string) => void;
@@ -34,7 +34,8 @@ export function Ticket({
     currency = buy ? quote : base;
   const funds = balances?.find((r) => r.ccy === currency);
   const available = funds?.availBal ?? (balances ? '0' : '');
-  const valid = positive(qty) && (market || positive(price));
+  const validQty = budget ? aligned(qty, '0.00000001') : aligned(qty, m.lotSz, m.minSz);
+  const valid = validQty && (market || aligned(price, m.tickSz));
   async function submit() {
     if (!valid || busy) return;
     lock(true);
@@ -52,7 +53,7 @@ export function Ticket({
   }
   return (
     <section className="box ticket">
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy} onChangeCapture={() => report('')}>
         <div className="seg">
           {['buy', 'sell'].map((s) => (
             <button
@@ -150,7 +151,13 @@ export function Ticket({
           {busy ? '提交中…' : (buy ? '买入 ' : '卖出 ') + base}
         </button>
         <div role="status" id="msg">
-          {notice}
+          {price && !market && !aligned(price, m.tickSz)
+            ? '价格须为 ' + m.tickSz + ' 的整数倍'
+            : qty && !validQty
+              ? budget
+                ? '请输入有效的买入金额'
+                : '请检查最小数量和数量步长'
+              : notice}
         </div>
         <small>
           点盘口填价 · 价格步长 {m.tickSz} {quote}
@@ -178,6 +185,7 @@ const labels: Row = {
   uTime: '更新时间',
   ts: '时间',
   instId: '交易对',
+  posSide: '持仓方向',
   side: '方向',
   ordType: '类型',
   px: '价格',
@@ -210,18 +218,42 @@ function cell(r: Row, key: string) {
   if (!v) return '—';
   if (['cTime', 'uTime', 'ts'].includes(key))
     return new Date(+v).toLocaleString('zh-CN', { hour12: false });
+  if (key === 'posSide') return v === 'net' ? '净仓' : v === 'long' ? '多' : '空';
   if (key === 'side')
     return <span className={v === 'buy' ? 'pos' : 'neg'}>{v === 'buy' ? '买入' : '卖出'}</span>;
+  if (key === 'type')
+    return (
+      (
+        {
+          deposit: '入金',
+          reserve: '委托冻结',
+          release: '解冻',
+          trade: '现货成交',
+          swap_trade: '永续成交',
+          funding: '资金费',
+          adjust_margin: '调整保证金',
+          leverage: '调整杠杆',
+          liquidation: '强平',
+          margin_loss: '保证金扣减',
+          bankruptcy: '保险补偿',
+          transfer: '划转',
+        } as Row
+      )[r.notes] ||
+      r.notes ||
+      v
+    );
   if (key === 'ordType') return kinds[v] || v;
   if (key === 'state') return states[v] || v;
   if (key === 'sz' && r.tgtCcy === 'quote_ccy') return v + ' ' + r.instId.split('-')[1];
   return v;
 }
 function Actions({
+  instrument,
   r,
   refresh,
   report,
 }: {
+  instrument: Row;
   r: Row;
   refresh: () => void;
   report: (s: string) => void;
@@ -254,7 +286,15 @@ function Actions({
         <>
           <input aria-label="新价格" value={px} onChange={(e) => price(e.target.value)} />
           <input aria-label="新总数量" value={sz} onChange={(e) => quantity(e.target.value)} />
-          <button disabled={!positive(px) || !positive(sz)} onClick={() => void change(true)}>
+          <button
+            disabled={
+              r.instId === instrument.instId
+                ? !aligned(px, instrument.tickSz) ||
+                  !aligned(sz, instrument.lotSz, instrument.minSz)
+                : !positive(px) || !positive(sz)
+            }
+            onClick={() => void change(true)}
+          >
             确认
           </button>
           <button onClick={() => set(false)}>取消</button>
@@ -277,11 +317,13 @@ function Actions({
   );
 }
 export function Activity({
+  instrument,
   epoch,
   balances,
   refresh,
   error,
 }: {
+  instrument: Row;
   epoch: number;
   balances?: Row[];
   refresh: () => void;
@@ -289,13 +331,16 @@ export function Activity({
 }) {
   const [tab, select] = useState(0),
     [notice, report] = useState('');
+  const swap = instrument.instId.endsWith('-SWAP');
   const [name, path, fields] = tabs[tab];
   const history = useSnapshot<Row>(
-    path ? path + (path.startsWith('trade/') ? '?instType=' + product.instType : '') : '',
+    path
+      ? path + (path.startsWith('trade/') ? '?instType=' + (swap ? 'SWAP' : product.instType) : '')
+      : '',
     epoch,
   );
   const data = path ? history.data : balances;
-  const keys = fields.split(' ');
+  const keys = (swap ? fields.replace('instId side', 'instId posSide side') : fields).split(' ');
   return (
     <section className="activity">
       <nav>
@@ -321,7 +366,10 @@ export function Activity({
           <thead>
             <tr>
               {keys.map((k) => (
-                <th key={k}>{labels[k]}</th>
+                <th key={k}>
+                  {labels[k]}
+                  {swap && ['sz', 'fillSz', 'accFillSz'].includes(k) ? ' (张)' : ''}
+                </th>
               ))}
               {!tab && <th>操作</th>}
             </tr>
@@ -334,7 +382,7 @@ export function Activity({
                 ))}
                 {!tab && (
                   <td>
-                    <Actions r={r} refresh={refresh} report={report} />
+                    <Actions instrument={instrument} r={r} refresh={refresh} report={report} />
                   </td>
                 )}
               </tr>

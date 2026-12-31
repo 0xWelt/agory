@@ -1,0 +1,121 @@
+import { renderToStaticMarkup as render } from 'react-dom/server';
+import { expect, test } from 'vite-plus/test';
+import { Terminal } from './App';
+import { Positions } from './Swap';
+import { channels } from './market';
+import { aligned, direction, size, swapOrder } from './orders';
+import { usable } from './useSwap';
+
+const id = 'BTC-USDT-SWAP';
+test('swap cold start offers spot discovery, risk controls and no invented quotes', () => {
+  const html = render(
+    <Terminal
+      user="demo"
+      instrument={{ instId: id, tickSz: '0.01', lotSz: '0.000001', minSz: '0.000001' }}
+    />,
+  );
+  for (const title of [
+    '前往现货成交',
+    '数量 张',
+    '可用保证金',
+    '当前持仓',
+    '历史持仓',
+    '新杠杆倍数',
+    '只减仓',
+    '逐仓',
+    '全仓',
+    '保证金率',
+    '0.000001 张',
+  ])
+    expect(html).toContain(title);
+  expect(html).not.toMatch(/NaN|Infinity|undefined|<rect/);
+  expect(html).toMatch(/<button class="submit buyAct" disabled/);
+});
+test('index and mark require positive non-stale prices', () => {
+  expect(usable(undefined, 'idxPx')).toBe(false);
+  expect(usable({ idxPx: '0' }, 'idxPx')).toBe(false);
+  expect(usable({ markPx: '10', stale: 'true' }, 'markPx')).toBe(false);
+  expect(usable({ markPx: '10', valid: 'false' }, 'markPx')).toBe(false);
+  expect(usable({ idxPx: '10' }, 'idxPx')).toBe(true);
+});
+test('stale prices do not suppress existing position controls', () => {
+  const html = render(
+    <Positions
+      id={id}
+      epoch={1}
+      refresh={() => {}}
+      state={{
+        positions: [
+          {
+            instId: id,
+            posSide: 'net',
+            pos: '-0.002',
+            mgnMode: 'isolated',
+            lever: '5',
+            avgPx: '50000',
+          },
+        ],
+        ready: false,
+        mode: 'net_mode',
+        mark: undefined,
+        index: undefined,
+        error: undefined,
+        funding: undefined,
+      }}
+    />,
+  );
+  expect(html).toContain('市价全平');
+  expect(html).toContain('调整保证金');
+  expect(html).toContain('0.002');
+});
+test('hedged opening and closing use opposite sides on the same position', () => {
+  expect(direction(true, true, false)).toEqual({ side: 'buy', posSide: 'long' });
+  expect(direction(true, false, true)).toEqual({ side: 'sell', posSide: 'long' });
+  expect(direction(true, false, false)).toEqual({ side: 'sell', posSide: 'short' });
+  expect(direction(true, true, true)).toEqual({ side: 'buy', posSide: 'short' });
+});
+test('net orders permit reversal unless explicitly reduce-only and never send spot sizing', () => {
+  expect(swapOrder(id, 'cross', false, true, false, 'market', '42', '0.001')).toEqual({
+    instId: id,
+    tdMode: 'cross',
+    posSide: 'net',
+    side: 'buy',
+    ordType: 'market',
+    sz: '0.001',
+  });
+  expect(swapOrder(id, 'isolated', false, false, true, 'limit', '10.01', '0.000001')).toEqual({
+    instId: id,
+    tdMode: 'isolated',
+    posSide: 'net',
+    side: 'sell',
+    reduceOnly: true,
+    ordType: 'limit',
+    px: '10.01',
+    sz: '0.000001',
+  });
+});
+test('tick and lot validation uses exact decimal steps, sizing rounds down after leverage', () => {
+  expect(aligned('0.000001', '0.000001')).toBe(true);
+  expect(aligned('0.0000009', '0.000001')).toBe(false);
+  expect(aligned('0.000001', '0.000001', '0.000002')).toBe(false);
+  expect(aligned('100.011', '0.01')).toBe(false);
+  expect(aligned('100.01', '0.01')).toBe(true);
+  expect(size('1', '3', '0.000001', 100, '5')).toBe('1.666666');
+});
+test('swap feed subscribes to the spot index and private positions separately', () => {
+  expect(channels('public', id, true)).toEqual(
+    expect.arrayContaining([
+      { channel: 'index-tickers', instId: 'BTC-USDT' },
+      { channel: 'funding-rate', instId: id },
+      { channel: 'mark-price', instId: id },
+    ]),
+  );
+  expect(channels('private', 'demo', true)).toContainEqual({
+    channel: 'positions',
+    instType: 'SWAP',
+  });
+  expect(channels('private', 'demo', false)).toEqual([
+    { channel: 'orders', instType: 'SPOT' },
+    { channel: 'account' },
+  ]);
+});

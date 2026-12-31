@@ -24,8 +24,8 @@ export async function request<T>(
   const data = await res.json();
   if (
     path !== '/api/session' &&
-    ['50111', '50120'].includes(data.code) &&
-    data.msg === 'Sign in first'
+    ((data.code === '50111' && data.msg === 'Missing API key or session') ||
+      (data.code === '50120' && data.msg === 'Sign in first'))
   )
     location.reload();
   if (!res.ok) throw Error(data.msg || data.detail || res.statusText);
@@ -84,6 +84,7 @@ export function subscribe(
   id: string,
   refresh: () => void,
   status: (s: string) => void,
+  swap = false,
 ) {
   let closed = false,
     socket: WebSocket,
@@ -98,10 +99,7 @@ export function subscribe(
     socket = ws;
     ws.onopen = () => {
       if (closed) return;
-      const args =
-        kind === 'public'
-          ? ['books', 'trades', 'tickers'].map((channel) => ({ channel, instId: id }))
-          : [{ channel: 'orders', instType: product.instType }, { channel: 'account' }];
+      const args = channels(kind, id, swap);
       ws.send(JSON.stringify({ op: 'subscribe', args }));
       refresh();
       let seen = Date.now();
@@ -145,7 +143,7 @@ export function subscribe(
     socket.close();
   };
 }
-export function useStream(kind: 'public' | 'private', id: string) {
+export function useStream(kind: 'public' | 'private', id: string, swap = false) {
   const [status, set] = useState('连接中');
   const [epoch, bump] = useState(0);
   useEffect(() => {
@@ -158,7 +156,7 @@ export function useStream(kind: 'public' | 'private', id: string) {
           bump((n) => n + 1);
         }, 400);
     };
-    const stop = subscribe(kind, id, refresh, set);
+    const stop = subscribe(kind, id, refresh, set, swap);
     const fallback = window.setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
     return () => {
@@ -167,10 +165,27 @@ export function useStream(kind: 'public' | 'private', id: string) {
       window.clearInterval(fallback);
       window.removeEventListener('focus', refresh);
     };
-  }, [kind, id]);
+  }, [kind, id, swap]);
   return { status: id ? status : '未连接', epoch, refresh: () => bump((n) => n + 1) };
 }
 export function cumulative(rows: Level[]) {
   let sum = 0;
   return rows.map(([px, sz]) => ({ px, sz, total: (sum += +sz) }));
+}
+export function channels(kind: 'public' | 'private', id: string, swap: boolean) {
+  const instType = swap ? 'SWAP' : 'SPOT';
+  if (kind === 'private')
+    return [
+      { channel: 'orders', instType },
+      { channel: 'account' },
+      ...(swap ? [{ channel: 'positions', instType }] : []),
+    ];
+  const args = ['books', 'trades', 'tickers'].map((channel) => ({ channel, instId: id }));
+  if (swap)
+    args.push(
+      { channel: 'mark-price', instId: id },
+      { channel: 'funding-rate', instId: id },
+      { channel: 'index-tickers', instId: id.replace(/-SWAP$/, '') },
+    );
+  return args;
 }

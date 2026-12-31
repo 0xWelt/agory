@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Admin, Keys, LoginFields } from './Management';
 import { isLocal } from './accountApi';
+import { SwapQuotes, SwapTicket, Positions } from './Swap';
+import { useSwap } from './useSwap';
 import { Chart, OrderBook } from './Chart';
 import { Activity, Ticket } from './Trading';
 import {
@@ -48,11 +50,21 @@ function Login({ setup, done }: { setup: boolean; done: (s: Session) => void }) 
     </section>
   );
 }
-export function Terminal({ instrument: m, user }: { instrument: Row; user: string }) {
+export function Terminal({
+  instrument: m,
+  user,
+  spot,
+}: {
+  instrument: Row;
+  user: string;
+  spot?: () => void;
+}) {
   const id = m.instId,
     query = '?instId=' + encodeURIComponent(id);
-  const market = useStream('public', id),
-    account = useStream('private', user);
+  const swap = id.endsWith('-SWAP');
+  const market = useStream('public', id, swap),
+    account = useStream('private', user, swap);
+  const state = useSwap(swap ? id : '', market.epoch, account.epoch);
   const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch);
   const books = useSnapshot<{ asks: Level[]; bids: Level[] }>(
     'market/books' + query + '&sz=50',
@@ -75,7 +87,8 @@ export function Terminal({ instrument: m, user }: { instrument: Row; user: strin
       <div className="strip">
         <div>
           <b className="pair">
-            {id.replace('-', '/')} <small>{product.name}</small>
+            {id.replace('-SWAP', '').replace('-', '/')}{' '}
+            <small>{swap ? '永续' : product.name}</small>
           </b>
           <small>{id}</small>
         </div>
@@ -96,7 +109,7 @@ export function Terminal({ instrument: m, user }: { instrument: Row; user: strin
           </b>
         </div>
         <div>
-          <small>24h 成交量 ({id.split('-')[0]})</small>
+          <small>24h 成交量 ({swap ? '张' : id.split('-')[0]})</small>
           <b>{t.vol24h || '—'}</b>
         </div>
         <div>
@@ -112,6 +125,7 @@ export function Terminal({ instrument: m, user }: { instrument: Row; user: strin
         </div>
       </div>
       {(ticker.error || balance.error) && <p role="alert">{ticker.error || balance.error}</p>}
+      {swap && <SwapQuotes state={state} spot={() => spot?.()} />}
       <div className="cols">
         <Chart id={id} epoch={market.epoch} book={book} />
         <OrderBook
@@ -128,19 +142,49 @@ export function Terminal({ instrument: m, user }: { instrument: Row; user: strin
             }
           }}
         />
-        <Ticket
-          {...{ instrument: m, qty, setQty, balances, refresh, price, setPrice, kind, setKind }}
-        />
+        {swap ? (
+          <SwapTicket
+            state={state}
+            epoch={account.epoch}
+            {...{ instrument: m, qty, setQty, balances, refresh, price, setPrice, kind, setKind }}
+          />
+        ) : (
+          <Ticket
+            {...{ instrument: m, qty, setQty, balances, refresh, price, setPrice, kind, setKind }}
+          />
+        )}
       </div>
-      <Activity epoch={account.epoch} refresh={refresh} balances={balances} error={balance.error} />
+      {swap && <Positions id={id} state={state} epoch={account.epoch} refresh={refresh} />}
+      <Activity
+        instrument={m}
+        epoch={account.epoch}
+        refresh={refresh}
+        balances={balances}
+        error={balance.error}
+      />
     </>
   );
 }
 function Workspace({ user }: { user: string }) {
+  const [swap, change] = useState(false);
+  return (
+    <>
+      <nav className="products">
+        {['现货', '永续'].map((v, i) => (
+          <button key={v} className={swap === !!i ? 'pick' : ''} onClick={() => change(!!i)}>
+            {v}
+          </button>
+        ))}
+      </nav>
+      <Listing key={String(swap)} user={user} swap={swap} spot={() => change(false)} />
+    </>
+  );
+}
+function Listing({ user, swap, spot }: { user: string; swap: boolean; spot: () => void }) {
   const [id, set] = useState(''),
     [epoch, bump] = useState(0);
   const { data, error } = useSnapshot<Row>(
-    'public/instruments?instType=' + product.instType,
+    'public/instruments?instType=' + (swap ? 'SWAP' : product.instType),
     epoch,
   );
   const list = data?.filter((m) => !m.state || m.state === 'live') || [];
@@ -148,7 +192,7 @@ function Workspace({ user }: { user: string }) {
   if (!current)
     return (
       <div className="empty">
-        {error || (data ? '暂无可交易的现货交易对' : '加载交易对…')}{' '}
+        {error || (data ? '暂无可交易品种' : '加载交易对…')}{' '}
         <button onClick={() => bump(epoch + 1)}>刷新</button>
       </div>
     );
@@ -165,7 +209,7 @@ function Workspace({ user }: { user: string }) {
           ))}
         </select>
       )}
-      <Terminal key={current.instId} instrument={current} user={user} />
+      <Terminal spot={spot} key={current.instId} instrument={current} user={user} />
     </>
   );
 }
