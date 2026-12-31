@@ -3,7 +3,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from agory.exchange import ISSUER, Exchange
+from agory import Exchange
+from agory.ledger import ISSUER
 from agory.models import ExchangeError, Movement, fixed, fmt, multiply
 
 

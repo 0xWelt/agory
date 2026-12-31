@@ -112,3 +112,30 @@ class Receipt:
     first_seq: int
     last_seq: int
     order_id: str = ''
+
+
+@dataclass(frozen=True, slots=True)
+class Trade:
+    id: str
+    symbol: str
+    time: int
+    price: int
+    size: int
+    side: str
+
+
+@dataclass(frozen=True, slots=True)
+class Fill:
+    id: str
+    trade_id: str
+    order_id: str
+    owner: str
+    symbol: str
+    side: str
+    price: int
+    size: int
+    time: int
+    maker: bool
+    fee: int
+    fee_ccy: str
+    pnl: int = 0
