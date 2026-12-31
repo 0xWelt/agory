@@ -56,6 +56,23 @@ jobs:
             uv pip install --python "$RUNNER_TEMP/installed/bin/python" "$file"
             "$RUNNER_TEMP/installed/bin/python" -I .github/smoke.py
           done
+      - name: Verify a fresh container and the persistent market volume
+        if: github.event_name == 'pull_request'
+        env:
+          COMPOSE_PROJECT_NAME: agory-check-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          trap 'docker compose down --volumes' EXIT
+          docker compose build agory
+          python -c 'import secrets; password = secrets.token_urlsafe(24); print(password); print(password)' |
+            docker compose run --rm -T agory init --admin smoke
+          docker compose up --detach --wait --wait-timeout 60
+          curl -fsS http://127.0.0.1:8000/api/session | python -c 'import json,sys; assert json.load(sys.stdin)["setup"] is False'
+          docker compose exec -T agory python -I -c 'import os; assert os.getuid() == 10001'
+          docker compose exec -T agory python -I - < examples/two_agents.py
+          curl -fsS http://127.0.0.1:8000/ | grep -q '<title>Agory</title>'
+          docker compose up --force-recreate --detach --wait --wait-timeout 60
+          curl -fsS http://127.0.0.1:8000/api/session | python -c 'import json,sys; assert json.load(sys.stdin)["setup"] is False'
       - id: manifest
         run: |
           cd packages
