@@ -1,0 +1,135 @@
+"""Price-time priority planning. No account, storage or clock side effects."""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from agory.models import UNIT, ExchangeError, multiply
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+
+@dataclass(frozen=True, slots=True)
+class Order:
+    id: str
+    owner: str
+    symbol: str
+    side: str
+    price: int
+    size: int
+    priority: int
+    created: int
+    updated: int
+    kind: str = 'limit'
+    client_id: str = ''
+    stp: str = 'cancel_maker'
+    state: str = 'live'
+    filled: int = 0
+    value: int = 0
+    held: int = 0
+    reason: str = ''
+    budget: int = 0
+    tag: str = ''
+
+    @property
+    def active(self) -> bool:
+        return self.state in ('live', 'partially_filled')
+
+    @property
+    def remaining(self) -> int:
+        return self.size - self.filled
+
+    @property
+    def buying(self) -> bool:
+        return self.side == 'buy'
+
+
+@dataclass(frozen=True, slots=True)
+class Match:
+    maker: Order
+    size: int
+
+    @property
+    def cancel_maker(self) -> bool:
+        return self.size == 0
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    actions: tuple[Match, ...]
+    cancel_reason: str = ''
+
+    @property
+    def filled(self) -> int:
+        return sum(action.size for action in self.actions)
+
+
+def validate_kind(taker: Order) -> None:
+    if taker.side not in ('buy', 'sell') or taker.kind not in (
+        'limit',
+        'ioc',
+        'fok',
+        'post_only',
+        'market',
+    ):
+        raise ExchangeError('51000', 'Invalid side or order type')
+    if taker.stp not in ('cancel_maker', 'cancel_taker', 'cancel_both') or (
+        taker.kind == 'fok' and taker.stp == 'cancel_both'
+    ):
+        raise ExchangeError('51000', 'Invalid self-trade prevention mode')
+
+
+def plan(taker: Order, book: Iterable[Order], lot: int) -> Plan:
+    """Plan all effects up front so failed FOK and post-only cannot mutate the book."""
+    validate_kind(taker)
+    makers = [o for o in book if o.symbol == taker.symbol and o.active and o.side != taker.side]
+    makers.sort(key=lambda o: (o.price if taker.buying else -o.price, o.priority))
+    actions: list[Match] = []
+    left = taker.remaining
+    budget = taker.budget
+    reason = ''
+    for maker in makers:
+        if left <= 0:
+            break
+        if taker.kind != 'market' and (
+            maker.price > taker.price if taker.buying else maker.price < taker.price
+        ):
+            break
+        if taker.kind == 'post_only':
+            return Plan((), 'post_only')
+        size = min(left, maker.remaining)
+        if taker.budget:
+            size = min(size, budget * UNIT // (maker.price * lot) * lot)
+            if not size:
+                break
+        if maker.owner == taker.owner:
+            if taker.stp != 'cancel_taker':
+                actions.append(Match(maker, 0))
+            if taker.stp != 'cancel_maker':
+                reason = 'self_trade'
+                break
+            continue
+        actions.append(Match(maker, size))
+        left -= size
+        if taker.budget:
+            budget -= multiply(maker.price, size)
+    if left and taker.kind == 'fok':
+        return Plan((), 'fok')
+    if left and taker.kind in ('ioc', 'market') and not reason:
+        reason = 'unfilled'
+    return Plan(tuple(actions), reason)
+
+
+def depth(orders: Iterable[Order], limit: int = 20) -> dict[str, list[tuple[int, int, int]]]:
+    """Return price, aggregated open size and order count for each level."""
+    levels: dict[str, dict[int, tuple[int, int]]] = {'bids': {}, 'asks': {}}
+    for order in orders:
+        if order.active:
+            prices = levels['bids' if order.buying else 'asks']
+            quantity, count = prices.get(order.price, (0, 0))
+            prices[order.price] = (quantity + order.remaining, count + 1)
+    return {
+        key: [(p, *prices[p]) for p in sorted(prices, reverse=key == 'bids')[:limit]]
+        for key, prices in levels.items()
+    }
