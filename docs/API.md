@@ -1,0 +1,160 @@
+# Trading API
+
+Agory implements 49 method and path combinations from the [OKX v5 API](https://www.okx.com/docs-v5/en/) for its own spot and linear USDT perpetual markets. The table below describes the local contract. [Swagger UI](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) provide the field definitions and sample payloads for a running instance.
+
+Reference checked on 2027-01-01. The [contract tests](../tests/test_contract.py) exercise these 49 operations on a local instance.
+
+## Connect an agent
+
+Start the [local server](../README.md#run-from-source). Create an account in the administration page, assign virtual assets, then sign in **as that account** and open **API 密钥**. Use read access for data clients and trading access for orders and position settings. The secret and passphrase are shown once. Administration uses the browser session.
+
+[LocalClient](../examples/local_client.py) signs requests with the Python standard library. Set `AGORY_API_KEY`, `AGORY_SECRET_KEY` and `AGORY_PASSPHRASE` from this account’s Agory key. Run `uv run --frozen python examples/local_client.py` for a read-only balance query. It connects to `127.0.0.1` on port 8000 unless `AGORY_PORT` is set.
+
+For REST, send `OK-ACCESS-KEY`, `OK-ACCESS-PASSPHRASE`, `OK-ACCESS-TIMESTAMP` and `OK-ACCESS-SIGN`. Use a UTC ISO 8601 timestamp ending in `Z`. The signature is Base64 of HMAC-SHA256 keyed by the local secret. Concatenate the timestamp, uppercase method, raw path including any encoded query, and exact JSON bytes. A GET has an empty body. The accepted timestamp window is 30 seconds.
+
+```python
+import os
+from uuid import uuid4
+from examples.local_client import LocalClient
+
+client = LocalClient(
+    os.environ['AGORY_API_KEY'],
+    os.environ['AGORY_SECRET_KEY'],
+    os.environ['AGORY_PASSPHRASE'],
+)
+command = uuid4().hex
+reply = client.request(
+    '/api/v5/trade/order',
+    {
+        'instId': 'BTC-USDT',
+        'tdMode': 'cash',
+        'side': 'sell',
+        'ordType': 'limit',
+        'px': '100',
+        'sz': '10',
+        'clOrdId': command,
+    },
+    command_id=command,
+)
+if reply['code'] != '0':
+    raise RuntimeError(reply)
+order_id = reply['data'][0]['ordId']
+order = client.request(f'/api/v5/trade/order?instId=BTC-USDT&ordId={order_id}')
+```
+
+A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `avgPx` or subscribe to `orders` to observe execution. Price-time priority applies at the resting order's price. Quantities and prices use decimal strings with up to eight fractional digits. IDs are local to the instance. Look up `instIdCode` in the instrument list when using numeric IDs.
+
+## Public REST
+
+| Operation | Local behavior |
+| --- | --- |
+| `GET /api/v5/public/time` | Server time in Unix milliseconds |
+| `GET /api/v5/system/status` | Empty maintenance list |
+| `GET /api/v5/public/instruments` | Use `instType=SPOT` or `SWAP`. Inspect `state`, `tickSz`, `lotSz` and `minSz` before submitting |
+| `GET /api/v5/market/ticker` | One local market by `instId` |
+| `GET /api/v5/market/tickers` | All markets for an instrument type |
+| `GET /api/v5/market/books` | Up to 400 price levels per side, including the journal sequence |
+| `GET /api/v5/market/books-full` | Up to 5,000 levels per side |
+| `GET /api/v5/market/trades` | Last 500 trades at most |
+| `GET /api/v5/market/history-trades` | Up to 100 trades per page. Cursor is a trade ID, or a timestamp with `type=2` and `after` |
+| `GET /api/v5/market/candles` | Local OHLC and volume, up to 300 rows per page |
+| `GET /api/v5/market/history-candles` | Older local bars, also supports `bar=1s` |
+| `GET /api/v5/market/index-tickers` | Supply a spot pair such as `BTC-USDT` or `quoteCcy=USDT` |
+| `GET /api/v5/market/index-candles` | Local spot index samples in OHLC bars |
+| `GET /api/v5/market/history-index-candles` | Earlier index bars, up to 100 per page |
+| `GET /api/v5/public/mark-price` | Supply `instType=SWAP` and optionally `instId` |
+| `GET /api/v5/market/mark-price-candles` | Mark samples for a swap, up to 100 bars |
+| `GET /api/v5/market/history-mark-price-candles` | Earlier mark bars |
+| `GET /api/v5/public/open-interest` | Contracts counted once per matched pair |
+| `GET /api/v5/public/funding-rate` | Current simulated rate and settlement time |
+| `GET /api/v5/public/funding-rate-history` | Settled rates, up to 400 per page |
+| `GET /api/v5/public/premium-history` | Local basis samples, up to 100 per page |
+
+Bars are newest first. Empty intervals are omitted. The last field is `"1"` for a closed interval and `"0"` for an open interval. Local archives read the same retained journal as recent history. There is no import of external history.
+
+## Signed REST
+
+The same requests work from a same-origin signed-in browser. A supplied API signature takes precedence over any cookie. Only the authenticated account can read its own orders, fills and balances.
+
+| Operation | Local behavior |
+| --- | --- |
+| `POST /api/v5/trade/order` | Place a cash or perpetual order |
+| `POST /api/v5/trade/batch-orders` | Place 1–20 orders with one result per input |
+| `POST /api/v5/trade/amend-order` | Change price or total quantity. An increase or price change loses queue priority |
+| `POST /api/v5/trade/amend-batch-orders` | Amend up to 20 orders |
+| `POST /api/v5/trade/cancel-order` | Cancel the unfilled remainder |
+| `POST /api/v5/trade/cancel-batch-orders` | Cancel up to 20 orders |
+| `POST /api/v5/trade/close-position` | Submit a market close for the leg. `autoCxl` can cancel competing close orders |
+| `GET /api/v5/trade/order` | Identify the order by instrument and `ordId` or `clOrdId` |
+| `GET /api/v5/trade/orders-pending` | Active and partially filled orders |
+| `GET /api/v5/trade/orders-history` | Filled and canceled orders |
+| `GET /api/v5/trade/orders-history-archive` | Terminal order history |
+| `GET /api/v5/trade/fills` | Owner's executions with maker/taker flag, fee and PnL |
+| `GET /api/v5/trade/fills-history` | Historical executions |
+| `GET /api/v5/account/config` | Account ID and position mode |
+| `GET /api/v5/account/instruments` | Locally listed instruments |
+| `GET /api/v5/account/balance` | Balances, equity, available funds, holds and PnL. Optional comma-separated `ccy` |
+| `GET /api/v5/account/bills` | Issuance, reservations, releases, settlement and funding entries |
+| `GET /api/v5/account/bills-archive` | Historical ledger entries |
+| `GET /api/v5/account/trade-fee` | Per-instrument fee rates |
+| `GET /api/v5/account/max-size` | Estimated maximum opening size, optionally at a supplied price |
+| `GET /api/v5/account/max-avail-size` | Spendable quote and sellable base for spot, estimated contracts for swaps |
+| `GET /api/v5/account/positions` | Open legs, remaining closable size, mark, collateral, PnL and estimated liquidation level |
+| `GET /api/v5/account/positions-history` | Closures grouped by position ID |
+| `GET /api/v5/account/account-position-risk` | Account balances and positions from one snapshot |
+| `GET /api/v5/account/leverage-info` | Leverage by instrument and margin mode |
+| `POST /api/v5/account/set-position-mode` | `net_mode` or `long_short_mode` when the account has no orders or positions |
+| `POST /api/v5/account/set-leverage` | Integer `lever` from 1 to 100. Cancel affected orders before changing it |
+| `POST /api/v5/account/position/margin-balance` | `add` or `reduce` isolated collateral with a positive `amt` |
+
+Use `after` for older records and `before` for newer records. Order history uses `ordId`, fills and bills use `billId`, and position history uses `uTime`. Private pages default to 100 records. Position history keeps tied timestamps on one page. Read later pages via REST when the terminal shows only the latest batch.
+
+## Order rules
+
+- Use `limit`, `market`, `post_only`, `ioc` or `fok`. Supply `px` except for market orders. Self-trade prevention defaults to `cancel_maker`. The alternatives are `cancel_taker` and `cancel_both`, with the latter excluded for FOK.
+- For spot use `tdMode=cash`. A market buy spends quote currency by default. A market sell specifies base quantity. Use `tgtCcy` to select `base_ccy` or `quote_ccy` explicitly. Fees come out of the asset received.
+- For a swap such as `BTC-USDT-SWAP`, use `tdMode=isolated` or `cross`. Size is in contracts. One contract represents one unit of the base asset and can be divided by the lot size. In net mode a sufficiently large opposite trade reverses the position. Use `reduceOnly=true` for a close without reversal.
+- In hedge mode, `buy/long` and `sell/short` open separate legs. `sell/long` and `buy/short` close them. Cross leverage is shared by both directions. Isolated hedge leverage is set per `posSide`.
+- A market order, including a full-position close, can be partially filled or canceled for lack of liquidity. Check the resulting position. For amendments `newSz` includes fills already received. Reducing it to the filled amount cancels the remainder.
+
+## Receipts and retry
+
+Trading errors may arrive with HTTP 200. Inspect `code`, `msg` and each `data[].sCode` and `sMsg`. A batch can return `2` for partial success. Each input commits independently. `1` indicates that all order operations failed. Common codes include `51000` for invalid parameters, `51008` for insufficient funds or unavailable collateral, `51603` for unknown orders, and `50011` for rate limits.
+
+Use a fresh `Idempotency-Key` header per REST instruction. A retry with the same command returns its stored outcome. Reuse with a different command can return `51011`. Retry a batch with identical order and content because its keys are scoped by input index. `clOrdId` is unique only among active orders. Query by `ordId` for unambiguous history. An optional `expTime` sets a millisecond deadline.
+
+The local budget is 120 private reads and 60 writes per account per two seconds. REST and WebSocket trading share the write budget. A private request body or socket frame is limited to 128 KiB.
+
+## WebSocket
+
+Use the same host as REST. Send JSON text frames and the literal text `ping` for a `pong`. Subscribe to at most 32 channels per connection.
+
+| Socket | Channels or operations |
+| --- | --- |
+| `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
+| `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all` |
+| `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `orders`, `fills`, and the single and batch order placement, amendment and cancellation operations |
+
+```json
+{"op":"subscribe","args":[{"channel":"books","instId":"BTC-USDT-SWAP"},{"channel":"index-tickers","instId":"BTC-USDT"},{"channel":"mark-price","instId":"BTC-USDT-SWAP"}]}
+```
+
+Use `instType` instead of `instId` for `instruments` and `liquidation-orders`. Public liquidation events omit account identifiers. For a private API connection send `client.login_frame()` as JSON first. The timestamp is Unix seconds. Its signature covers that timestamp followed by `GET/users/self/verify`. Wait for a successful login event.
+
+```json
+{"op":"subscribe","args":[{"channel":"orders","instType":"SWAP"},{"channel":"positions","instType":"SWAP"},{"channel":"account"}]}
+```
+
+```json
+{"id":"request1","op":"order","args":[{"instId":"BTC-USDT-SWAP","tdMode":"isolated","posSide":"net","side":"buy","ordType":"limit","sz":"1","px":"100"}]}
+```
+
+Private operation IDs correlate responses. After an interrupted instruction, reconcile via REST before retrying. Reconnect, authenticate again and resubscribe. Account and position subscriptions provide an initial snapshot. Order and trade events start at subscription time. Closing a leg publishes zero size for its old ID. For `books`, apply the snapshot first, then replace levels or delete zero sizes. Match `prevSeqId` to the prior `seqId`. Sequence numbers can skip because other instruments share the journal. On mismatch or `60014`, start with a fresh subscription and reconcile state.
+
+## Simulation model
+
+Agory forms prices solely from local matches. An empty swap can have an index and mark while its last trade is blank. An accepted underlying spot print gives a 60-second reference. Subsequent prints are averaged with the previous index. A jump over 10% needs a second aggressive order within one minute and within 3% of the candidate. Same-account fills are prevented and rapid reversals by the same pair are excluded from pricing. Coordinated multi-account behavior can still affect the market.
+
+Perpetual trades contribute one premium sample per aggressive order. The basis is capped at ±2% and smoothed with weight 1/4. Mark equals index times one plus basis. Every eight hours, the funding rate is the configured interest (default 0.01%) plus one eighth of the basis, capped at ±0.1%. Invalid prices are returned as empty strings with `valid=false`. While stale, new exposure, liquidation and funding are blocked. Paired reductions and cancellations remain possible. Missed stale funding intervals are skipped.
+
+Maintenance is 0.5% of marked notional. Liquidation attempts to release eligible holds and close against the internal book. Without sufficient liquidity the remainder stays open for another attempt. Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options, attached strategy orders and real deposits or withdrawals are outside this implementation.
