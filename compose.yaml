@@ -1,0 +1,10 @@
+services:
+  agory:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${AGORY_ADDRESS:-127.0.0.1}:${AGORY_PORT:-8000}:8000"
+    volumes:
+      - market:/data
+volumes:
+  market:
