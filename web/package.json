@@ -1,0 +1,48 @@
+{
+  "name": "agory-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agory web terminal",
+  "homepage": "https://github.com/0xWelt/agory",
+  "license": "MIT",
+  "author": "0xWelt",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/0xWelt/agory.git",
+    "directory": "web"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "check": "vp check",
+    "lint": "vp lint",
+    "preview": "vp preview",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~7.0.2",
+    "vite-plus": "1.12.0"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vitest": "5.1.2"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": "12.2.3",
+      "onFail": "download"
+    }
+  }
+}
