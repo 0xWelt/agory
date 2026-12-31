@@ -1,0 +1,813 @@
+"""Linear USDT perpetuals. One contract represents one unit of the base asset."""
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+from agory.book import Order, plan
+from agory.ledger import CLEARING, FEES, INSURANCE, Ledger
+from agory.models import UNIT, ExchangeError, Instrument, Movement, Receipt, fixed, multiply
+from agory.swap_prices import MAX_AGE, MAX_RATE, RATE, IndexTrade, observe, prices
+
+
+if TYPE_CHECKING:
+    from agory.book import Plan
+    from agory.exchange import Exchange
+    from agory.models import Trade
+
+INTERVAL = 8 * 3600 * 1000
+MAINTENANCE = UNIT // 200
+CCY = 'USDT'
+
+
+@dataclass(frozen=True, slots=True)
+class Funding:
+    next_time: int
+    interest: int = RATE
+
+
+@dataclass(frozen=True, slots=True)
+class Status:
+    symbol: str
+    index_price: int
+    mark_price: int
+    funding_rate: int
+    next_funding_time: int
+    time: int
+    valid: bool
+    basis: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PositionMode:
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class Leverage:
+    value: int
+
+
+@dataclass(frozen=True, slots=True)
+class Position:
+    owner: str
+    symbol: str
+    mode: str
+    pos_side: str
+    leverage: int
+    size: int = 0
+    cost: int = 0
+    margin: int = 0
+    realized_pnl: int = 0
+    funding: int = 0
+    updated: int = 0
+    mark_price: int = 0
+    upl: int = 0
+    mmr: int = 0
+    margin_ratio: int = 0
+    opened: int = 0
+    id: str = ''
+
+    @property
+    def avg_price(self) -> int:
+        return self.cost * UNIT // abs(self.size) if self.size else 0
+
+    @property
+    def key(self) -> str:
+        return key(self.owner, self.symbol, self.mode, self.pos_side)
+
+
+def key(owner: str, symbol: str, mode: str, pos_side: str) -> str:
+    if mode not in ('cross', 'isolated') or pos_side not in ('net', 'long', 'short'):
+        raise ExchangeError('51000', 'Invalid margin mode or position side')
+    return ':'.join((owner, symbol, mode, pos_side))
+
+
+def save(ex: Ledger, p: Position) -> None:
+    ex.store.put(p.key, p, owner=p.owner, symbol=p.symbol, active=bool(p.size))
+
+
+def ceil_div(n: int, d: int) -> int:
+    return -(-n // d)
+
+
+@dataclass(frozen=True, slots=True)
+class FundingRate:
+    id: str
+    symbol: str
+    time: int
+    funding_rate: int
+    index_price: int
+    mark_price: int
+    basis: int
+
+
+@dataclass(frozen=True, slots=True)
+class FundingEntry:
+    id: str
+    owner: str
+    symbol: str
+    mode: str
+    pos_side: str
+    time: int
+    funding_rate: int
+    size: int
+    mark_price: int
+    amount: int
+    insurance: int
+
+
+@dataclass(frozen=True, slots=True)
+class PositionClose:
+    id: str
+    owner: str
+    symbol: str
+    mode: str
+    pos_side: str
+    opened: int
+    time: int
+    size: int
+    avg_price: int
+    close_price: int
+    realized_pnl: int
+    fee: int
+    leverage: int
+    trade_id: str
+    liquidation: bool
+    remaining: int
+    position_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class DryBook:
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class Liquidation:
+    id: str
+    owner: str
+    symbol: str
+    mode: str
+    pos_side: str
+    time: int
+    mark_price: int
+    size: int
+    filled: int
+    order_id: str
+    insurance: int
+    state: str
+
+
+class SwapLedger(Ledger):
+    def funding_history(
+        self, symbol: str, *, limit: int = 100, before: int | None = None
+    ) -> list[FundingRate]:
+        return self.store.records(FundingRate, symbol=symbol, limit=limit, before=before)
+
+    def funding_entries(
+        self, owner: str, symbol: str | None = None, *, limit: int = 100, before: int | None = None
+    ) -> list[FundingEntry]:
+        return self.store.records(
+            FundingEntry, owner=owner, symbol=symbol, limit=limit, before=before
+        )
+
+    def position_history(
+        self, owner: str, symbol: str | None = None, *, limit: int = 100, before: int | None = None
+    ) -> list[PositionClose]:
+        return self.store.records(
+            PositionClose, owner=owner, symbol=symbol, limit=limit, before=before
+        )
+
+    def liquidations(
+        self, owner: str, symbol: str | None = None, *, limit: int = 100, before: int | None = None
+    ) -> list[Liquidation]:
+        return self.store.records(
+            Liquidation, owner=owner, symbol=symbol, limit=limit, before=before
+        )
+
+    def adjust_margin(
+        self,
+        owner: str,
+        symbol: str,
+        amount: str,
+        *,
+        add: bool = True,
+        pos_side: str = 'net',
+        command_id: str | None = None,
+    ) -> Receipt:
+        units = fixed(amount)
+
+        def apply() -> str:
+            self.account(owner)
+            p = self.store.get(Position, key(owner, symbol, 'isolated', pos_side))
+            if not p or not p.size or not isinstance(add, bool):
+                raise ExchangeError('51000', 'Expected an isolated position')
+            delta = units if add else -units
+            if add:
+                check_collateral(self, owner, units, require_mark=True)
+            else:
+                status = self.swap_status(symbol)
+                floor = ceil_div(p.cost, p.leverage)
+                if (
+                    not status.valid
+                    or p.margin - units + min(0, unrealized(p, status.mark_price)) < floor
+                ):
+                    raise ExchangeError('51008', 'Cannot release collateral')
+            self._post('adjust_margin', p.key, [Movement(owner, CCY, -delta, delta)])
+            save(self, replace(p, margin=p.margin + delta, updated=self.store.clock()))
+            return ''
+
+        return self.store.execute(
+            owner, command_id, ['adjust_margin', symbol, pos_side, units, add], apply
+        )
+
+    def transfer(
+        self,
+        owner: str,
+        recipient: str,
+        currency: str,
+        amount: str,
+        *,
+        command_id: str | None = None,
+    ) -> Receipt:
+        units = fixed(amount)
+
+        def apply() -> str:
+            self.account(owner)
+            self.account(recipient)
+            if owner == recipient:
+                raise ExchangeError('51000', 'Expected another account')
+            if currency == CCY:
+                check_collateral(self, owner, units, require_mark=True)
+            self._post(
+                'transfer',
+                str(self.store.sequence + 1),
+                [Movement(owner, currency, -units), Movement(recipient, currency, units)],
+            )
+            return ''
+
+        return self.store.execute(
+            owner, command_id, ['transfer', recipient, currency, units], apply
+        )
+
+    def add_swap(
+        self,
+        symbol: str,
+        *,
+        tick_size: str = '0.01',
+        lot_size: str = '0.000001',
+        min_size: str | None = None,
+        maker_fee: str = '0',
+        taker_fee: str = '0',
+        funding_rate: str = '0.0001',
+    ) -> Instrument:
+        if not symbol.endswith('-USDT-SWAP') or symbol.count('-') != 2:
+            raise ExchangeError('51000', 'Expected linear USDT swap')
+        spot = self.instrument(symbol.removesuffix('-SWAP'))
+        interest = fixed(funding_rate.removeprefix('-'), zero=True) * (
+            -1 if funding_rate.startswith('-') else 1
+        )
+        if abs(interest) > MAX_RATE:
+            raise ExchangeError('51000', 'Funding rate exceeds cap')
+        market = Instrument(
+            symbol,
+            spot.base,
+            CCY,
+            fixed(tick_size),
+            fixed(lot_size),
+            fixed(lot_size if min_size is None else min_size),
+            fixed(maker_fee, zero=True),
+            fixed(taker_fee, zero=True),
+            swap=True,
+        )
+        with self.store.transaction(write=True):
+            if self.store.get(Instrument, symbol):
+                raise ExchangeError('51000', 'Instrument already exists')
+            self.store.put(symbol, market, symbol=symbol)
+            self.store.put(
+                symbol,
+                Funding((self.store.clock() // INTERVAL + 1) * INTERVAL, interest),
+                symbol=symbol,
+            )
+        return market
+
+    def swap_status(self, symbol: str) -> Status:
+        schedule = self.store.get(Funding, symbol)
+        if not schedule:
+            raise ExchangeError('51001', 'Unknown swap')
+        source = self.store.get(IndexTrade, symbol.removesuffix('-SWAP'))
+        now = self.store.clock()
+        valid = bool(source and 0 <= now - source.time <= MAX_AGE)
+        price = source.price if source and valid else 0
+        mark, rate, basis = prices(self, symbol, price, now, schedule.interest)
+        return Status(
+            symbol,
+            price,
+            mark,
+            rate,
+            schedule.next_time,
+            source.time if source else 0,
+            valid,
+            basis,
+        )
+
+    def position_mode(self, owner: str) -> str:
+        current = self.store.get(PositionMode, owner)
+        return current.value if current else 'net_mode'
+
+    def set_position_mode(self, owner: str, mode: str, *, command_id: str | None = None) -> Receipt:
+        def change() -> str:
+            self.account(owner)
+            if mode not in ('net_mode', 'long_short_mode'):
+                raise ExchangeError('51000', 'Invalid position mode')
+            if mode == self.position_mode(owner):
+                return ''
+            if self.store.records(
+                Position, owner=owner, active=True, limit=1
+            ) or self.store.records(Order, owner=owner, active=True, limit=1):
+                raise ExchangeError(
+                    '59000', 'Close positions and cancel orders before changing mode'
+                )
+            self.store.put(owner, PositionMode(mode), owner=owner)
+            return ''
+
+        return self.store.execute(owner, command_id, ['position_mode', mode], change)
+
+    def leverage(self, owner: str, symbol: str, mode: str, pos_side: str = 'net') -> int:
+        self.swap_status(symbol)
+        k = key(owner, symbol, mode, 'net' if mode == 'cross' else pos_side)
+        return (self.store.get(Leverage, k) or Leverage(1)).value
+
+    def set_leverage(
+        self,
+        owner: str,
+        symbol: str,
+        leverage: int,
+        *,
+        mode: str = 'cross',
+        pos_side: str = 'net',
+        command_id: str | None = None,
+    ) -> Receipt:
+        def change() -> str:
+            self.account(owner)
+            status = self.swap_status(symbol)
+            k = key(owner, symbol, mode, pos_side)
+            hedge = self.position_mode(owner) == 'long_short_mode'
+            if (pos_side != 'net') != (hedge and mode == 'isolated'):
+                raise ExchangeError('51000', 'Invalid leverage side for this account')
+            if type(leverage) is not int or not 1 <= leverage <= 100:
+                raise ExchangeError('51000', 'Invalid leverage')
+            sides = ('long', 'short') if hedge and mode == 'cross' else (pos_side,)
+            if any(
+                o.mode == mode and o.pos_side in sides
+                for o in self.store.records(Order, owner=owner, symbol=symbol, active=True)
+            ):
+                raise ExchangeError('51000', 'Cancel active orders before changing leverage')
+            for side in sides:
+                p = self.store.get(Position, key(owner, symbol, mode, side))
+                if p and p.size and leverage != p.leverage:
+                    self._reprice_margin(p, leverage, status)
+            self.store.put(k, Leverage(leverage), owner=owner, symbol=symbol)
+            return ''
+
+        return self.store.execute(
+            owner, command_id, ['leverage', symbol, leverage, mode, pos_side], change
+        )
+
+    def _reprice_margin(self, p: Position, leverage: int, status: Status) -> None:
+        extra = max(0, p.margin - ceil_div(p.cost, p.leverage)) if p.mode == 'isolated' else 0
+        margin = ceil_div(p.cost, leverage) + extra
+        diff = margin - p.margin
+        if diff > 0:
+            check_collateral(self, p.owner, diff, require_mark=True)
+        if diff < 0 and (not status.valid or extra + unrealized(p, status.mark_price) < 0):
+            raise ExchangeError('51008', 'Cannot release collateral')
+        self._post('leverage', p.key, [Movement(p.owner, CCY, -diff, diff)])
+        save(self, replace(p, margin=margin, leverage=leverage, updated=self.store.clock()))
+
+    def positions(self, owner: str, symbol: str | None = None) -> list[Position]:
+        with self.store.transaction():
+            positions = []
+            for p in self.store.records(Position, owner=owner, active=True):
+                mark = self.swap_status(p.symbol).mark_price
+                positions.append(
+                    replace(
+                        p,
+                        mark_price=mark,
+                        upl=unrealized(p, mark) if mark else 0,
+                        mmr=ceil_div(mark * abs(p.size) * MAINTENANCE, UNIT**2),
+                    )
+                )
+            cross = [p for p in positions if p.mode == 'cross']
+            equity = self.balance(owner, CCY).available + sum(p.margin + p.upl for p in cross)
+            maintenance = sum(p.mmr for p in cross)
+            valid = all(p.mark_price for p in cross)
+            result = []
+            for p in positions:
+                if symbol and p.symbol != symbol:
+                    continue
+                ratio = (p.margin + p.upl) * UNIT // p.mmr if p.mmr else 0
+                if p.mode == 'cross':
+                    ratio = equity * UNIT // maintenance if valid and maintenance else 0
+                result.append(replace(p, margin_ratio=ratio))
+            return result
+
+
+def unrealized(p: Position, mark: int) -> int:
+    delta = mark * abs(p.size) // UNIT - p.cost
+    return delta if p.size > 0 else -delta
+
+
+def position(ex: Ledger, o: Order) -> Position:
+    k = key(o.owner, o.symbol, o.mode, o.pos_side)
+    p = ex.store.get(Position, k)
+    if p and p.size:
+        return p
+    lev_key = key(o.owner, o.symbol, o.mode, 'net') if o.mode == 'cross' else k
+    lev = ex.store.get(Leverage, lev_key) or Leverage(1)
+    return Position(o.owner, o.symbol, o.mode, o.pos_side, lev.value)
+
+
+def closing(p: Position, o: Order) -> bool:
+    return bool(p.size) and (p.size < 0) == o.buying
+
+
+def check_collateral(ex: Ledger, owner: str, funds: int, *, require_mark: bool = False) -> None:
+    # The shared USDT wallet must also back losses when buying spot or
+    # moving collateral to an isolated position.
+    if isinstance(ex, SwapLedger):
+        cross = [p for p in ex.positions(owner) if p.mode == 'cross']
+        if require_mark and any(not p.mark_price for p in cross):
+            raise ExchangeError('51008', 'Missing fresh cross mark')
+        deficit = sum(min(0, p.upl, p.margin + p.upl - p.mmr) for p in cross)
+        if deficit and ex.balance(owner, CCY).available + deficit < funds:
+            raise ExchangeError('51008', 'Insufficient cross collateral')
+
+
+def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Order:
+    status = ex.swap_status(market.symbol)
+    fund(ex, status, ex.store.clock())
+    p = position(ex, order)
+    active = ex.store.records(Order, owner=p.owner, symbol=p.symbol, active=True)
+    if (p.pos_side == 'net') != (ex.position_mode(p.owner) == 'net_mode'):
+        raise ExchangeError('51000', 'Cannot mix net and hedge modes')
+    others = [
+        r for r in active if (r.mode, r.pos_side) == (p.mode, p.pos_side) and r.id != order.id
+    ]
+    close = closing(p, order)
+    if not status.valid and (not close or order.remaining > abs(p.size)):
+        raise ExchangeError('51008', 'A fresh spot index is required to increase exposure')
+    required = order.reduce_only or (
+        p.pos_side != 'net' and (p.pos_side == 'short') == order.buying
+    )
+    locked = sum(r.remaining for r in others if closing(p, r))
+    if required and (not close or locked + order.remaining > abs(p.size)):
+        raise ExchangeError('51169', 'Insufficient unreserved position')
+    if close and others and locked + order.remaining > abs(p.size):
+        raise ExchangeError('51169', 'Cancel competing orders before reversal')
+    if locked > abs(p.size):
+        raise ExchangeError('51169', 'Pending reversal')
+    # Only charge executable quantities for IOC/market orders. Sweep each
+    # level at its own price, closing the old exposure before opening the rest.
+    to_close = abs(p.size) if close else 0
+    value = 0
+    fees = 0
+    for action in plan.actions:
+        reduction = min(to_close, action.size)
+        to_close -= reduction
+        opened = multiply(action.maker.price, action.size - reduction)
+        value += opened
+        fees += opened * market.taker // UNIT
+    if not plan.cancel_reason:
+        resting = multiply(order.price, max(0, order.remaining - plan.filled - to_close))
+        value += resting
+        fees += resting * market.maker // UNIT
+    funds = ceil_div(value, p.leverage) + fees
+    if funds:
+        check_collateral(ex, order.owner, funds, require_mark=True)
+    ex._post('reserve', order.id, [Movement(p.owner, CCY, -funds, funds)])
+    return replace(order, held=funds)
+
+
+def release(ex: Ledger, market: Instrument, order: Order) -> Order:
+    ex._post('release', order.id, [Movement(order.owner, market.quote, order.held, -order.held)])
+    return replace(order, held=0)
+
+
+def absorb(ex: Ledger, p: Position, loss: int, reference: str) -> tuple[Position, int]:
+    """Consume only eligible collateral. Return uncovered debt for a balanced posting."""
+    if p.mode == 'cross':
+        loss = max(0, loss - ex.balance(p.owner, CCY).available)
+    used = min(loss, p.margin)
+    p = replace(p, margin=p.margin - used)
+    loss -= used
+    if used:
+        ex._post('margin_loss', reference, [Movement(p.owner, CCY, used, -used)])
+    if loss and p.mode == 'cross':
+        for other in ex.store.records(Position, owner=p.owner, active=True):
+            if other.mode != 'cross' or other.key == p.key:
+                continue
+            used = min(loss, other.margin)
+            if used:
+                ex._post('margin_loss', reference, [Movement(p.owner, CCY, used, -used)])
+                save(ex, replace(other, margin=other.margin - used))
+                loss -= used
+    return p, loss
+
+
+def cover(ex: Ledger, p: Position, debt: int, reference: str) -> None:
+    if debt:
+        ex._post(
+            'bankruptcy', reference, [Movement(INSURANCE, CCY, -debt), Movement(p.owner, CCY, debt)]
+        )
+
+
+class InsolventOrderError(ExchangeError):
+    def __init__(self, order: Order) -> None:
+        super().__init__('51008', 'Execution exceeds bankruptcy price')
+        self.order_id = order.id
+        self.owner = order.owner
+
+
+def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
+    p = position(ex, o)
+    closed = min(t.size, abs(p.size)) if closing(p, o) else 0
+    opened = t.size - closed
+    basis = p.cost * closed // abs(p.size) if closed else 0
+    released = p.margin * closed // abs(p.size) if closed else 0
+    pnl = (multiply(t.price, closed) - basis) * (-1 if o.buying else 1)
+    fee = multiply(t.price, t.size) * rate // UNIT
+    value = multiply(t.price, opened)
+    cost = p.cost - basis + value
+    margin = ceil_div(cost, p.leverage) - ceil_div(p.cost - basis, p.leverage) if opened else 0
+    size = p.size + (t.size if o.buying else -t.size)
+    updated = replace(
+        p,
+        size=size,
+        cost=cost,
+        margin=p.margin - released,
+        realized_pnl=0 if closed and opened else p.realized_pnl + pnl,
+        opened=t.time if not p.size or (closed and opened) else p.opened,
+        id=o.id if not p.size or (closed and opened) else p.id,
+        funding=0 if closed and opened else p.funding,
+        updated=t.time,
+    )
+    updated, debt = absorb(ex, updated, max(0, fee - pnl - released - value * rate // UNIT), t.id)
+    if debt and not o.liquidation:
+        raise InsolventOrderError(o)
+    cover(ex, p, debt, t.id)
+    remaining = o.remaining - t.size
+    # Keep enough for the resting remainder. Market orders retain their unused
+    # reservation until the final fill or cancellation.
+    consumed = min(o.held, margin + value * rate // UNIT)
+    if not remaining:
+        consumed = o.held
+    ex._post(
+        'liquidation' if o.liquidation else 'swap_trade',
+        t.id,
+        [
+            Movement(
+                p.owner, CCY, consumed + released - margin + pnl - fee, margin - released - consumed
+            ),
+            Movement(CLEARING, CCY, -pnl),
+            Movement(FEES, CCY, fee),
+        ],
+    )
+    if closed:
+        event = PositionClose(
+            str(ex.store.sequence + 1),
+            p.owner,
+            p.symbol,
+            p.mode,
+            p.pos_side,
+            p.opened,
+            t.time,
+            closed if p.size > 0 else -closed,
+            p.avg_price,
+            t.price,
+            pnl,
+            fee - value * rate // UNIT,
+            p.leverage,
+            t.id,
+            o.liquidation,
+            abs(p.size) - closed,
+            p.id,
+        )
+        ex.store.put(event.id, event, owner=p.owner, symbol=p.symbol)
+    if closed and closed == abs(p.size):
+        clear_dry_book(ex, p)
+    save(ex, replace(updated, margin=updated.margin + margin))
+    return replace(
+        o, held=o.held - consumed, fee=o.fee + fee, fee_ccy=market.quote, pnl=o.pnl + pnl
+    )
+
+
+def settle(
+    ex: SwapLedger, market: Instrument, maker: Order, taker: Order, trade: Trade
+) -> tuple[Order, Order]:
+    # Reject any new exposure that would already fail maintenance at the
+    # local mark. A stale mark permits paired reductions only.
+    status = ex.swap_status(market.symbol)
+    for order in (maker, taker):
+        p = position(ex, order)
+        if closing(p, order) and trade.size <= abs(p.size):
+            continue
+        if order.reduce_only or (p.pos_side != 'net' and (p.pos_side == 'short') == order.buying):
+            raise InsolventOrderError(order)
+        if not status.valid:
+            raise ExchangeError('51008', 'A fresh spot index is required to increase exposure')
+    observe(ex, market, maker, taker, trade)
+    return settle_side(ex, market, maker, trade, market.maker), settle_side(
+        ex, market, taker, trade, market.taker
+    )
+
+
+def settle_side(ex: SwapLedger, market: Instrument, order: Order, trade: Trade, rate: int) -> Order:
+    p = position(ex, order)
+    opening = not closing(p, order) or trade.size > abs(p.size)
+    paid = pay(ex, market, order, trade, rate)
+    if opening:
+        positions = ex.positions(order.owner)
+        current = next(item for item in positions if item.key == p.key)
+        if current.margin_ratio < UNIT:
+            raise InsolventOrderError(order)
+    return paid
+
+
+def fund(ex: SwapLedger, status: Status, now: int) -> None:
+    if now < status.next_funding_time:
+        return
+    schedule = ex.store.get(Funding, status.symbol)
+    if not schedule:
+        raise ExchangeError('51001', 'Unknown swap')
+    ex.store.put(
+        status.symbol,
+        replace(schedule, next_time=(now // INTERVAL + 1) * INTERVAL),
+        symbol=status.symbol,
+    )
+    if not status.valid or now - status.next_funding_time > MAX_AGE:
+        return
+    history = FundingRate(
+        str(ex.store.sequence + 1),
+        status.symbol,
+        status.next_funding_time,
+        status.funding_rate,
+        status.index_price,
+        status.mark_price,
+        status.basis,
+    )
+    ex.store.put(history.id, history, symbol=status.symbol)
+    # Round cumulative notionals per side, so splitting one side across
+    # multiple accounts cannot leave a funding imbalance in clearing.
+    carried = {True: 0, False: 0}
+    for previous in ex.store.records(Position, symbol=status.symbol, active=True):
+        p = ex.store.get(Position, previous.key) or previous
+        long = p.size > 0
+        amount, carried[long] = divmod(
+            status.mark_price * abs(p.size) * abs(status.funding_rate) + carried[long], UNIT**2
+        )
+        if long == (status.funding_rate > 0):
+            amount = -amount
+        if not amount:
+            continue
+        if p.mode == 'isolated':
+            change = max(-p.margin, amount)
+            debt = change - amount
+            p = replace(p, margin=p.margin + change)
+            move = Movement(p.owner, CCY, 0, change)
+        else:
+            p, debt = absorb(ex, p, max(0, -amount), p.key)
+            move = Movement(p.owner, CCY, amount + debt)
+        entry = FundingEntry(
+            str(ex.store.sequence + 1),
+            p.owner,
+            p.symbol,
+            p.mode,
+            p.pos_side,
+            status.next_funding_time,
+            status.funding_rate,
+            p.size,
+            status.mark_price,
+            amount,
+            debt,
+        )
+        ex.store.put(entry.id, entry, owner=p.owner, symbol=p.symbol)
+        ex._post(
+            'funding',
+            entry.id,
+            [move, Movement(CLEARING, CCY, -amount), Movement(INSURANCE, CCY, -debt)],
+        )
+        save(ex, replace(p, funding=p.funding + amount, updated=now))
+
+
+def clear_dry_book(ex: Ledger, p: Position) -> None:
+    dry = ex.store.get(DryBook, p.key)
+    if dry and dry.size:
+        ex.store.put(p.key, DryBook(0), owner=p.owner, symbol=p.symbol, active=False)
+
+
+def liquidation_event(
+    ex: Exchange, p: Position, now: int, filled: int, order_id: str, insurance: int
+) -> None:
+    state = 'filled' if filled == abs(p.size) else 'partial' if filled else 'no_liquidity'
+    if not filled:
+        dry = ex.store.get(DryBook, p.key)
+        if dry and dry.size == p.size:
+            return
+        ex.store.put(p.key, DryBook(p.size), owner=p.owner, symbol=p.symbol)
+    else:
+        clear_dry_book(ex, p)
+    event = Liquidation(
+        str(ex.store.sequence + 1),
+        p.owner,
+        p.symbol,
+        p.mode,
+        p.pos_side,
+        now,
+        p.mark_price,
+        p.size,
+        filled,
+        order_id,
+        insurance,
+        state,
+    )
+    ex.store.put(event.id, event, owner=p.owner, symbol=p.symbol)
+
+
+def liquidate(ex: Exchange, p: Position, now: int) -> None:
+    for order in ex.orders(p.owner):
+        if p.mode == 'cross' and order.mode == 'cash':
+            market = ex.instrument(order.symbol)
+            if (market.quote if order.buying else market.base) == CCY:
+                ex._cancel(order, 'liquidation')
+        elif order.mode == p.mode and (
+            p.mode == 'cross' or (order.symbol, order.pos_side) == (p.symbol, p.pos_side)
+        ):
+            ex._cancel(order, 'liquidation')
+    current = next((r for r in ex.positions(p.owner) if r.key == p.key), None)
+    if not current or not current.mark_price or current.margin_ratio >= UNIT:
+        return
+    if p.mode == 'cross' and any(
+        not r.mark_price for r in ex.positions(p.owner) if r.mode == 'cross'
+    ):
+        return
+    p = current
+    market = ex.instrument(p.symbol)
+    seq = ex.store.sequence + 1
+    order = Order(
+        str(seq),
+        p.owner,
+        p.symbol,
+        'sell' if p.size > 0 else 'buy',
+        0,
+        abs(p.size),
+        seq,
+        now,
+        now,
+        'market',
+        mode=p.mode,
+        pos_side=p.pos_side,
+        reduce_only=True,
+        liquidation=True,
+    )
+    # A resting close may have lost its collateral since placement. Remove
+    # that maker and replan without replaying any earlier fills in this sweep.
+    while True:
+        matched = plan(order, ex.orders(symbol=p.symbol), market.lot)
+        if not matched.filled:
+            liquidation_event(ex, p, now, 0, '', 0)
+            return
+        before = ex.balance(INSURANCE, CCY).total
+        ex.store.db.execute('SAVEPOINT liquidation')
+        try:
+            ex._execute(market, order, matched)
+        except InsolventOrderError as error:
+            ex.store.db.execute('ROLLBACK TO liquidation')
+            ex._cancel(ex.get_order(error.owner, error.order_id), 'insufficient_margin')
+        else:
+            liquidation_event(
+                ex, p, now, matched.filled, order.id, before - ex.balance(INSURANCE, CCY).total
+            )
+            return
+        finally:
+            ex.store.db.execute('RELEASE liquidation')
+
+
+def tick(ex: Exchange) -> Receipt:
+    def run() -> str:
+        now = ex.store.clock()
+        for market in ex.store.records(Instrument):
+            if market.swap:
+                fund(ex, ex.swap_status(market.symbol), now)
+        owners = sorted({p.owner for p in ex.store.records(Position, active=True)})
+        for owner in owners:
+            positions = ex.positions(owner)
+            valid = all(p.mark_price for p in positions if p.mode == 'cross')
+            for p in positions:
+                if p.mark_price and (p.mode == 'isolated' or valid) and p.margin_ratio < UNIT:
+                    liquidate(ex, p, now)
+                elif p.margin_ratio >= UNIT:
+                    clear_dry_book(ex, p)
+        return ''
+
+    return ex.store.execute('@engine', None, ['tick'], run)

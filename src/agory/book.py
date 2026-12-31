@@ -35,6 +35,11 @@ class Order:
     fee_ccy: str = ''
     request_id: str = ''
     amend_result: str = ''
+    mode: str = 'cash'
+    pos_side: str = 'net'
+    reduce_only: bool = False
+    pnl: int = 0
+    liquidation: bool = False
 
     @property
     def active(self) -> bool:
