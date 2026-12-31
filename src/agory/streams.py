@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 from zlib import crc32
 
 from agory.market import public_data
-from agory.models import ExchangeError, fmt
+from agory.models import UNIT, ExchangeError, Trade, fmt
+from agory.swap import Liquidation
 
 
 if TYPE_CHECKING:
@@ -70,39 +71,88 @@ def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame
 
 
 def _trades(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
-    # Trades are event-only. Do not replay pre-subscription trades.
     seq = ex.store.sequence
-    if cursor.sequence < 0:
-        cursor.sequence = seq
-    params = {'instId': arg['instId'], 'before': str(cursor.sequence)}
-    frames: list[Frame] = []
-    while seq > cursor.sequence:
-        page = public_data(ex, MARKET + 'history-trades', params)
-        for trade in page:
-            assert isinstance(trade, dict)
-            params['after'] = str(trade['tradeId'])
-            frames.append(
-                {
-                    'arg': arg.copy(),
-                    'data': [{**trade, 'count': '1', 'seqId': int(params['after'])}],
-                }
-            )
-        if len(page) < 100:
-            break
+    previous = cursor.sequence
     cursor.sequence = seq
-    frames.reverse()
+    if previous < 0:
+        return []
+    trades = ex.store.records(Trade, symbol=arg['instId'], since=previous, limit=2001)
+    if len(trades) > 2000:
+        raise ExchangeError('60014', 'Resubscribe and reconcile trades')
+    return [
+        {
+            'arg': arg.copy(),
+            'data': [
+                {
+                    'instId': t.symbol,
+                    'tradeId': t.id,
+                    'px': fmt(t.price),
+                    'sz': fmt(t.size),
+                    'side': t.side,
+                    'ts': str(t.time),
+                    'count': '1',
+                    'seqId': int(t.id),
+                    'source': '0',
+                }
+            ],
+        }
+        for t in reversed(trades)
+    ]
+
+
+def _liquidations(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
+    if arg['instType'] != 'SWAP':
+        raise ExchangeError('60012', 'Expected SWAP')
+    previous = cursor.sequence
+    cursor.sequence = ex.store.sequence
+    if previous < 0:
+        return []
+    events = ex.store.records(Liquidation, since=previous, limit=2001)
+    if len(events) > 2000:
+        raise ExchangeError('60014', 'Resubscribe to liquidations')
+    frames = []
+    for item in reversed(events):
+        if not item.filled:
+            continue
+        family = item.symbol.removesuffix('-SWAP')
+        order = ex.get_order(item.owner, item.order_id)
+        detail = {
+            'side': order.side,
+            'posSide': 'long' if item.size > 0 else 'short',
+            'sz': fmt(item.filled),
+            'ts': str(item.time),
+            'bkPx': '',
+            'bkLoss': fmt(item.insurance),
+            'ccy': 'USDT',
+            'fillPx': fmt(order.value * UNIT // order.filled),
+        }
+        row = {
+            'instType': 'SWAP',
+            'instId': item.symbol,
+            'uly': family,
+            'instFamily': family,
+            'details': [detail],
+        }
+        frames.append({'arg': arg.copy(), 'data': [row]})
     return frames
 
 
+def business_channel(name: str) -> bool:
+    return name == 'trades-all' or name.startswith(('candle', 'index-candle', 'mark-price-candle'))
+
+
 def _candles(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
+    prefix, _, bar = arg['channel'].partition('candle')
+    path = MARKET + 'history-' + prefix + 'candles'
+    batch = 100 if prefix else 300
     params = {
         'instId': arg['instId'],
-        'bar': arg['channel'][6:],
-        'limit': '1' if cursor.subscription is None else '300',
+        'bar': bar,
+        'limit': '1' if cursor.subscription is None else str(batch),
     }
     frames: list[Frame] = []
     while True:
-        page = public_data(ex, MARKET + 'history-candles', params)
+        page = public_data(ex, path, params)
         for bar in page:
             assert isinstance(bar, list)
             if cursor.candle and (int(bar[0]) < int(cursor.candle[0]) or bar == cursor.candle):
@@ -110,7 +160,7 @@ def _candles(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Fr
             frames.append({'arg': arg.copy(), 'data': [bar]})
             params['after'] = bar[0]
         else:
-            if len(page) == 300:
+            if len(page) == batch:
                 continue
         break
     if frames:
@@ -120,9 +170,15 @@ def _candles(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Fr
 
 
 def _snapshot(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
-    instruments = arg['channel'] == 'instruments'
-    path = '/api/v5/public/instruments' if instruments else MARKET + 'ticker'
-    rows = public_data(ex, path, arg)
+    channel = arg['channel']
+    if channel in ('tickers', 'index-tickers'):
+        path = MARKET + ('ticker' if channel == 'tickers' else channel)
+    else:
+        path = '/api/v5/public/' + channel
+    params = {**arg, 'instType': 'SWAP'} if channel in ('mark-price', 'open-interest') else arg
+    rows = public_data(ex, path, params)
+    if not rows and channel in ('mark-price', 'open-interest'):
+        raise ExchangeError('60012', 'Expected a swap instrument')
     comparable = [
         {k: v for k, v in row.items() if k != 'ts'} for row in rows if isinstance(row, dict)
     ]
@@ -138,7 +194,7 @@ def market_update(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> li
     if not isinstance(arg, dict) or not all(isinstance(v, str) and v for v in arg.values()):
         raise ExchangeError('60012', 'Invalid subscription')
     channel = arg.get('channel', '')
-    key = 'instType' if channel == 'instruments' else 'instId'
+    key = 'instType' if channel in ('instruments', 'liquidation-orders') else 'instId'
     if set(arg) != {'channel', key} or (
         cursor.subscription is not None and cursor.subscription != arg
     ):
@@ -148,11 +204,20 @@ def market_update(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> li
             ex.instrument(arg[key])
         if channel in DEPTH:
             frames = _book(ex, arg, cursor)
-        elif channel == 'trades':
+        elif channel == 'liquidation-orders':
+            frames = _liquidations(ex, arg, cursor)
+        elif channel in ('trades', 'trades-all'):
             frames = _trades(ex, arg, cursor)
-        elif channel.startswith('candle'):
+        elif business_channel(channel):
             frames = _candles(ex, arg, cursor)
-        elif channel in ('tickers', 'instruments'):
+        elif channel in (
+            'tickers',
+            'instruments',
+            'mark-price',
+            'funding-rate',
+            'open-interest',
+            'index-tickers',
+        ):
             frames = _snapshot(ex, arg, cursor)
         else:
             raise ExchangeError('60012', 'Unknown channel')

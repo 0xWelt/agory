@@ -13,10 +13,11 @@ from fastapi.concurrency import run_in_threadpool
 
 from agory.book import Order
 from agory.market import inst_type
-from agory.models import Balance, ExchangeError, Fill
+from agory.models import ExchangeError, Fill
 from agory.private import MAX_BODY, decode, expiry, throttle
 from agory.sessions import COOKIE, same_origin
-from agory.streams import Frame, MarketCursor, market_update
+from agory.streams import Frame, MarketCursor, business_channel, market_update
+from agory.swap_account import ACCOUNT, account_data, position_row
 from agory.trading import ORDER_POST, TRADE, _order_details, account_row, fill_row, trade_request
 
 
@@ -41,11 +42,14 @@ def _validate(arg: dict[str, str]) -> None:
     if channel == 'account':
         if set(arg) - {'channel', 'ccy'}:
             raise invalid()
-    elif channel in ('orders', 'fills'):
-        if set(arg) - {'channel', 'instType', 'instId'} or arg.get('instType', 'ANY') not in (
-            'ANY',
-            'SPOT',
-            'SWAP',
+    elif channel == 'balance_and_position':
+        if set(arg) != {'channel'}:
+            raise invalid()
+    elif channel in ('orders', 'fills', 'positions'):
+        types = ('ANY', 'SWAP') if channel == 'positions' else ('ANY', 'SPOT', 'SWAP')
+        if (
+            set(arg) - {'channel', 'instType', 'instId', 'instFamily'}
+            or arg.get('instType', 'ANY') not in types
         ):
             raise invalid()
     else:
@@ -55,10 +59,6 @@ def _validate(arg: dict[str, str]) -> None:
 def changes(ex: Exchange, owner: str, arg: dict[str, str], since: int) -> list[Frame]:
     """Never expose another user's events, including intermediate fills of a sweep."""
     channel = arg['channel']
-    if channel == 'account':
-        if since >= 0 and not ex.store.records(Balance, owner=owner, since=since, limit=1):
-            return []
-        return [{'arg': arg, 'data': [account_row(ex, owner, arg.get('ccy', ''))]}]
     if since < 0:
         return []
     rows = ex.store.db.execute(
@@ -82,28 +82,129 @@ def changes(ex: Exchange, owner: str, arg: dict[str, str], since: int) -> list[F
             row = fill_row(ex, fills[seq])
         if arg.get('instType', 'ANY') not in ('ANY', inst_type(row['instId'])):
             continue
+        if 'instFamily' in arg and row['instId'] != arg['instFamily'] + '-SWAP':
+            continue
         if arg.get('instId', row['instId']) == row['instId']:
             frames.append({'arg': arg, 'data': [row]})
     return frames
 
 
 @dataclass(slots=True)
+class Portfolio:
+    """Keep the last projected values so a time-driven mark expiry also publishes."""
+
+    balances: list[Frame] = field(default_factory=list)
+    positions: dict[str, Frame] = field(default_factory=dict)
+
+    def read(self, ex: Exchange, owner: str, arg: dict[str, str], *, since: int) -> list[Frame]:
+        initial = since < 0
+        channel = arg['channel']
+        account: Frame = {}
+        balances = []
+        if channel != 'positions':
+            account = account_row(ex, owner, arg.get('ccy', ''))
+            balances = [{k: v for k, v in b.items() if k != 'uTime'} for b in account['details']]
+        touched = initial or balances != self.balances
+        self.balances = balances
+        if channel == 'account':
+            return [{'arg': arg, 'data': [account]}] if touched else []
+
+        positions = ex.positions(owner)
+        now = str(ex.store.clock())
+        current = {
+            p.id: position_row(ex, p, positions)
+            for p in positions
+            if arg.get('instId', p.symbol) == p.symbol
+            and arg.get('instFamily', p.symbol.removesuffix('-SWAP'))
+            == p.symbol.removesuffix('-SWAP')
+        }
+        changes = [row for k, row in current.items() if self.positions.get(k) != row]
+        # Emit an explicit zero even if a leg closed and reopened before this read.
+        closed = [
+            dict(
+                old,
+                pos='0',
+                availPos='0',
+                avgPx='',
+                margin='',
+                imr='',
+                mmr='',
+                mgnRatio='',
+                liqPx='',
+                upl='0',
+                uplRatio='',
+                uTime=now,
+            )
+            for k, old in self.positions.items()
+            if k not in current
+        ]
+        for row in closed:
+            history = account_data(
+                ex, owner, ACCOUNT + 'positions-history', {'posId': row['posId']}
+            )
+            if history:
+                row.update(
+                    {k: history[0][k] for k in ('pnl', 'fee', 'fundingFee', 'realizedPnl', 'uTime')}
+                )
+        self.positions = current
+        updates = closed + changes
+        event = 'snapshot' if initial else 'update'
+        if channel == 'positions':
+            if not initial and not updates:
+                return []
+            return [
+                {'arg': arg, 'eventType': event, 'curPage': 1, 'lastPage': True, 'data': updates}
+            ]
+        fills = ex.store.records(Fill, owner=owner, since=since, limit=2001) if not initial else []
+        if len(fills) > 2000:
+            raise ExchangeError('60014', 'Resubscribe and reconcile fills')
+        if not touched and not updates and not fills:
+            return []
+        row = {
+            'pTime': now,
+            'eventType': event,
+            'balData': account['details'] if touched else [],
+            'posData': updates,
+            'trades': [{'instId': f.symbol, 'tradeId': f.trade_id} for f in reversed(fills)],
+        }
+        return [{'arg': arg, 'data': [row]}]
+
+
+@dataclass(slots=True)
 class Subscription:
     arg: dict[str, str]
     cursor: MarketCursor = field(default_factory=MarketCursor)
+    portfolio: Portfolio = field(default_factory=Portfolio)
     seen: int = -1
     second: int = -1
 
     def read(self, ex: Exchange, owner: str) -> list[Frame]:
         seq = ex.store.sequence
         now = ex.store.clock() // 1000
-        if self.seen == seq and (owner or self.second == now):
+        channel = self.arg['channel']
+        if self.seen == seq and (
+            self.second == now
+            or channel
+            in (
+                'orders',
+                'fills',
+                'books',
+                'books5',
+                'bbo-tbt',
+                'trades',
+                'trades-all',
+                'liquidation-orders',
+                'instruments',
+                'open-interest',
+            )
+        ):
             return []
-        frames = (
-            changes(ex, owner, self.arg, self.seen)
-            if owner
-            else market_update(ex, self.arg, self.cursor)
-        )
+        if not owner:
+            frames = market_update(ex, self.arg, self.cursor)
+        elif channel in ('orders', 'fills'):
+            frames = changes(ex, owner, self.arg, self.seen)
+        else:
+            frames = self.portfolio.read(ex, owner, self.arg, since=self.seen)
         self.seen = seq
         self.second = now
         return frames
@@ -165,7 +266,7 @@ class Socket:
                     continue
                 if self.actor:
                     _validate(arg)
-                elif arg.get('channel', '').startswith('candle') != (self.stream == 'business'):
+                elif business_channel(arg.get('channel', '')) != (self.stream == 'business'):
                     raise invalid()
                 sub = Subscription(arg)
                 pending[key] = sub
