@@ -3,18 +3,25 @@
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from agory.models import UNIT
+from agory.models import UNIT, Instrument
 
 
 if TYPE_CHECKING:
     from agory.book import Order
     from agory.ledger import Ledger
-    from agory.models import Instrument, Trade
+    from agory.models import Trade
 
 MAX_AGE = 60_000
 MAX_BASIS = UNIT // 50
 MAX_RATE = UNIT // 1000
 RATE = UNIT // 10000
+
+
+@dataclass(frozen=True, slots=True)
+class PricePoint:
+    time: int
+    price: int
+    basis: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +100,15 @@ def observe(ex: Ledger, market: Instrument, maker: Order, taker: Order, trade: T
     if ex.store.get(Candidate, market.symbol):
         ex.store.put(market.symbol, Candidate(0, 0, ''), symbol=market.symbol)
     ex.store.put(market.symbol, record, symbol=market.symbol)
+    symbol = market.symbol + '-SWAP'
+    if ex.store.get(Instrument, symbol):
+        record_price(ex, market.symbol, record.time, record.price)
+        mark, _, basis = prices(ex, symbol, record.price, record.time, 0)
+        record_price(ex, symbol, record.time, mark, basis)
+
+
+def record_price(ex: Ledger, symbol: str, time: int, price: int, basis: int = 0) -> None:
+    ex.store.put(str(ex.store.sequence + 1), PricePoint(time, price, basis), symbol=symbol)
 
 
 def update_premium(ex: Ledger, symbol: str, trade: IndexTrade) -> None:
@@ -110,6 +126,8 @@ def update_premium(ex: Ledger, symbol: str, trade: IndexTrade) -> None:
         Premium(signed_div(3 * prior + sample, 4), trade.time, trade.order_id),
         symbol=symbol,
     )
+    mark, _, basis = prices(ex, symbol, spot.price, trade.time, 0)
+    record_price(ex, symbol, trade.time, mark, basis)
 
 
 def prices(ex: Ledger, symbol: str, price: int, now: int, interest: int) -> tuple[int, int, int]:

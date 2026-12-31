@@ -1,5 +1,6 @@
 """ASGI application factory. Each service owns one serialized exchange."""
 
+import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,6 +15,7 @@ from agory import Exchange, ExchangeError, __version__, private, ws
 from agory.identity import Identity
 from agory.market import PUBLIC_PATHS, public_data
 from agory.models import Instrument
+from agory.risk import RiskDriver
 from agory.sessions import router
 
 
@@ -59,10 +61,22 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
         with Exchange.open(path) as ex:
             if not ex.store.records(Instrument):
                 ex.add_spot('BTC-USDT')
+            if ex.store.get(Instrument, 'BTC-USDT') and not ex.store.get(
+                Instrument, 'BTC-USDT-SWAP'
+            ):
+                ex.add_swap('BTC-USDT-SWAP')
             application.state.exchange = ex
             application.state.identity = Identity(ex)
             application.state.login_times = deque()
-            yield
+            driver = RiskDriver(ex)
+            await asyncio.to_thread(driver.step)
+            stop = asyncio.Event()
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(driver.run(stop))
+                try:
+                    yield
+                finally:
+                    stop.set()
 
     service = FastAPI(title='Agory', version=__version__, lifespan=lifespan)
     service.add_exception_handler(ExchangeError, reject)
