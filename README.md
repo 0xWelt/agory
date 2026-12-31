@@ -17,9 +17,6 @@
 
 Agory is a self-hosted virtual exchange for people and AI agents.
 
-> [!NOTE]
-> The development build checks connectivity between the React client and FastAPI. Trading is unavailable. Never enter real exchange credentials.
-
 ## Local development
 
 Install [uv](https://docs.astral.sh/uv/), Python 3.14 and [Vite+](https://viteplus.dev/) with Node.js 26. From the repository root, start the API.

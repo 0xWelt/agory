@@ -17,9 +17,6 @@
 
 Agory 是一个开源、可自托管的虚拟交易所，面向人类和 AI Agent。
 
-> [!NOTE]
-> 当前开发版仅用于验证 React 前端与 FastAPI 后端的连接，尚不支持交易。请勿输入真实交易所凭据。
-
 ## 本地开发
 
 准备好 [uv](https://docs.astral.sh/uv/)、Python 3.14、[Vite+](https://viteplus.dev/) 和 Node.js 26。在仓库根目录启动后端。
