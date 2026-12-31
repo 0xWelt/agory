@@ -1,0 +1,500 @@
+import { useState } from 'react';
+import { api, message, number, useSnapshot, type Row } from './market';
+import { aligned, direction, kinds, positive, size, swapOrder } from './orders';
+import type { Props } from './Trading';
+import type { SwapState } from './useSwap';
+
+function percent(value: string) {
+  return value && Number.isFinite(+value) ? number(+value * 100) + '%' : '—';
+}
+function time(ts: string) {
+  return +ts ? new Date(+ts).toLocaleString('zh-CN', { hour12: false }) : '—';
+}
+function useCommand(refresh: () => void) {
+  const [busy, lock] = useState(false),
+    [notice, report] = useState('');
+  async function run(path: string, body: object, success: string, done?: () => void) {
+    if (busy) return;
+    lock(true);
+    report('');
+    try {
+      const [row] = await api(path, body);
+      if (path === 'trade/close-position' && row?.state === 'canceled') {
+        report(
+          +row.accFillSz > 0
+            ? '已平 ' + row.accFillSz + ' 张，剩余仓位缺少对手单'
+            : '未成交，盘口暂无可用对手单',
+        );
+      } else {
+        report(success + (row?.ordId ? ' · ' + row.ordId : ''));
+      }
+      done?.();
+    } catch (e) {
+      report(message(e));
+    } finally {
+      lock(false);
+      refresh();
+    }
+  }
+  return { busy, notice, run, clear: () => report('') };
+}
+export function SwapQuotes({ state: s, spot }: { state: SwapState; spot: () => void }) {
+  return (
+    <div className="swapQuotes">
+      <div>
+        <small>标记价格</small>
+        <b>{s.ready ? s.mark : '—'}</b>
+      </div>
+      <div>
+        <small>现货指数</small>
+        <b>{s.ready ? s.index : '—'}</b>
+      </div>
+      <div>
+        <small>资金费率</small>
+        <b>{percent(s.funding?.fundingRate || '')}</b>
+      </div>
+      <div>
+        <small>下次结算</small>
+        <b>{time(s.funding?.fundingTime || s.funding?.nextFundingTime || '')}</b>
+      </div>
+      {!s.ready && (
+        <div className="stale" role="status">
+          现货指数待更新，仅可减仓。<button onClick={spot}>前往现货成交更新指数 →</button>
+        </div>
+      )}
+      {s.error && <div role="alert">{s.error}</div>}
+    </div>
+  );
+}
+
+export function SwapTicket({
+  instrument: m,
+  balances,
+  price,
+  setPrice,
+  qty,
+  setQty,
+  kind,
+  setKind,
+  refresh,
+  state: s,
+  epoch,
+}: { state: SwapState; epoch: number } & Props) {
+  const [tdMode, margin] = useState('isolated'),
+    [buy, choose] = useState(true),
+    [closing, close] = useState(false),
+    [input, set] = useState('');
+  const command = useCommand(refresh);
+  const hedged = s.mode === 'long_short_mode';
+  const { side, posSide } = direction(hedged, buy, closing);
+  const id = m.instId;
+  const lev = useSnapshot<Row>(
+    'account/leverage-info?instId=' + encodeURIComponent(id) + '&mgnMode=' + tdMode,
+    epoch,
+  );
+  const lever =
+    lev.data?.find((r) => r.posSide === posSide)?.lever ||
+    lev.data?.find((r) => !r.posSide || r.posSide === 'net')?.lever;
+  const position = s.positions?.find((r) => r.mgnMode === tdMode && r.posSide === posSide);
+  const canClose = position && (hedged || (buy ? +position.pos < 0 : +position.pos > 0));
+  const available = canClose ? (position.availPos || position.pos).replace(/^-/, '') : '0';
+  const usdt = balances?.find((b) => b.ccy === 'USDT');
+  const free = usdt?.availEq || usdt?.availBal || (balances ? '0' : '');
+  const market = kind === 'market',
+    ref = market ? s.mark : price;
+  const validPrice = market || aligned(price, m.tickSz);
+  const openingQty = !hedged && canClose ? Math.max(0, +qty - Math.abs(+position.pos)) : +qty;
+  const validQty = aligned(qty, m.lotSz, m.minSz);
+  const action = hedged
+    ? closing
+      ? buy
+        ? '平空'
+        : '平多'
+      : buy
+        ? '开多'
+        : '开空'
+    : closing
+      ? buy
+        ? '买入平空'
+        : '卖出平多'
+      : buy
+        ? '买入 / 做多'
+        : '卖出 / 做空';
+  const configured = hedged || s.mode === 'net_mode';
+  const valid =
+    configured &&
+    validPrice &&
+    validQty &&
+    (closing ? canClose && +qty <= +available : s.ready && !!lever && !!balances);
+  const leverageBody = {
+    instId: id,
+    mgnMode: tdMode,
+    ...(hedged && tdMode === 'isolated' ? { posSide } : {}),
+  };
+  function reset() {
+    set('');
+    setQty('');
+  }
+  return (
+    <section className="box ticket swapTicket">
+      <fieldset disabled={command.busy} onChangeCapture={command.clear}>
+        <div className="row">
+          <select
+            aria-label="保证金模式"
+            value={tdMode}
+            onChange={(e) => {
+              margin(e.target.value);
+              reset();
+            }}
+          >
+            <option value="isolated">逐仓</option>
+            <option value="cross">全仓</option>
+          </select>
+          <select
+            aria-label="持仓模式"
+            value={s.mode || ''}
+            disabled={!configured}
+            onChange={(e) => {
+              const posMode = e.target.value;
+              void command.run('account/set-position-mode', { posMode }, '持仓模式已更新', () => {
+                reset();
+                close(false);
+              });
+            }}
+          >
+            {!configured && <option value="">读取模式中</option>}
+            <option value="net_mode">单向持仓</option>
+            <option value="long_short_mode">双向持仓</option>
+          </select>
+        </div>
+        <div className="row leverage">
+          <small>
+            {hedged && tdMode === 'isolated' ? (posSide === 'long' ? '多仓' : '空仓') : ''}杠杆{' '}
+            {lever ? lever + '×' : '—'}
+          </small>
+          <input
+            aria-label="新杠杆倍数"
+            inputMode="numeric"
+            placeholder="1–100"
+            value={input}
+            onChange={(e) => set(e.target.value)}
+          />
+          <button
+            disabled={!configured || !/^([1-9]\d?|100)$/.test(input)}
+            onClick={() =>
+              void command.run(
+                'account/set-leverage',
+                { ...leverageBody, lever: input },
+                '杠杆已设置',
+                reset,
+              )
+            }
+          >
+            设置
+          </button>
+        </div>
+        {lev.error && <small role="alert">{lev.error}</small>}
+        {hedged ? (
+          <div className="tools">
+            {['开仓', '平仓'].map((v, i) => (
+              <button
+                key={v}
+                className={closing === !!i ? 'on' : ''}
+                onClick={() => {
+                  close(!!i);
+                  reset();
+                }}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <label className="reduce">
+            <input
+              type="checkbox"
+              checked={closing}
+              onChange={(e) => {
+                close(e.target.checked);
+                reset();
+              }}
+            />
+            只减仓 <small>{closing ? '不会反向开仓' : '超出原仓位将反向开仓'}</small>
+          </label>
+        )}
+        <div className="seg">
+          {[true, false].map((b) => (
+            <button
+              key={String(b)}
+              className={buy === b ? (b ? 'buyAct' : 'sellAct') : ''}
+              onClick={() => {
+                choose(b);
+                reset();
+              }}
+            >
+              {closing ? (b ? '买入平空' : '卖出平多') : b ? '买入开多' : '卖出开空'}
+            </button>
+          ))}
+        </div>
+        <div className="tools kinds">
+          {Object.entries(kinds).map(([key, v]) => (
+            <button
+              key={key}
+              className={kind === key ? 'on' : ''}
+              onClick={() => {
+                setKind(key);
+                setQty('');
+              }}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+        <label className="field">
+          价格
+          <input
+            aria-label="价格"
+            inputMode="decimal"
+            disabled={market}
+            placeholder={market ? '最优市价' : m.tickSz}
+            value={market ? '' : price}
+            onChange={(e) => setPrice(e.target.value)}
+          />
+          USDT
+        </label>
+        <label className="field">
+          数量
+          <input
+            aria-label="合约张数"
+            inputMode="decimal"
+            value={qty}
+            placeholder={m.minSz}
+            onChange={(e) => setQty(e.target.value)}
+          />
+          张
+        </label>
+        <div className="percent">
+          {[25, 50, 75, 100].map((n) => (
+            <button
+              key={n}
+              disabled={
+                closing
+                  ? !positive(available)
+                  : !s.ready || !positive(free) || !ref || !positive(ref) || !lever
+              }
+              onClick={() =>
+                setQty(
+                  closing
+                    ? size(available, '1', m.lotSz, n)
+                    : size(free, ref || '', m.lotSz, n, lever),
+                )
+              }
+            >
+              {n}%
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          <small>可用保证金</small>
+          {free || '—'} USDT
+        </div>
+        <div className="row">
+          <small>{closing ? '可平数量' : '预估初始保证金'}</small>
+          {closing
+            ? available + ' 张'
+            : validQty && validPrice && ref && lever
+              ? number((openingQty * +ref * +(m.ctVal || 1)) / +lever) + ' USDT'
+              : '—'}
+        </div>
+        <button
+          className={'submit ' + side + 'Act'}
+          disabled={!valid}
+          onClick={() =>
+            void command.run(
+              'trade/order',
+              swapOrder(id, tdMode, hedged, buy, closing, kind, price, qty),
+              '委托已提交',
+              () => setQty(''),
+            )
+          }
+        >
+          {action}
+        </button>
+        <div role="status">
+          {!market && price && !validPrice
+            ? '价格须为 ' + m.tickSz + ' 的整数倍'
+            : qty && !validQty
+              ? '请检查最小张数和数量步长'
+              : closing && +qty > +available
+                ? '超过可平数量'
+                : command.notice}
+        </div>
+        <small>
+          1 张 = {m.ctVal || '1'} {m.ctValCcy || id.split('-')[0]} · 价格步长 {m.tickSz}
+          <br />
+          最少 {m.minSz} 张 · 步长 {m.lotSz} 张
+        </small>
+      </fieldset>
+    </section>
+  );
+}
+
+function PositionActions({ row: r, refresh }: { row: Row; refresh: () => void }) {
+  const [amount, set] = useState(''),
+    [edit, toggle] = useState(false);
+  const { run, busy, notice } = useCommand(refresh);
+  const { instId, mgnMode, posSide } = r;
+  return (
+    <fieldset disabled={busy}>
+      {mgnMode === 'isolated' && <button onClick={() => toggle(!edit)}>调整保证金</button>}
+      <button
+        onClick={() => {
+          if (window.confirm('确认按市价平掉该仓位？'))
+            void run('trade/close-position', { instId, mgnMode, posSide }, '平仓已提交');
+        }}
+      >
+        市价全平
+      </button>
+      {edit && (
+        <div>
+          <input
+            aria-label="调整金额 USDT"
+            inputMode="decimal"
+            placeholder="USDT"
+            value={amount}
+            onChange={(e) => set(e.target.value)}
+          />
+          {['add', 'reduce'].map((type) => (
+            <button
+              key={type}
+              disabled={!positive(amount)}
+              onClick={() =>
+                void run(
+                  'account/position/margin-balance',
+                  { instId, posSide, type, amt: amount },
+                  '保证金已调整',
+                  () => {
+                    toggle(false);
+                    set('');
+                  },
+                )
+              }
+            >
+              {type === 'add' ? '增加' : '减少'}
+            </button>
+          ))}
+        </div>
+      )}
+      <div role="status">{notice}</div>
+    </fieldset>
+  );
+}
+export function Positions({
+  id,
+  state,
+  epoch,
+  refresh,
+}: {
+  id: string;
+  state: SwapState;
+  epoch: number;
+  refresh: () => void;
+}) {
+  const [history, select] = useState(false);
+  const past = useSnapshot<Row>(
+    history ? 'account/positions-history?instType=SWAP&instId=' + encodeURIComponent(id) : '',
+    epoch,
+  );
+  const rows = history ? past.data : state.positions?.filter((p) => +p.pos !== 0);
+  const headers = history
+    ? [
+        '合约',
+        '方向',
+        '模式',
+        '开仓均价',
+        '平仓均价',
+        '累计平仓 (张)',
+        '已实现盈亏',
+        '资金费',
+        '更新时间',
+      ]
+    : [
+        '合约',
+        '方向',
+        '模式',
+        '数量 (张)',
+        '持仓均价',
+        '标记价格',
+        '保证金 (USDT)',
+        '未实现盈亏',
+        '保证金率',
+        '预估强平价',
+        '操作',
+      ];
+  return (
+    <section className="activity positions">
+      <nav>
+        {['当前持仓', '历史持仓'].map((n, i) => (
+          <button key={n} className={history === !!i ? 'pick' : ''} onClick={() => select(!!i)}>
+            {n}
+          </button>
+        ))}
+      </nav>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              {headers.map((h) => (
+                <th key={h}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows?.map((r, i) => {
+              const short = r.posSide === 'short' || r.direction === 'short' || +r.pos < 0;
+              return (
+                <tr key={r.posId || [r.mgnMode, r.posSide, i].join('-')}>
+                  <td>{r.instId}</td>
+                  <td className={short ? 'neg' : 'pos'}>{short ? '空' : '多'}</td>
+                  <td>
+                    {r.mgnMode === 'cross' ? '全仓' : '逐仓'} {r.lever && r.lever + '×'}
+                  </td>
+                  {history ? (
+                    <>
+                      <td>{r.openAvgPx || r.avgPx || '—'}</td>
+                      <td>{r.closeAvgPx || '—'}</td>
+                      <td>{r.closeTotalPos || '—'}</td>
+                      <td>{r.realizedPnl || r.pnl || '—'}</td>
+                      <td>{r.fundingFee || '—'}</td>
+                      <td>{time(r.uTime)}</td>
+                    </>
+                  ) : (
+                    <>
+                      <td>{r.pos.replace(/^-/, '')}</td>
+                      <td>{r.avgPx}</td>
+                      <td>{r.markPx || '—'}</td>
+                      <td>{r.margin || r.imr || '—'}</td>
+                      <td className={+r.upl < 0 ? 'neg' : +r.upl > 0 ? 'pos' : ''}>
+                        {r.upl || '—'}
+                      </td>
+                      <td>{percent(r.mgnRatio || r.mmrRatio)}</td>
+                      <td>{r.liqPx || '—'}</td>
+                      <td>
+                        <PositionActions row={r} refresh={refresh} />
+                      </td>
+                    </>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!rows?.length && (
+          <div className="empty">
+            {(history ? past.error : state.error) || (rows ? '暂无持仓' : '加载持仓中…')}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

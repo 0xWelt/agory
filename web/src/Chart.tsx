@@ -256,7 +256,7 @@ export function OrderBook({
       </nav>
       <div className="bookrow head">
         <span>价格 {quote}</span>
-        <span>数量 {base}</span>
+        <span>数量 {id.endsWith('-SWAP') ? '张' : base}</span>
         <span>{trades ? '时间' : '累计'}</span>
       </div>
       {trades ? (
