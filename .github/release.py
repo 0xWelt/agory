@@ -176,8 +176,12 @@ def publish(stage: str, commit: str, version: str) -> None:
             f'Agory {version}',
             '--generate-notes',
         )
-        if not released(tag, commit):
-            raise RuntimeError(f'Could not confirm GitHub Release {tag}')
+        # A new release may take time to appear in the list. Retry reads only.
+        for delay in (0, 2, 4, 8, 16, 30):
+            time.sleep(delay)
+            if released(tag, commit):
+                return
+        raise RuntimeError(f'Could not confirm GitHub Release {tag}')
 
 
 if __name__ == '__main__':
