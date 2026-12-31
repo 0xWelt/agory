@@ -38,8 +38,14 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/health': 'http://127.0.0.1:8000',
-      '/api': 'http://127.0.0.1:8000',
-      '/ws': { target: 'ws://127.0.0.1:8000', ws: true },
+      // The server checks the original browser Origin against Host, including its port.
+      '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false },
+      '/ws': {
+        target: 'ws://127.0.0.1:8000',
+        ws: true,
+        changeOrigin: false,
+        rewriteWsOrigin: false,
+      },
     },
   },
 });
