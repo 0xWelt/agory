@@ -1,16 +1,20 @@
 """ASGI application factory. Each service owns one serialized exchange."""
 
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agory import Exchange, ExchangeError, __version__
+from agory.identity import Identity
 from agory.market import PUBLIC_PATHS, public_data
 from agory.models import Instrument
+from agory.sessions import router
 
 
 if TYPE_CHECKING:
@@ -26,7 +30,17 @@ def response(data: object, *, code: str = '0', msg: str = '') -> JSONResponse:
 async def reject(_request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, ExchangeError):
         raise exc
+    if not _request.url.path.startswith('/api/v5/'):
+        return JSONResponse(
+            {'msg': str(exc), 'code': exc.code, 'data': []},
+            status_code=403 if exc.code.startswith('501') else 400,
+        )
     return response([], code=exc.code, msg=str(exc))
+
+
+async def invalid(_request: Request, _exc: Exception) -> JSONResponse:
+    # Do not echo submitted credentials in validation errors.
+    return JSONResponse({'msg': 'Invalid request', 'code': '51000', 'data': []}, status_code=400)
 
 
 def health() -> dict[str, str]:
@@ -46,10 +60,14 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             if not ex.store.records(Instrument):
                 ex.add_spot('BTC-USDT')
             application.state.exchange = ex
+            application.state.identity = Identity(ex)
+            application.state.login_times = deque()
             yield
 
     service = FastAPI(title='Agory', version=__version__, lifespan=lifespan)
     service.add_exception_handler(ExchangeError, reject)
+    service.add_exception_handler(RequestValidationError, invalid)
+    service.include_router(router)
     service.add_api_route('/health', health, include_in_schema=False)
     for url in PUBLIC_PATHS:
         service.add_api_route(

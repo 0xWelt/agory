@@ -9,7 +9,11 @@ readme = "PACKAGE.md"
 license = "MIT"
 
 requires-python = ">=3.14,<3.15"
-dependencies = ["fastapi", "uvicorn[standard]"]
+dependencies = [
+    "fastapi",
+    "pydantic>=2.10",
+    "uvicorn[standard]",
+]
 
 [project.scripts]
 agory = "agory.cli:main"
