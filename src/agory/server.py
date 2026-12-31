@@ -4,7 +4,7 @@ import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agory import Exchange, ExchangeError, __version__, private, ws
+from agory.contract import describe
 from agory.identity import Identity
 from agory.market import PUBLIC_PATHS, public_data
 from agory.models import Instrument
@@ -55,6 +56,15 @@ def public(request: Request) -> JSONResponse:
         return response(public_data(ex, request.url.path, request.query_params))
 
 
+class AgoryAPI(FastAPI):
+    def openapi(self) -> dict[str, Any]:
+        if self.openapi_schema is not None:
+            return self.openapi_schema
+        doc = super().openapi()
+        describe(doc)
+        return doc
+
+
 def create_app(path: str | Path = ':memory:') -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
@@ -77,7 +87,7 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
                 finally:
                     stop.set()
 
-    service = FastAPI(title='Agory', version=__version__, lifespan=lifespan)
+    service = AgoryAPI(title='Agory', version=__version__, lifespan=lifespan)
     service.add_exception_handler(ExchangeError, reject)
     service.add_exception_handler(RequestValidationError, invalid)
     service.include_router(router)

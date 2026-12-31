@@ -1,0 +1,132 @@
+"""Exercise the published examples and check that every v5 operation is described."""
+
+from copy import deepcopy
+from typing import Any
+
+from fastapi.openapi.models import OpenAPI
+from fastapi.testclient import TestClient
+
+from agory.market import PUBLIC_PATHS
+from agory.server import create_app
+from agory.trading import ACCOUNT, PRIVATE_GET, PRIVATE_POST, TRADE
+
+from tests.test_identity import ADMIN, LOCAL, SESSION
+from tests.test_swap import SPOT, SYM
+
+
+type Schema = dict[str, Any]
+
+
+def test_openapi_describes_raw_request_handlers():
+    app = create_app()
+    with TestClient(app) as web:
+        schema = web.get('/openapi.json').json()
+        assert OpenAPI.model_validate(schema).paths
+        assert schema == app.openapi()
+        assert schema == web.get('/openapi.json').json()
+        found = {
+            (method.upper(), path)
+            for path, methods in schema['paths'].items()
+            if path.startswith('/api/v5/')
+            for method in methods
+        }
+        assert found == {('GET', p) for p in (*PUBLIC_PATHS, *PRIVATE_GET)} | {
+            ('POST', p) for p in PRIVATE_POST
+        }
+        for method, path in found:
+            op = schema['paths'][path][method.lower()]
+            if path in PUBLIC_PATHS:
+                assert not op.get('security')
+            else:
+                cookie, headers = op['security']
+                assert 'AgorySession' in cookie
+                assert set(headers) == {
+                    'OK-ACCESS-KEY',
+                    'OK-ACCESS-SIGN',
+                    'OK-ACCESS-TIMESTAMP',
+                    'OK-ACCESS-PASSPHRASE',
+                }
+            if method == 'GET' and path.rsplit('/', 1)[1] not in ('time', 'status', 'config'):
+                assert op['parameters']
+            shape = op['responses']['200']['content']['application/json']['schema']
+            assert set(shape['required']) == {'code', 'msg', 'data'}
+            items = shape['properties']['data']['items']
+            assert (
+                items.get('type') in ('array', 'object')
+                or items['$ref'].split('/')[-1] in schema['components']['schemas']
+            )
+
+
+def test_post_examples_in_order_and_batch_forms():
+    app = create_app()
+    with TestClient(app, client=LOCAL) as web:
+        spec = app.openapi()['paths']
+        assert web.post(SESSION, json=ADMIN).json()['admin']
+        ex = app.state.exchange
+        ex.create_account('other')
+        ex.credit('other', 'USDT', '10000')
+        ex.credit('admin', 'USDT', '1000')
+        ex.credit('admin', 'BTC', '100')
+        seen = set()
+
+        def send(path: str, order_id: str = '') -> dict[str, Any]:
+            seen.add(path)
+            op = spec[path]['post']
+            assert {v['name'] for v in op['parameters']} == {'Idempotency-Key', 'expTime'}
+            definition = op['requestBody']['content']['application/json']
+            example = deepcopy(definition['example'])
+            shape = definition['schema']
+            item = example
+            if 'batch-' in path:
+                assert shape['maxItems'] == 20
+                shape = shape['items']
+                item = example[0]
+            if order_id:
+                item['ordId'] = order_id
+            assert shape['properties'].keys() >= item.keys() >= set(shape.get('required', []))
+            result = web.post(path, json=example).json()
+            assert result['code'] == '0', result
+            return result['data'][0]
+
+        for suffix in ('order', 'batch-orders'):
+            oid = send(TRADE + suffix)['ordId']
+            send(TRADE + 'amend-' + suffix, oid)
+            send(TRADE + 'cancel-' + suffix, oid)
+        send(ACCOUNT + 'set-position-mode')
+        send(ACCOUNT + 'set-leverage')
+        ex.place_order('admin', SPOT, side='sell', size='1', price='100')
+        ex.place_order('other', SPOT, side='buy', size='1', price='100')
+        ex.place_order('admin', SYM, side='buy', mode='isolated', size='1', price='100')
+        ex.place_order('other', SYM, side='sell', mode='cross', size='1', price='100')
+        send(ACCOUNT + 'position/margin-balance')
+        ex.place_order(
+            'other', SYM, side='buy', mode='cross', size='1', price='101', reduce_only=True
+        )
+        assert send(TRADE + 'close-position')['state'] == 'filled'
+        assert not ex.positions('admin')
+        assert seen == set(PRIVATE_POST)
+
+
+def test_all_documented_get_routes_accept_the_declared_parameters():
+    app = create_app()
+    with TestClient(app, client=LOCAL) as web:
+        spec = app.openapi()['paths']
+        assert web.post(SESSION, json=ADMIN).json()['admin']
+        ex = app.state.exchange
+        ex.credit('admin', 'BTC', '2')
+        oid = ex.place_order('admin', SPOT, side='sell', price='100', size='1').order_id
+        values = {'instId': SYM, 'instType': 'SWAP', 'mgnMode': 'isolated', 'tdMode': 'isolated'}
+        for path in (*PUBLIC_PATHS, *PRIVATE_GET):
+            op = spec[path]['get']
+            parameters = {p['name']: p for p in op['parameters']}
+            query = {k: values[k] for k, v in parameters.items() if v['required']}
+            if 'index-' in path:
+                query['instId'] = SPOT
+            elif path == TRADE + 'order':
+                query.update(instId=SPOT, ordId=oid)
+            elif '/max-' in path:
+                query.update(instId=SYM)
+            assert query.keys() <= parameters.keys()
+            result = web.get(path, params=query).json()
+            assert result['code'] == '0', (path, result)
+            assert isinstance(result['data'], list)
