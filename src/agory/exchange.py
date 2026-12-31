@@ -68,6 +68,68 @@ class Exchange(Ledger):
 
         return self.store.execute(owner, command_id, ['cancel', order_id], cancel)
 
+    def amend_order(
+        self,
+        owner: str,
+        order_id: str,
+        *,
+        price: str | None = None,
+        size: str | None = None,
+        cancel_on_fail: bool = False,
+        request_id: str = '',
+        command_id: str | None = None,
+    ) -> Receipt:
+        """Amend total size. A price change or increase loses time priority."""
+        original: Order | None = None
+
+        def amend() -> str:
+            nonlocal original
+            self.account(owner)
+            current = self.get_order(owner, order_id)
+            if not current.active:
+                raise ExchangeError('51502', 'Order already completed')
+            original = current
+            if price is None and size is None:
+                raise ExchangeError('51000', 'Missing new price or size')
+            if not re.fullmatch('[a-zA-Z0-9]{0,32}', request_id):
+                raise ExchangeError('51000', 'Invalid amendment ID')
+            px = current.price if price is None else fixed(price)
+            qty = current.size if size is None else fixed(size)
+            if qty < current.filled:
+                raise ExchangeError('51503', 'New size is below executed size')
+            market = self.instrument(current.symbol)
+            updated = replace(
+                current, updated=self.store.clock(), request_id=request_id, amend_result='0'
+            )
+            if qty == current.filled:
+                self._cancel(updated, 'amend_to_filled')
+                return order_id
+            market.validate(px, qty)
+            priority = (
+                current.priority
+                if px == current.price and qty <= current.size
+                else self.store.sequence + 1
+            )
+            released = spot.release(self, market, updated)
+            amended = replace(released, price=px, size=qty, priority=priority)
+            order, matched = self._prepare(market, amended)
+            self._execute(market, order, matched)
+            return order_id
+
+        def failed() -> None:
+            if original is not None and cancel_on_fail:
+                self._cancel(
+                    replace(original, request_id=request_id, amend_result='-1'), 'amend_failed'
+                )
+
+        return self.store.execute(
+            owner,
+            command_id,
+            ['amend', order_id, price, size, cancel_on_fail, request_id],
+            amend,
+            on_failure=failed,
+        )
+
     def _record_fill(
         self, previous: Order, paid: Order, trade: Trade, *, maker: bool, partial: bool = False
     ) -> Order:

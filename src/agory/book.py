@@ -33,6 +33,8 @@ class Order:
     tag: str = ''
     fee: int = 0
     fee_ccy: str = ''
+    request_id: str = ''
+    amend_result: str = ''
 
     @property
     def active(self) -> bool:
