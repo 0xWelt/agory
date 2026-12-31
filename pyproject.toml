@@ -1,15 +1,19 @@
 [project]
 name = "agory"
 dynamic = ["version"]
-description = "Self-hosted virtual exchange for spot and perpetual markets."
+description = "The virtual exchange for AI agents."
 authors = [
     {name = "0xWelt"}
 ]
-readme = "README.md"
+readme = "PACKAGE.md"
 license = "MIT"
 
 requires-python = ">=3.14,<3.15"
 dependencies = ["fastapi", "uvicorn[standard]"]
+
+[project.scripts]
+agory = "agory.cli:main"
+
 
 [project.urls]
 Repository = "https://github.com/0xWelt/agory"
@@ -148,6 +152,7 @@ extend-safe-fixes = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+".github/*.py" = ["INP001"]  # Standalone CI scripts
 "__init__.py" = [
     "F401",    # unused-import
 ]
@@ -199,3 +204,6 @@ python-version = "3.14"
 [tool.ty.rules]
 blanket-ignore-comment = "error"
 unused-type-ignore-comment = "error"
+
+[tool.hatch.build]
+artifacts = ["src/agory/static/**"]

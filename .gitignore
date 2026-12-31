@@ -252,3 +252,5 @@ dist-ssr
 *.sqlite*
 *.db*
 web/coverage/
+
+/src/agory/static/
