@@ -1,6 +1,6 @@
 """Market views for linear swaps, derived from accepted local price samples."""
 
-from itertools import groupby
+from itertools import groupby, islice, takewhile
 from typing import TYPE_CHECKING
 
 from agory.bars import DAY, OFFSET, interval, number
@@ -33,7 +33,7 @@ SWAP_PATHS = (
 def _index(ex: Exchange, symbol: str) -> dict[str, object]:
     status = ex.swap_status(symbol + '-SWAP')
     now = ex.store.clock()
-    points = [p for p in ex.store.records(PricePoint, symbol=symbol) if p.time >= now - DAY]
+    points = list(takewhile(lambda p: p.time >= now - DAY, ex.store.samples(PricePoint, symbol)))
 
     def opening(start: int) -> str:
         return next((fmt(p.price) for p in reversed(points) if p.time >= start), '')
@@ -100,12 +100,17 @@ def _history(ex: Exchange, symbol: str, name: str, p: Mapping[str, str]) -> list
         ]
         return rates[:limit]
     limit = number(p, 'limit', 100, 100)
-    points: list[Row] = [
-        {'instId': symbol, 'premium': fmt(point.basis), 'ts': str(point.time)}
-        for point in ex.store.records(PricePoint, symbol=symbol)
-        if before < point.time < after
-    ]
-    return points[:limit]
+    points: list[Row] = list(
+        islice(
+            (
+                {'instId': symbol, 'premium': fmt(point.basis), 'ts': str(point.time)}
+                for point in ex.store.samples(PricePoint, symbol)
+                if before < point.time < after
+            ),
+            limit,
+        )
+    )
+    return points
 
 
 def _candles(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -> list[Row]:
@@ -116,7 +121,7 @@ def _candles(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) 
     before = number(p, 'before', -DAY * 100)
     after = number(p, 'after', 10**21)
     rows: list[Row] = []
-    points = ex.store.records(PricePoint, symbol=symbol)
+    points = ex.store.samples(PricePoint, symbol)
     for i, ((start, end), group) in enumerate(
         groupby(points, lambda point: interval(point.time, bar))
     ):

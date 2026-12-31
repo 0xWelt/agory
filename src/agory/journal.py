@@ -13,7 +13,7 @@ from agory.models import ExchangeError, Receipt
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
 _SCHEMA = """
@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS latest(
 );
 CREATE INDEX IF NOT EXISTS by_owner ON latest(kind,owner,seq);
 CREATE INDEX IF NOT EXISTS by_market ON latest(kind,symbol,active,seq);
+CREATE INDEX IF NOT EXISTS owner_page ON latest(kind,owner,active,CAST(key AS INTEGER));
+CREATE INDEX IF NOT EXISTS fill_order ON events(owner,json_extract(payload,'$.order_id'),seq) WHERE kind='Fill';
+CREATE INDEX IF NOT EXISTS trade_link ON events(kind,owner,json_extract(payload,'$.trade_id'),seq) WHERE kind IN ('Fill','PositionClose');
 CREATE TABLE IF NOT EXISTS receipts(
     actor TEXT NOT NULL, token TEXT NOT NULL, request TEXT NOT NULL,
     first_seq INTEGER, last_seq INTEGER, order_id TEXT, error TEXT, message TEXT,
@@ -177,6 +180,71 @@ class Journal:
                 model(**json.loads(row[0]))
                 for row in self.db.execute(sql + ' ORDER BY l.seq DESC LIMIT ?', (*args, limit))
             ]
+
+    def by_id[T](
+        self,
+        model: type[T],
+        owner: str,
+        *,
+        active: bool = True,
+        symbol: str | None = None,
+        after: int = 2**63 - 1,
+        before: int = 0,
+    ) -> Iterator[T]:
+        """Page latest rows in immutable numeric ID order, even after an amendment."""
+        top = min(after, 2**63 - 1)
+        sql = """SELECT l.key,e.payload FROM latest l JOIN events e USING(seq)
+            WHERE l.kind=? AND l.owner=? AND l.active=?
+            AND CAST(l.key AS INTEGER)<? AND CAST(l.key AS INTEGER)>?"""
+        args: list[Any] = [model.__name__, owner, int(active)]
+        if symbol is not None:
+            sql += ' AND l.symbol=?'
+        sql += ' ORDER BY CAST(l.key AS INTEGER) DESC LIMIT 100'
+        while top > before:
+            params = [*args, top, before]
+            if symbol is not None:
+                params.append(symbol)
+            with self.lock:
+                page = self.db.execute(sql, params).fetchall()
+            for row in page:
+                yield model(**json.loads(row['payload']))
+            if len(page) < 100:
+                break
+            top = int(page[-1]['key'])
+
+    def linked[T](
+        self, model: type[T], owner: str, *, trade_id: str = '', order_id: str = ''
+    ) -> T | None:
+        """Fetch the latest immutable fill or close linked to an owner's trade or order."""
+        if order_id:
+            sql = """SELECT payload FROM events WHERE kind='Fill' AND owner=?
+                 AND json_extract(payload,'$.order_id')=? ORDER BY seq DESC LIMIT 1"""
+            params = (owner, order_id)
+        else:
+            sql = """SELECT payload FROM events WHERE kind IN ('Fill','PositionClose')
+                 AND kind=? AND owner=? AND json_extract(payload,'$.trade_id')=?
+                 ORDER BY seq DESC LIMIT 1"""
+            params = (model.__name__, owner, trade_id)
+        with self.lock:
+            row = self.db.execute(sql, params).fetchone()
+        return model(**json.loads(row[0])) if row else None
+
+    def samples[T](
+        self, model: type[T], symbol: str, *, after: int = 2**63 - 1, before: int = 0
+    ) -> Iterator[T]:
+        """Walk immutable market samples lazily. Their ID equals the journal sequence."""
+        top = min(after, 2**63 - 1)
+        sql = """SELECT e.seq,e.payload FROM latest l JOIN events e USING(seq)
+             WHERE l.kind=? AND l.symbol=? AND l.active=1
+             AND l.seq<? AND l.seq>? ORDER BY l.seq DESC LIMIT 128"""
+        while top > before:
+            with self.lock:
+                page = self.db.execute(sql, (model.__name__, symbol, top, before)).fetchall()
+            for row in page:
+                yield model(**json.loads(row['payload']))
+            if len(page) < 128:
+                break
+            top = page[-1]['seq']
 
     def rebuild(self) -> None:
         """Recreate the query index without running business logic again."""

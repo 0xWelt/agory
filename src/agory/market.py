@@ -1,6 +1,6 @@
 """OKX public snapshots derived solely from the local exchange journal."""
 
-from itertools import groupby
+from itertools import groupby, takewhile
 from typing import TYPE_CHECKING
 from zlib import crc32
 
@@ -73,8 +73,8 @@ def _instrument(m: Instrument) -> dict[str, object]:
 
 
 def _ticker(ex: Exchange, symbol: str, now: int) -> dict[str, object]:
-    trades = ex.trades(symbol, limit=-1)
-    recent = [t for t in trades if t.time >= now - DAY]
+    trades = ex.trades(symbol, limit=1)
+    recent = list(takewhile(lambda t: t.time >= now - DAY, ex.store.samples(Trade, symbol)))
     book = ex.order_book(symbol, 1)
 
     def opening(start: int) -> str:
@@ -113,7 +113,12 @@ def _trades(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -
     after = number(p, 'after', 10**21)
     before = number(p, 'before', -1)
     rows: list[Row] = []
-    for t in ex.trades(symbol, limit=-1 if history else limit):
+    trades = (
+        ex.store.samples(Trade, symbol, after=after, before=before)
+        if history and mode == '1'
+        else ex.store.samples(Trade, symbol)
+    )
+    for t in trades:
         if history and not before < (int(t.id) if mode == '1' else t.time) < after:
             continue
         rows.append(
@@ -147,7 +152,7 @@ def _candles(
     def bucket(t: Trade) -> tuple[int, int]:
         return interval(t.time, bar)
 
-    for i, ((start, end), group) in enumerate(groupby(ex.trades(symbol, limit=-1), bucket)):
+    for i, ((start, end), group) in enumerate(groupby(ex.store.samples(Trade, symbol), bucket)):
         if (not history and i >= 1440) or start <= before:
             break
         if start >= after:
