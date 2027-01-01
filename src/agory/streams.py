@@ -6,6 +6,7 @@ from hashlib import sha256
 from itertools import groupby
 from typing import TYPE_CHECKING, Any
 
+from agory.depth import DepthView
 from agory.market import public_data, trade_candles
 from agory.models import ExchangeError, Fill, fmt
 from agory.swap import Liquidation
@@ -13,10 +14,10 @@ from agory.swap_market import reference_candles
 
 
 if TYPE_CHECKING:
+    from agory.depth import Snapshot
     from agory.exchange import Exchange
 
 type Frame = dict[str, Any]
-type Levels = dict[int, tuple[int, int]]
 DEPTH = {'books': 400, 'books5': 5, 'bbo-tbt': 1}
 # Milliseconds between pushes, independent of how often the client sends data.
 MIN_PERIOD = {
@@ -47,7 +48,7 @@ class MarketCursor:
 
     subscription: dict[str, str] | None = None
     sequence: int = -1
-    book: dict[str, Levels] = field(default_factory=dict)
+    book: Snapshot | None = None
     candle: list[str] | None = None
     digest: bytes = b''
     instruments: dict[str, dict[str, object]] = field(default_factory=dict)
@@ -65,26 +66,19 @@ class MarketCursor:
 
 def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
     channel = arg['channel']
-    depth = ex.order_book(arg['instId'], DEPTH[channel])
-    book = {side: {px: (sz, count) for px, sz, count in levels} for side, levels in depth.items()}
+    symbol, limit = arg['instId'], DEPTH[channel]
+    view = DepthView() if ex.store.writing else ex.depths[symbol, limit]
+    book = view.snapshot(ex.store.book(symbol), limit)
     now = ex.store.clock()
     idle = cursor.book == book
     if idle and not cursor.repeat(channel, now):
         return []
-    update = channel == 'books' and bool(cursor.book)
-    seq = cursor.sequence if idle else ex.store.book_sequence(arg['instId'])
+    update = channel == 'books' and cursor.book is not None
+    seq = cursor.sequence if idle else view.sequence
     row: Frame = {'ts': str(now), 'seqId': seq}
     if channel == 'books':
         row.update(prevSeqId=cursor.sequence, checksum=0)
-    for side, current in book.items():
-        old = cursor.book[side] if update else {}
-        prices = sorted(current.keys() | old.keys(), reverse=side == 'bids')
-        row[side] = [
-            [fmt(px), fmt(size), '0', str(count)]
-            for px in prices
-            if current.get(px) != old.get(px)
-            for size, count in [current.get(px, (0, 0))]
-        ]
+    row.update(view.fields(cursor.book if update else None))
     cursor.book = book
     cursor.sequence = seq
     frame: Frame = {'arg': arg.copy(), 'data': [row]}
