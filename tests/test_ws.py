@@ -115,9 +115,10 @@ def test_streams_and_ownership() -> None:
         assert ws.receive_json()['data'][0]['sCode'] == '0'
         assert ws.receive_json()['data'][0]['state'] == 'canceled'
         app.state.identity.revoke('a', key['apiKey'])
-        assert ws.receive_json()['event'] == 'error'
-        with pytest.raises(WebSocketDisconnect):
+        with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
+        assert closed.value.code == 4007
+        assert app.state.limits.channels == {}
         with web.websocket_connect(PUBLIC) as again:
             again.send_json({'op': 'subscribe', 'args': [BOOK]})
             assert again.receive_json()['event'] == 'subscribe'
@@ -141,7 +142,7 @@ def test_temporary_signed_account_and_invalid_messages() -> None:
             ex.credit('admin', 'BTC', '2')
             assert ws.receive_json()['data'][0]['details'][0]['availBal'] == '2'
             web.delete('/api/session')
-            assert ws.receive_json()['code'] == '60032'
+            assert ws.receive()['code'] == 4007
         with (
             pytest.raises(WebSocketDisconnect),
             web.websocket_connect(PRIVATE, headers={'Origin': 'https://other.invalid'}),

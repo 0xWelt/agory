@@ -93,7 +93,7 @@ def test_temporary_key_lifetime() -> None:
             ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
             subscribed(ws)
             web.delete(SESSION)
-            assert ws.receive_json()['code'] == '60032'
+            assert ws.receive()['code'] == 4007
         assert web.get(BAL, headers=signed(temp, 'GET', BAL)).json()['code'] == '50119'
         assert web.get(BAL, headers=signed(api, 'GET', BAL)).json()['code'] == '0'
         assert web.post(KEYS, json={'trade': True}).status_code == 403

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { authHeaders, loginFrame } from './signing';
+import { authHeaders, disconnect, loginFrame } from './signing';
 
 export type Row = Record<string, string>;
 export type Level = string[];
@@ -276,9 +276,14 @@ export function subscribe(
             }
           });
     };
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       window.clearInterval(heartbeat);
       if (closed) return;
+      if (kind === 'private' && event.code === 4007) {
+        disconnect();
+        location.reload();
+        return;
+      }
       status('重连中');
       retry = window.setTimeout(connect, delay);
       delay = Math.min(delay * 2, 15000);
