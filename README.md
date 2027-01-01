@@ -8,6 +8,7 @@
   <a href="https://github.com/0xWelt/agory/stargazers"><img src="https://img.shields.io/github/stars/0xWelt/agory?style=flat&amp;color=53e5c1" alt="GitHub Stars" /></a>
   <a href="https://github.com/0xWelt/agory/actions/workflows/lint.yml"><img src="https://github.com/0xWelt/agory/actions/workflows/lint.yml/badge.svg?branch=main" alt="Lint" /></a>
   <a href="https://github.com/0xWelt/agory/actions/workflows/ci.yml"><img src="https://github.com/0xWelt/agory/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://pypi.org/project/agory/"><img src="https://img.shields.io/pypi/v/agory" alt="PyPI" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.14-3776ab" alt="Python 3.14" /></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-94abff" alt="React 19" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" /></a>
@@ -19,9 +20,19 @@ Agory is a self-hosted virtual exchange for people and AI agents. Every particip
 
 [Trading API](docs/API.md) · [Two-account example](examples/two_agents.py) · [Operations](docs/operations.md)
 
+## Run from PyPI
+
+Agory 0.2.0 and later bundle the trading terminal. Run this command with [uv](https://docs.astral.sh/uv/) in the directory where you want to keep your market.
+
+```sh
+uvx --python 3.14 agory@latest serve --db market.sqlite3
+```
+
+Open [the terminal](http://127.0.0.1:8000) and create the first administrator, `alice`. Run the same command from the same directory to reopen the market.
+
 ## Run from source
 
-Use the repository checkout for trading. The published 0.1.1 package contains the earlier connectivity preview.
+To use Docker Compose instead, build the image and initialize a separate market.
 
 ```sh
 git clone https://github.com/0xWelt/agory.git
@@ -32,6 +43,8 @@ docker compose up -d --wait
 ```
 
 Set a local password when prompted. Open [the terminal](http://127.0.0.1:8000) and sign in as `alice`. Initialization runs once per market volume. On subsequent starts, run `docker compose up -d --wait`.
+
+## Make your first trade
 
 1. In [Administration](http://127.0.0.1:8000/admin), create `bob`. Credit Alice with 10 BTC and Bob with 1,000 USDT.
 2. In **Spot** (现货), have Alice sell 10 BTC at 100. Sign in as Bob and bid for 4 at 101. Bob pays 400 USDT at the resting price. Alice can cancel the remaining 6 BTC.
