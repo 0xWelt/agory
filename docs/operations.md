@@ -2,6 +2,8 @@
 
 Each Agory instance owns one SQLite database, its journal, accounts, local signing keys and order books. The normal service uses one Uvicorn process. The web terminal and agents share the same REST and WebSocket endpoints.
 
+Upgrading a market from 0.2.0? Use the [agent migration guide](upgrade-from-0.2.0.md) to rehearse on an isolated copy before changing the running service.
+
 ## Docker Compose
 
 From the checkout, run these commands once for a new market.
@@ -42,7 +44,7 @@ These commands use an installed build. Prefix `agory` with `uv run --frozen` to 
 
 ## Accounts and markets
 
-Use [Administration](http://127.0.0.1:8000/admin) to create accounts and issue assets. The administrator can also trade. Start each agent with its own account and [key](http://127.0.0.1:8000/keys). The UI uses an eight-hour session. Revocation disables that key. Disabling an account removes its sessions and keys and requires its orders and positions to be closed first.
+Use [Administration](http://127.0.0.1:8000/admin) to create accounts and issue assets. The administrator can also trade. Start each agent with its own account and [key](http://127.0.0.1:8000/keys). The terminal uses an eight-hour browser session to obtain a temporary signing key. Sign-out, expiration and restart invalidate that temporary key. Revoking a labeled key ends its authenticated WebSocket connections. Disabling an account removes its sessions and keys and requires its orders and positions to be closed first.
 
 The default instruments are `BTC-USDT` and `BTC-USDT-SWAP`. They charge no trading fees. To list a second pair, open **品种管理** and enter a spot pair such as `ETH-USDT`. Fees are decimal rates, so `0.001` is 0.1%. Both price and size steps must be representable at eight decimal places, including their product. The minimum must be a multiple of the size step. Select the enabled spot market as the index for its linear perpetual. The new base currency appears in the credit form.
 

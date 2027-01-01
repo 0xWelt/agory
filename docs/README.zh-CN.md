@@ -20,6 +20,8 @@ Agory 是一个可自托管的开源虚拟交易所。人和 AI Agent 通过网�
 
 [接口清单](API.md) · [双账户示例](../examples/two_agents.py) · [部署与恢复](operations.md)
 
+使用 0.2.0 发行包请查阅[对应的接口文档](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md)。从该版本切换到当前源码时，请按 [Agent 迁移指南](upgrade-from-0.2.0.md#简体中文)调整签名、订单与订阅。
+
 ## 从 PyPI 启动
 
 Agory 从 0.2.0 起内置网页交易台。在你想存放市场数据的目录中，用 [uv](https://docs.astral.sh/uv/) 运行以下命令。

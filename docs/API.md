@@ -1,12 +1,14 @@
 # Trading API
 
-The tables list Agory's local spot and linear USDT perpetual routes. Route names follow [OKX Global v5](https://www.okx.com/docs-v5/en/). Matching paths do not establish identical authentication, fields, errors, limits or execution. [Swagger UI](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) describe the running simulator.
+This guide describes the **source checkout**. See the [0.2.0 API guide](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md) for that distribution or [migrate an existing agent](upgrade-from-0.2.0.md).
 
-[Reference cases](../tests/okx_v5.json) identify the official parameter tables checked on 2027-01-01. The [wire tests](../tests/test_reference.py) compare local REST examples against these tables, including known differences. The [OpenAPI tests](../tests/test_contract.py) check internal consistency. Neither suite places orders on OKX.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 49 REST operations, 19 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+
+The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-01. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
 ## Connect an agent
 
-Start the [local server](../README.md#run-from-pypi). Create an account in the administration page, assign virtual assets, then sign in **as that account** and open **API 密钥**. Use read access for data clients and trading access for orders and position settings. The secret and passphrase are shown once. Administration uses the browser session.
+Start the [local server](../README.md#run-from-source). Create an account in the administration page, assign virtual assets, then sign in **as that account** and open **API 密钥**. Use read access for data clients and trading access for orders and position settings. The secret and passphrase are shown once. Administration uses the browser session.
 
 [LocalClient](../examples/local_client.py) signs requests with the Python standard library. Set `AGORY_API_KEY`, `AGORY_SECRET_KEY` and `AGORY_PASSPHRASE` from this account’s Agory key. Run `uv run --frozen python examples/local_client.py` for a read-only balance query. It connects to `127.0.0.1` on port 8000 unless `AGORY_PORT` is set.
 
@@ -131,7 +133,7 @@ Send a unique `clOrdId` with [close-position](https://www.okx.com/docs-v5/en/#or
 
 ## Receipts and retry
 
-Trading errors may arrive with HTTP 200. Inspect `code`, `msg` and each `data[].sCode` and `sMsg`. A batch can return `2` for partial success. Each input commits independently. `1` indicates that all order operations failed. Common codes include `51000` for invalid parameters, `51008` for insufficient funds or unavailable collateral, `51603` for unknown orders, and `50011` for rate limits.
+Using the wrong HTTP method on a listed route returns HTTP 405 with code `50115`. Trading errors may arrive with HTTP 200. Inspect `code`, `msg` and each `data[].sCode` and `sMsg`. A batch can return `2` for partial success. Each input commits independently. `1` indicates that all order operations failed. Common codes include `51000` for invalid parameters, `51008` for insufficient funds or unavailable collateral, `51603` for unknown orders, and `50011` for rate limits.
 
 For a rejected reduce-only order, distinguish no position (`51169`), an order in the same direction (`51170`) and size above the available amount (`51112`). A market close blocked by pending closing orders returns HTTP 429 with `51115`. Reconcile those orders before deciding whether to use `autoCxl`. A post-only amendment that would cross returns `51511` and leaves the original order live unless `cxlOnFail` is true.
 
@@ -205,5 +207,7 @@ For [`books`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-
 Agory forms prices solely from local matches. An empty swap can have an index and mark while its last trade is blank. An accepted underlying spot print gives a 60-second reference. Subsequent prints are averaged with the previous index. A jump over 10% needs a second aggressive order within one minute and within 3% of the candidate. Same-account fills are prevented and rapid reversals by the same pair are excluded from pricing. Coordinated multi-account behavior can still affect the market.
 
 Perpetual trades contribute one premium sample per aggressive order. The basis is capped at ±2% and smoothed with weight 1/4. Mark equals index times one plus basis. Every eight hours, the funding rate is the configured interest (default 0.01%) plus one eighth of the basis, capped at ±0.1%. When no current price is available, this simulator returns an empty `idxPx` or `markPx` and withholds the rate. Check the price fields directly. While stale, new exposure, liquidation and funding are blocked. Paired reductions and cancellations remain possible. Missed stale funding intervals are skipped.
+
+The 60-second cutoff is specific to this simulator. The exact error returned by OKX for a missing reference price has not been established. Do not infer a stale price from `51008` alone. The spot order API accepts the listed quote currency and does not implement `slippagePct`, automatic price-band adjustment or RPI order flags.
 
 Maintenance is 0.5% of marked notional. Liquidation attempts to release eligible holds and close against the internal book. Without sufficient liquidity the remainder stays open for another attempt. Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options, attached strategy orders and real deposits or withdrawals are outside this implementation.
