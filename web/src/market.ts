@@ -37,15 +37,20 @@ const errors = new Map<string, string>([
   ['New size is below executed size', '新总数量不能小于已成交数量。'],
   ['Market suspended', '该品种已暂停交易。'],
 ]);
-export const message = (error: unknown) =>
-  error instanceof Error ? errors.get(error.message) || error.message : '请求失败';
-
 export class ApiError extends Error {
   code: string;
   constructor(code: string, detail: string) {
     super(detail);
     this.code = code;
   }
+}
+
+export function message(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.code === '50011') return '请求达到频率上限，请稍后再试。';
+    if (error.code === '50061') return '账户下单和改单频率已达上限，请稍后再试。';
+  }
+  return error instanceof Error ? errors.get(error.message) || error.message : '请求失败';
 }
 
 export async function request<T>(
@@ -93,40 +98,84 @@ export async function api<T = Row>(path: string, body?: object) {
   return data;
 }
 export const periods = ['1m', '5m', '15m', '1H', '4H', '1D'];
+type Snapshot<T> = { path: string; data?: T[]; error?: string };
+
+// Only background reads use this queue. A write or an explicit order
+// reconciliation always goes directly through api() exactly once.
+export function snapshotReader<T>(
+  path: string,
+  fetchRows: (path: string) => Promise<T[]>,
+  publish: (value: Snapshot<T>) => void,
+) {
+  const operation = path.split('?')[0];
+  const gap = ['account/config', 'account/trade-fee', 'account/bills-archive'].includes(operation)
+    ? 450
+    : 225;
+  let active = true,
+    running = false,
+    queued = false;
+  let timer: number | undefined,
+    next = 0,
+    backoff = 2100;
+  function refresh() {
+    if (!active || !path || timer !== undefined) return;
+    if (running) {
+      queued = true;
+      return;
+    }
+    const delay = next - performance.now();
+    if (delay > 0) {
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, Math.ceil(delay));
+      return;
+    }
+    void load();
+  }
+  async function load() {
+    running = true;
+    next = performance.now() + gap;
+    try {
+      const data = await fetchRows(path);
+      backoff = 2100;
+      if (active) publish({ path, data });
+    } catch (error) {
+      if (!active) return;
+      if (error instanceof ApiError && error.code === '50011') {
+        next = performance.now() + backoff;
+        backoff = Math.min(15000, backoff * 2);
+        queued = true;
+        publish({ path, error: '查询达到频率上限，稍后自动刷新。' });
+      } else publish({ path, error: message(error) });
+    } finally {
+      running = false;
+      if (queued) {
+        queued = false;
+        refresh();
+      }
+    }
+  }
+  return {
+    refresh,
+    stop: () => {
+      active = false;
+      window.clearTimeout(timer);
+    },
+  };
+}
+
 export function useSnapshot<T>(
   path: string,
   epoch: number,
   fetchRows: (path: string) => Promise<T[]> = api,
 ) {
-  const [state, set] = useState<{ path: string; data?: T[]; error?: string }>({ path });
-  // Coalesce bursts while a request is in flight without starving slow connections.
+  const [state, set] = useState<Snapshot<T>>({ path });
   const refresh = useRef<() => void>(() => {});
   useEffect(() => {
-    let active = true,
-      running = false,
-      queued = false;
-    async function load() {
-      if (!path) return;
-      if (running) {
-        queued = true;
-        return;
-      }
-      running = true;
-      do {
-        queued = false;
-        try {
-          const data = await fetchRows(path);
-          if (active) set({ path, data });
-        } catch (error) {
-          if (active) set({ path, error: message(error) });
-        }
-      } while (active && queued);
-      running = false;
-    }
-    refresh.current = () => void load();
-    return () => {
-      active = false;
-    };
+    const reader = snapshotReader(path, fetchRows, set);
+    refresh.current = reader.refresh;
+    return reader.stop;
   }, [path, fetchRows]);
   useEffect(() => {
     refresh.current();
