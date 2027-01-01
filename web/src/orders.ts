@@ -131,3 +131,25 @@ export function closable(position: Row, side: string, orders: Row[]) {
     .replace(/0+$/, '');
   return String(free / scale) + (tail ? '.' + tail : '');
 }
+
+export function billLabel(type: string, subType: string) {
+  const labels: Record<string, string> = {
+    '1': '现货买入',
+    '2': '现货卖出',
+    '3': '开多',
+    '4': '开空',
+    '5': '平多',
+    '6': '平空',
+    '11': '转入',
+    '12': '转出',
+    '100': '部分强平多仓',
+    '101': '部分强平空仓',
+    '104': '强平多仓',
+    '105': '强平空仓',
+    '160': '增加保证金',
+    '161': '减少保证金',
+    '173': '资金费支出',
+    '174': '资金费收入',
+  };
+  return labels[subType] ?? type;
+}

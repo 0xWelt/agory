@@ -47,7 +47,10 @@ def test_old_canceled_order_and_latest_fill_stay_in_creation_order(tmp_path: Pat
             assert a + b + c == [*reversed(ids), old]
             assert page(c[-1]) == []
         filtered = private_data(
-            ex, 'buyer', TRADE + 'orders-history', {'state': 'canceled', 'limit': '1'}
+            ex,
+            'buyer',
+            TRADE + 'orders-history',
+            {'instType': 'SPOT', 'state': 'canceled', 'limit': '1'},
         )
         assert [row['ordId'] for row in filtered] == [old]
         (pending,) = private_data(ex, 'seller', TRADE + 'orders-pending', {})

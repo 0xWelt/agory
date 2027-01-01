@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PATHS
 from agory.private import EXPIRING
 from agory.sessions import COOKIE
@@ -20,10 +21,8 @@ from agory.trading import (
 
 type Schema = dict[str, Any]
 _HEADER_AUTH = ('OK-ACCESS-KEY', 'OK-ACCESS-TIMESTAMP', 'OK-ACCESS-SIGN', 'OK-ACCESS-PASSPHRASE')
-_FAMILY = 'instType instId instFamily uly'
 _LIST = '!instType instId instFamily uly'
 _BARS = '!instId bar after before limit'
-_PAGE = _FAMILY + ' after before limit begin end'
 _QUERIES = {
     'time': '',
     'status': '',
@@ -50,13 +49,7 @@ _QUERIES = {
     'max-size': '!instId !tdMode px leverage tradeQuoteCcy',
     'max-avail-size': '!instId !tdMode tradeQuoteCcy',
     'order': '!instId ordId clOrdId',
-    'orders-pending': _PAGE + ' ordType state',
-    'orders-history': _PAGE + ' ordType state',
-    'orders-history-archive': _PAGE + ' ordType state',
-    'fills': _PAGE + ' ordId',
-    'fills-history': _PAGE + ' ordId',
-    'bills': _PAGE + ' type subType ccy',
-    'bills-archive': _PAGE + ' type subType ccy',
+    **HISTORY_PARAMS,
 }
 
 _DESCRIPTIONS = {
@@ -224,11 +217,11 @@ def _components() -> dict[str, Schema]:
             attachAlgoOrds=_array({'type': 'object'}),
         ),
         'Fill': _object(
-            'instType instId ordId clOrdId tag side billId fee feeCcy ts posSide execType fillPnl '
+            'instType instId ordId clOrdId tag side billId fee feeCcy feeRate tradeQuoteCcy subType ts posSide execType fillPnl '
             + execution
         ),
         'Bill': _object(
-            'billId ccy ts bal balChg type subType instId instType ordId tradeId px sz pnl fee notes posSide mgnMode'
+            'billId ccy ts bal balChg posBalChg type subType instId instType ordId clOrdId tag tradeId fillTime execType px sz pnl fee notes mgnMode'
         ),
         'Balance': _object('uTime totalEq adjEq ordFroz', details=_array(balance)),
         'Position': position,

@@ -85,21 +85,21 @@ Private REST requests always require signatures and private WebSockets require a
 | `POST /api/v5/trade/cancel-batch-orders` | Cancel up to 20 orders |
 | `POST /api/v5/trade/close-position` | Submit a market close for the leg. `autoCxl` can cancel competing close orders. Acknowledges `instId`, `posSide`, `clOrdId` and `tag` |
 | `GET /api/v5/trade/order` | Identify the order by instrument and `ordId` or `clOrdId` |
-| `GET /api/v5/trade/orders-pending` | Active and partially filled orders |
-| `GET /api/v5/trade/orders-history` | Filled and canceled orders |
-| `GET /api/v5/trade/orders-history-archive` | Terminal order history |
-| `GET /api/v5/trade/fills` | Owner's executions with maker/taker flag, fee and PnL |
-| `GET /api/v5/trade/fills-history` | Historical executions |
+| `GET /api/v5/trade/orders-pending` | Active and partially filled orders, paged by `ordId` |
+| `GET /api/v5/trade/orders-history` | Completions in the last 7 days. Unfilled cancellations appear for 2 hours. Requires `instType` |
+| `GET /api/v5/trade/orders-history-archive` | Completions in the last 3 months. Requires `instType` |
+| `GET /api/v5/trade/fills` | Executions from the last 3 days, with maker/taker flag, fee and PnL |
+| `GET /api/v5/trade/fills-history` | Executions from the last 3 months. Requires `instType` |
 | `GET /api/v5/account/config` | Account ID, position mode and `acctStpMode` |
 | `GET /api/v5/account/instruments` | Local listings with permitted spot quote currencies |
 | `GET /api/v5/account/balance` | Nonzero balances, equity, available funds, holds and PnL. Optional comma-separated `ccy` |
-| `GET /api/v5/account/bills` | Issuance, reservations, releases, settlement and funding entries |
-| `GET /api/v5/account/bills-archive` | Historical ledger entries |
+| `GET /api/v5/account/bills` | Transfers, trades, margin changes, liquidations and funding from the last 7 days |
+| `GET /api/v5/account/bills-archive` | Account bills from the last 3 months |
 | `GET /api/v5/account/trade-fee` | Fee groups by `instType`. Optionally select `instId` for spot, `instFamily` for swaps, or `groupId` alone within a type |
 | `GET /api/v5/account/max-size` | Up to five instruments. Spot `maxBuy` in base and `maxSell` in quote. Swap sizes in contracts |
 | `GET /api/v5/account/max-avail-size` | Spendable quote and sellable base for spot, available USDT collateral for swaps |
 | `GET /api/v5/account/positions` | Open legs, mark, collateral, PnL and estimated liquidation level. The terminal derives closable size from positions and pending orders |
-| `GET /api/v5/account/positions-history` | Closures grouped by position ID |
+| `GET /api/v5/account/positions-history` | Positions with closes in the last 3 months, grouped by position ID |
 | `GET /api/v5/account/account-position-risk` | Account balances and positions from one snapshot |
 | `GET /api/v5/account/leverage-info` | Leverage by instrument and margin mode |
 | `POST /api/v5/account/set-position-mode` | `net_mode` or `long_short_mode` when the account has no orders or positions |
@@ -108,7 +108,9 @@ Private REST requests always require signatures and private WebSockets require a
 
 Prices and fees come from the simulator. Spot size estimates use the last trade when `px` is absent. Before the first trade supply an explicit price for a single instrument. Swap estimates use the internal mark in place of live price limits. The first ordinary spot fee schedules use groups 12–14, zero-fee spot uses 11, and ordinary swaps use 4–5. These are local assignments within the [instrument group definitions](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments). Additional schedules have no group and can be queried by pair or family. Agory does not estimate USD account equity or simulate VIP tiers.
 
-Use `after` for older records and `before` for newer records. Order history uses `ordId`, fills and bills use `billId`, and position history uses `uTime`. Private pages default to 100 records. Position history keeps tied timestamps on one page. Read later pages via REST when the terminal shows only the latest batch.
+[Pagination](https://www.okx.com/docs-v5/trick_en/) uses exclusive `after` (older) and `before` (newer) cursors. Orders use `ordId`, fills and bills use their own `billId` cursors, and position history uses `uTime`. Use `tradeId` and `ordId` to match executions to ledger entries. Results are newest first. With only `before`, the closest newer IDs are returned. Position history instead returns the most recent entries and keeps equal timestamps together. Private pages default to 100 records. The activity table shows the latest page.
+
+Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
 
 ## Order rules
 

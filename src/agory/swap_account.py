@@ -4,6 +4,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
 from agory.bars import number
+from agory.history import months_ago
 from agory.market import public_data
 from agory.models import UNIT, Balance, ExchangeError, fixed, fmt
 from agory.swap import CCY, MAINTENANCE, Position, free_collateral, key
@@ -160,8 +161,9 @@ def _history(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[Row]:
     after = number(p, 'after', 10**21)
     limit = number(p, 'limit', 100, 100)
     result = []
-    for rows in groups.values():
-        if not before < rows[0].time < after:
+    first = months_ago(ex.store.clock())
+    for rows in sorted(groups.values(), key=lambda rs: rs[0].time, reverse=True):
+        if rows[0].time < first or not before < rows[0].time < after:
             continue
         row = _closed(rows)
         if not all(row[k] == p[k] for k in {'mgnMode', 'type', 'posId'} & p.keys()):
