@@ -347,3 +347,20 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
         else 'Inspect code for the query result.',
         'content': {'application/json': {'schema': schema}},
     }
+    for status, detail in (
+        ('400', 'Invalid request parameters.'),
+        ('401', 'Authentication failed.'),
+        ('429', 'Pending close orders must be canceled first.'),
+    ):
+        if (status == '401' and not private) or (status == '429' and path != CLOSE):
+            continue
+        operation['responses'][status] = {
+            'description': detail,
+            'content': {
+                'application/json': {
+                    'schema': _object(
+                        'code msg', data={'type': 'array', 'maxItems': 0, 'items': {}}
+                    )
+                }
+            },
+        }

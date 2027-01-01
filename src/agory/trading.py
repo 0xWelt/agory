@@ -227,7 +227,7 @@ def _execute(
     except ExchangeError as exc:
         row.update(sCode=exc.code, sMsg=str(exc))
         if exc.code == '51008' and exc.sub_code and action == 'amend-order':
-            row.update(sCode='51502', subCode='1030')
+            row.update(sCode='51502', subCode='1031' if exc.sub_code == '1001' else '1030')
         elif 'subCode' in row:
             row.update(subCode=exc.sub_code)
     return row
@@ -359,7 +359,7 @@ def order_event(order: Order, fill: Fill | None) -> Row:
         _order_fields(order),
         **_execution(fill),
         reqId=order.request_id if amended else '',
-        amendResult=order.amend_result if amended else '',
+        amendResult=order.amend_result if amended and order.reason != 'amend_failed' else '',
         execType=('M' if fill.maker else 'T') if fill else '',
         fillFee=fmt(-fill.fee) if fill else '0',
         fillFeeCcy=fill.fee_ccy if fill else '',

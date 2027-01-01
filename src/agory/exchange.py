@@ -120,6 +120,8 @@ class Exchange(swap.SwapLedger):
                 raise ExchangeError('51000', 'Missing new price or size')
             if not re.fullmatch('[a-zA-Z0-9]{0,32}', request_id):
                 raise ExchangeError('51000', 'Invalid amendment ID')
+            if isinstance(price, str) and len(price) > 32:
+                raise ExchangeError('51514', 'Amended price exceeds 32 characters')
             px = current.price if price is None else fixed(price)
             qty = current.size if size is None else fixed(size)
             market = self.instrument(current.symbol)
@@ -146,7 +148,7 @@ class Exchange(swap.SwapLedger):
         def failed() -> None:
             if original is not None and cancel_on_fail:
                 self._cancel(
-                    replace(original, request_id=request_id, amend_result='-1'), 'amend_failed'
+                    replace(original, request_id=request_id, amend_result=''), 'amend_failed'
                 )
 
         return self.store.execute(
@@ -192,7 +194,7 @@ class Exchange(swap.SwapLedger):
                     pos_side,
                 ) and swap.closing(p, order):
                     if not auto_cancel:
-                        raise ExchangeError('51000', 'Cancel closing orders first')
+                        raise ExchangeError('51115', 'Cancel closing orders first')
                     self._cancel(order, 'close_position')
             seq = self.store.sequence + 1
             now = self.store.clock()
@@ -313,6 +315,8 @@ class Exchange(swap.SwapLedger):
             capacity = sum(o.remaining for o in book if o.side != order.side)
             order = replace(order, size=capacity)
         matched = plan(order, book, market.lot)
+        if order.amend_result and matched.cancel_reason == 'post_only':
+            raise ExchangeError('51511', 'Amended post-only order would take liquidity')
         if order.budget:
             if matched.filled < market.minimum:
                 raise ExchangeError('51020', 'Budget too small or book empty')
