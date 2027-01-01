@@ -99,7 +99,8 @@ def public(request: Request) -> JSONResponse:
             raise ExchangeError('51000', 'Duplicate query parameter')
         ip = request.client.host if request.client else ''
         request.app.state.limits.admit(ex, 'GET ' + request.url.path, ip, request.query_params)
-        return response(public_data(ex, request.url.path, request.query_params))
+        data = public_data(ex, request.url.path, request.query_params)
+    return response(data)
 
 
 class AgoryAPI(FastAPI):
