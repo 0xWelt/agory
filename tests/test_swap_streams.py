@@ -113,7 +113,7 @@ def test_time_driven_updates_without_trades_and_account_isolation():
         assert quotes[3].read(ex, '')[0]['data'][0]['idxPx'] == ''
 
 
-def test_rapid_reversal_clears_old_id_and_reports_new_leg():
+def test_rapid_net_reversal_reuses_position_id_and_preserves_close_history():
     with Exchange(clock=Clock()) as ex:
         setup(ex)
         trade(ex)
@@ -122,15 +122,17 @@ def test_rapid_reversal_clears_old_id_and_reports_new_leg():
         original = sub.read(ex, 'a')[0]['data'][0]
         combined.read(ex, 'a')
         trade(ex, '105', '2', seller='a', buyer='b')
-        (closed, opened) = sub.read(ex, 'a')[0]['data']
-        assert closed['posId'] == original['posId']
-        assert closed['pos'] == '0'
+        (opened,) = sub.read(ex, 'a')[0]['data']
+        assert opened['posId'] == original['posId']
+        assert opened['tradeId'] == ex.trades(SYM)[0].id
+        (closed,) = private_data(
+            ex, 'a', ACCOUNT + 'positions-history', {'posId': original['posId']}
+        )
         assert closed['pnl'] == '5'
-        assert opened['posId'] != original['posId']
         assert opened['pos'] == '-1'
         delta = combined.read(ex, 'a')[0]['data'][0]
         assert delta['trades'] == [{'instId': SYM, 'tradeId': ex.trades(SYM)[0].id}]
-        assert delta['posData'] == [closed, opened]
+        assert delta['posData'] == [opened]
 
 
 def test_public_liquidation_has_no_owner_or_private_order_id():

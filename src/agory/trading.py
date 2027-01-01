@@ -430,11 +430,15 @@ def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
         codes = ccy.split(',')
         if len(codes) > 20:
             raise _invalid('Too many currencies')
-        balances = [ex.balance(owner, asset_code(code)) for code in dict.fromkeys(codes)]
+        balances = [
+            b
+            for code in dict.fromkeys(codes)
+            if (b := ex.store.get(Balance, f'{owner}:{asset_code(code)}')) is not None
+        ]
     else:
         balances = ex.store.records(Balance, owner=owner)
     positions = ex.positions(owner)
-    details = [swap_account.balance_row(ex, b, now, positions) for b in balances if b.total]
+    details = [swap_account.balance_row(ex, b, now, positions) for b in balances if ccy or b.total]
     return {'uTime': now, 'totalEq': '', 'adjEq': '', 'ordFroz': '', 'details': details}
 
 

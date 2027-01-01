@@ -174,7 +174,7 @@ def _components() -> dict[str, Schema]:
         'ccy eq cashBal availBal availEq frozenBal ordFrozen uTime eqUsd upl liab isoEq imr mmr'
     )
     position = _object(
-        'instType instId posId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee realizedPnl cTime uTime'
+        'instType instId posId tradeId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee realizedPnl cTime uTime'
     )
     execution = 'tradeId fillPx fillSz fillTime'
     listing = 'instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'

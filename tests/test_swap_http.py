@@ -122,8 +122,8 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     receipt = a.post(TRADE + 'close-position', close)['data']
     assert receipt == [{'instId': SYM, 'posSide': 'net', 'clOrdId': '', 'tag': ''}]
     assert a.post(TRADE + 'close-position', close)['code'] == '51023'
-    assert not a.get(positions)['data']
-    assert not b.get(positions)['data']
+    assert a.get(positions)['data'][0]['pos'] == '0'
+    assert b.get(positions)['data'][0]['pos'] == '0'
     (past,) = a.get(ACCOUNT + 'positions-history?instType=SWAP')['data']
     assert past['closeAvgPx'] == '105'
     assert past['realizedPnl'] == '5'
@@ -297,5 +297,5 @@ def test_close_ack_is_independent_of_fills(liquidity: str, left: str) -> None:
         ]
         assert [r['fillSz'] for r in rows] == ([] if liquidity == '0' else [liquidity])
         positions = a.get(ACCOUNT + 'positions?instType=SWAP&instId=' + SYM)['data']
-        assert [p['pos'] for p in positions] == ([] if left == '0' else [left])
+        assert [p['pos'] for p in positions] == [left]
         check(ex)

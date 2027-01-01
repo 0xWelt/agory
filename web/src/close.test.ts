@@ -39,19 +39,28 @@ test('closing checks only the target leg with a fresh client ID', async () => {
   const send = market(order, '-2');
   expect(await reconcileClose(request, true, send)).toEqual({
     final: true,
-    notice: '已平 1 张，当前持仓 2 张',
+    notice: '上次平仓成交 1 张，核对时剩余 2 张',
   });
   expect(send.mock.calls[0]).toEqual(['trade/close-position', request]);
   expect(send).toHaveBeenCalledTimes(4);
 });
 test('empty books and lost receipts never cause a second close', async () => {
   const empty = market({ ...order, accFillSz: '0', tradeId: '' }, '3');
-  expect((await reconcileClose(request, true, empty)).notice).toBe('未成交，当前持仓 3 张');
+  expect((await reconcileClose(request, true, empty)).notice).toBe(
+    '上次平仓未成交，核对时剩余 3 张',
+  );
   const full = market({ ...order, accFillSz: '3', state: 'filled' }, '', true);
   const result = await reconcileClose(request, true, full);
-  expect(result.notice).toBe('已平 3 张，当前无持仓');
+  expect(result.notice).toBe('上次平仓成交 3 张，核对时剩余 0 张');
   expect(await reconcileClose(request, false, full)).toEqual(result);
   expect(full.mock.calls.filter(([path]) => path === 'trade/close-position')).toHaveLength(1);
+});
+test('a retained zero-size leg is a historical receipt, not a live position assertion', async () => {
+  const full = market({ ...order, accFillSz: '1', state: 'filled' }, '0');
+  expect(await reconcileClose(request, false, full)).toEqual({
+    final: true,
+    notice: '上次平仓成交 1 张，核对时剩余 0 张',
+  });
 });
 test('partial information stays unconfirmed, explicit rejections unlock the controls', async () => {
   for (const row of [

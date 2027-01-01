@@ -156,7 +156,8 @@ def test_calendar_month_clamp_and_tied_closures() -> None:
             trade(ex, buyer='b', seller='a')
         path = ACCOUNT + 'positions-history'
         rows = private_data(ex, 'a', path, {'limit': '1'})
-        assert len({r['posId'] for r in rows}) == 2
+        assert len(rows) == 2
+        assert len({r['posId'] for r in rows}) == 1
         assert not private_data(ex, 'a', path, {'after': rows[-1]['uTime']})
 
 
