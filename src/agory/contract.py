@@ -27,7 +27,7 @@ _PAGE = _FAMILY + ' after before limit begin end'
 _QUERIES = {
     'time': '',
     'status': '',
-    'instruments': _LIST,
+    'instruments': '!instType instId instFamily',
     'tickers': _LIST,
     'ticker': '!instId',
     'books': '!instId sz',
@@ -46,9 +46,9 @@ _QUERIES = {
     'positions': 'instType instId posId',
     'positions-history': 'instType instId posId mgnMode type after before limit',
     'leverage-info': '!instId !mgnMode',
-    'trade-fee': _LIST,
-    'max-size': '!instId !tdMode px ccy leverage',
-    'max-avail-size': '!instId !tdMode px ccy leverage',
+    'trade-fee': '!instType instId instFamily groupId',
+    'max-size': '!instId !tdMode px leverage tradeQuoteCcy',
+    'max-avail-size': '!instId !tdMode tradeQuoteCcy',
     'order': '!instId ordId clOrdId',
     'orders-pending': _PAGE + ' ordType state',
     'orders-history': _PAGE + ' ordType state',
@@ -92,8 +92,8 @@ _ENUMS = {
 _SETTINGS = {
     CLOSE: ('instId mgnMode posSide ccy autoCxl clOrdId tag', 'instId mgnMode'),
     ACCOUNT + 'set-position-mode': ('posMode', 'posMode'),
-    ACCOUNT + 'set-leverage': ('instId mgnMode lever posSide ccy', 'instId mgnMode lever'),
-    ACCOUNT + 'position/margin-balance': ('instId posSide amt type ccy', 'instId amt type'),
+    ACCOUNT + 'set-leverage': ('instId mgnMode lever posSide', 'instId mgnMode lever'),
+    ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
     'order': {
@@ -200,10 +200,15 @@ def _components() -> dict[str, Schema]:
         'instType instId posId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee realizedPnl cTime uTime'
     )
     execution = 'tradeId fillPx fillSz fillTime'
+    listing = 'instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
     return {
-        'Instrument': _object(
-            'instId instType baseCcy quoteCcy uly instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever',
-            instIdCode=integer,
+        'Instrument': _object(listing, instIdCode=integer),
+        'AccountInstrument': _object(
+            listing, instIdCode=integer, tradeQuoteCcyList=_array({'type': 'string'})
+        ),
+        'FeeRates': _object(
+            'level ts instType maker taker makerU takerU',
+            feeGroup=_array(_object('groupId maker taker')),
         ),
         'Book': _object('ts', asks=levels, bids=levels, seqId=integer),
         'Ticker': _object(
@@ -230,8 +235,17 @@ def _components() -> dict[str, Schema]:
         'ClosedPosition': _object(
             'instId instType posId mgnMode posSide direction lever ccy openAvgPx closeAvgPx openMaxPos closeTotalPos pnl fee fundingFee realizedPnl type cTime uTime'
         ),
-        'Risk': _object('ts adjEq', balData=_array(balance), posData=_array(position)),
+        'Risk': _object(
+            'ts adjEq',
+            balData=_array(_object('ccy eq disEq')),
+            posData=_array(
+                _object(
+                    'instId instType posId mgnMode posSide pos ccy posCcy baseBal quoteBal notionalCcy notionalUsd'
+                )
+            ),
+        ),
         'PositionMode': _object('posMode'),
+        'SetLeverage': _object('instId lever mgnMode posSide'),
         'Leverage': _object('instId ccy lever mgnMode posSide'),
     }
 
@@ -249,7 +263,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
         }[name.replace('batch-orders', 'order')]
         return _reference(receipt)
     refs = {
-        'instruments': 'Instrument',
+        'instruments': 'AccountInstrument' if path.startswith(ACCOUNT) else 'Instrument',
+        'trade-fee': 'FeeRates',
         'ticker': 'Ticker',
         'tickers': 'Ticker',
         'books': 'Book',
@@ -270,7 +285,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'account-position-risk': 'Risk',
         'set-position-mode': 'PositionMode',
         'leverage-info': 'Leverage',
-        'set-leverage': 'Leverage',
+        'set-leverage': 'SetLeverage',
     }
     if name in refs:
         return _reference(refs[name])
@@ -283,10 +298,9 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'index-tickers': 'instId idxPx high24h low24h open24h sodUtc0 sodUtc8 ts',
         'funding-rate-history': 'instId instType fundingTime fundingRate realizedRate',
         'premium-history': 'instId premium ts',
-        'trade-fee': 'instId instType instFamily maker taker makerU takerU ts level',
         'max-size': 'instId maxBuy maxSell ccy',
-        'max-avail-size': 'instId availBuy availSell ccy',
-        'config': 'uid mainUid acctLv posMode stpMode',
+        'max-avail-size': 'instId availBuy availSell',
+        'config': 'uid mainUid acctLv posMode acctStpMode level',
         'margin-balance': 'instId posSide amt type leverage ccy',
         'close-position': 'instId posSide clOrdId tag',
     }
@@ -339,7 +353,9 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
                 if param['name'] == 'instType':
                     param['schema']['enum'] = ['SWAP']
         if name.startswith('max-'):
-            operation['description'] += ' Supply instId. Leverage and ccy are swap parameters.'
+            operation['description'] += (
+                ' Supply up to five comma-separated instrument IDs of one type.'
+            )
         if name == 'index-tickers':
             operation['description'] = 'Supply instId or quoteCcy.'
         elif name == 'order':

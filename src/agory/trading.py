@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Any
 from agory import swap_account
 from agory.book import Order
 from agory.ledger import asset_code
-from agory.market import inst_id_code, inst_type
-from agory.models import UNIT, Balance, Bill, ExchangeError, Fill, Instrument, fixed, fmt
+from agory.market import fee_groups, inst_id_code, inst_type
+from agory.models import UNIT, Balance, Bill, ExchangeError, Fill, Instrument, fixed, fmt, multiply
 from agory.swap import CCY, FundingEntry, PositionClose, free_collateral
 
 
@@ -414,7 +414,7 @@ def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
     else:
         balances = ex.store.records(Balance, owner=owner)
     positions = ex.positions(owner)
-    details = [swap_account.balance_row(ex, b, now, positions) for b in balances]
+    details = [swap_account.balance_row(ex, b, now, positions) for b in balances if b.total]
     return {'uTime': now, 'totalEq': '', 'adjEq': '', 'ordFroz': '', 'details': details}
 
 
@@ -541,14 +541,27 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
     )
 
 
-def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> Row:
-    m = ex.instrument(_symbol(ex, p))
+def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[Row]:
+    ids = p.get('instId', '').split(',')
+    if not all(ids) or len(ids) > 5:
+        raise _invalid('Expected one to five instrument IDs')
+    markets = [ex.instrument(symbol) for symbol in ids]
+    if len({m.swap for m in markets}) > 1:
+        raise _invalid('Expected a single instrument type')
+    params = dict(p)
+    if len(ids) > 1:
+        params.pop('px', None)
+    return [_market_size(ex, owner, m, name, params) for m in markets]
+
+
+def _market_size(ex: Exchange, owner: str, m: Instrument, name: str, p: Mapping[str, str]) -> Row:
+    common = {'instId', 'tdMode'}
     if m.swap:
-        _fields(p, SYMBOL | {'tdMode', 'ccy', 'px', 'leverage'})
+        _fields(p, common | ({'px', 'leverage'} if name == 'max-size' else set()))
         return swap_account.swap_sizes(ex, owner, m, name, p)
-    _fields(p, SYMBOL | {'tdMode'} | ({'px'} if name == 'max-size' else set()))
-    if p.get('tdMode') != 'cash':
-        raise _invalid('Expected cash trading mode')
+    _fields(p, common | {'tradeQuoteCcy'} | ({'px'} if name == 'max-size' else set()))
+    if p.get('tdMode') != 'cash' or p.get('tradeQuoteCcy', m.quote) != m.quote:
+        raise _invalid('Expected cash trading in the listed quote currency')
     buy = free_collateral(ex, owner) if m.quote == CCY else ex.balance(owner, m.quote).available
     sell = free_collateral(ex, owner) if m.base == CCY else ex.balance(owner, m.base).available
     if name == 'max-avail-size':
@@ -557,38 +570,58 @@ def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> Row:
         price = fixed(p['px'])
         m.validate(price, m.minimum)
     else:
-        asks = ex.order_book(m.symbol, 1)['asks']
         trades = ex.trades(m.symbol, limit=1)
-        if not asks and not trades:
+        if not trades:
             raise _invalid('Price required without a local quote')
-        price = asks[0][0] if asks else trades[0].price
+        price = trades[0].price
 
-    def lots(size: int) -> str:
-        return fmt(size - size % m.lot) if size >= m.minimum else '0'
+    def lots(size: int) -> int:
+        return size - size % m.lot if size >= m.minimum else 0
 
-    return {'instId': m.symbol, 'maxBuy': lots(buy * UNIT // price), 'maxSell': lots(sell)}
+    return {
+        'instId': m.symbol,
+        'ccy': m.base,
+        'maxBuy': fmt(lots(buy * UNIT // price)),
+        'maxSell': fmt(multiply(lots(sell), price)),
+    }
 
 
 def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
-    _fields(p, SYMBOL | {'instType', 'instFamily', 'uly'})
-    if p.get('instType') not in ('SPOT', 'SWAP'):
+    kind = p.get('instType')
+    if kind not in ('SPOT', 'SWAP'):
         raise _invalid('Expected SPOT or SWAP')
-    family = p.get('instFamily', p.get('uly', ''))
-    markets = [ex.instrument(_symbol(ex, p))] if SYMBOL & p.keys() else ex.store.records(Instrument)
+    selector = 'instFamily' if kind == 'SWAP' else 'instId'
+    _fields(p, {'instType', 'groupId', selector})
+    if 'groupId' in p and (not p['groupId'] or selector in p):
+        raise _invalid('Choose groupId or an instrument selector')
+    groups = fee_groups(ex)
+    symbols = list(groups)
+    if selector in p:
+        symbols = [p[selector] + ('-SWAP' if kind == 'SWAP' else '')]
+    schedules = {}
+    for symbol in symbols:
+        if inst_type(symbol) != kind:
+            continue
+        m = ex.instrument(symbol)
+        group = groups[symbol]
+        if 'groupId' in p and group != p['groupId']:
+            continue
+        schedules[group] = {'groupId': group, 'maker': fmt(-m.maker), 'taker': fmt(-m.taker)}
+    if not schedules:
+        return []
+    # The deprecated flat rates cannot describe multiple distinct schedules.
+    single = next(iter(schedules.values())) if len(schedules) == 1 else {}
     return [
         {
-            'instType': inst_type(m.symbol),
-            'instFamily': m.symbol.removesuffix('-SWAP') if m.swap else '',
-            'makerU': fmt(-m.maker) if m.swap else '',
-            'takerU': fmt(-m.taker) if m.swap else '',
-            'instId': m.symbol,
-            'maker': fmt(-m.maker),
-            'taker': fmt(-m.taker),
+            'instType': kind,
+            'level': 'Lv1',
             'ts': str(ex.store.clock()),
-            'level': '',
+            'feeGroup': [r for k, r in schedules.items() if k],
+            'maker': single.get('maker', '') if kind == 'SPOT' else '',
+            'taker': single.get('taker', '') if kind == 'SPOT' else '',
+            'makerU': single.get('maker', '') if kind == 'SWAP' else '',
+            'takerU': single.get('taker', '') if kind == 'SWAP' else '',
         }
-        for m in markets
-        if inst_type(m.symbol) == p['instType'] and (not family or m.symbol == family + '-SWAP')
     ]
 
 
@@ -622,12 +655,13 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
                 'mainUid': owner,
                 'acctLv': '2',
                 'posMode': ex.position_mode(owner),
-                'stpMode': 'cancel_maker',
+                'acctStpMode': 'cancel_maker',
+                'level': 'Lv1',
                 'autoLoan': False,
             }
         ]
     if name == 'trade-fee':
         return _fees(ex, params)
     if name.startswith('max-'):
-        return [_sizes(ex, owner, name, params)]
+        return _sizes(ex, owner, name, params)
     return _history(ex, owner, name, params)

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from agory.bars import number
 from agory.market import public_data
 from agory.models import UNIT, Balance, ExchangeError, fixed, fmt
-from agory.swap import CCY, MAINTENANCE, Position, closing, free_collateral, key
+from agory.swap import CCY, MAINTENANCE, Position, free_collateral, key
 from agory.swap_prices import signed_div
 
 
@@ -63,12 +63,6 @@ def _liquidation(p: Position, positions: list[Position], available: int) -> str:
 
 def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
     net = p.pos_side == 'net'
-    locked = sum(
-        o.remaining
-        for o in ex.orders(p.owner, p.symbol)
-        if o.mode == p.mode and o.pos_side == p.pos_side and closing(p, o)
-    )
-    avail = max(0, abs(p.size) - locked)
     status = ex.swap_status(p.symbol)
     valid = p.mark_price and (
         p.mode == 'isolated' or all(q.mark_price for q in positions if q.mode == 'cross')
@@ -80,7 +74,7 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
         'mgnMode': p.mode,
         'posSide': p.pos_side,
         'pos': fmt(p.size if net else abs(p.size)),
-        'availPos': fmt(-avail if net and p.size < 0 else avail),
+        'availPos': '',
         'ccy': CCY,
         'lever': str(p.leverage),
         'avgPx': fmt(p.avg_price) if p.size else '',
@@ -183,17 +177,13 @@ def _leverage(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[Row]:
     _fields(p, {'instId', 'mgnMode'})
     mode = p.get('mgnMode', '')
     ids = p.get('instId', '').split(',')
-    if len(ids) > 20 or mode not in ('isolated', 'cross'):
+    if not all(ids) or len(ids) > 20 or mode not in ('isolated', 'cross'):
         raise ExchangeError('51000', 'Expected up to 20 instruments and mgnMode')
-    sides = (
-        ('long', 'short')
-        if mode == 'isolated' and ex.position_mode(owner) == 'long_short_mode'
-        else ('net',)
-    )
+    sides = ('long', 'short') if ex.position_mode(owner) == 'long_short_mode' else ('net',)
     return [
         {
             'instId': symbol,
-            'ccy': CCY,
+            'ccy': '',
             'lever': str(ex.leverage(owner, symbol, mode, side)),
             'mgnMode': mode,
             'posSide': side,
@@ -205,8 +195,14 @@ def _leverage(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[Row]:
 
 def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row]:
     if path == ACCOUNT + 'instruments':
-        _fields(p, {'instType', 'instFamily', 'instId', 'uly'})
-        return [r for r in public_data(ex, '/api/v5/public/instruments', p) if isinstance(r, dict)]
+        _fields(p, {'instType', 'instFamily', 'instId'})
+        # All enabled local accounts can access the same listings. Only the
+        # account response includes the permitted quote currencies.
+        return [
+            dict(r, tradeQuoteCcyList=[r['quoteCcy']] if r['instType'] == 'SPOT' else [])
+            for r in public_data(ex, '/api/v5/public/instruments', p)
+            if isinstance(r, dict)
+        ]
     if p.get('instType', 'SWAP') != 'SWAP':
         raise ExchangeError('51000', 'Expected SWAP')
     if path == ACCOUNT + 'leverage-info':
@@ -222,8 +218,28 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
             {
                 'ts': now,
                 'adjEq': '',
-                'balData': [balance_row(ex, b, now, positions) for b in balances],
-                'posData': [position_row(ex, pos, positions) for pos in positions],
+                'balData': [
+                    {'ccy': b.currency, 'eq': balance_row(ex, b, now, positions)['eq'], 'disEq': ''}
+                    for b in balances
+                    if b.total
+                ],
+                'posData': [
+                    {
+                        'instType': 'SWAP',
+                        'instId': pos.symbol,
+                        'posId': pos.id,
+                        'mgnMode': pos.mode,
+                        'posSide': pos.pos_side,
+                        'pos': fmt(pos.size if pos.pos_side == 'net' else abs(pos.size)),
+                        'ccy': CCY,
+                        'posCcy': '',
+                        'baseBal': '',
+                        'quoteBal': '',
+                        'notionalCcy': fmt(abs(pos.size)),
+                        'notionalUsd': '',
+                    }
+                    for pos in positions
+                ],
             }
         ]
     _fields(p, {'instType', 'instId', 'posId'})
@@ -245,9 +261,11 @@ def _lever(raw: str) -> int:
 
 
 def _margin(ex: Exchange, owner: str, p: dict[str, str], token: str | None) -> Row:
-    _fields(p, {'instId', 'posSide', 'type', 'amt', 'ccy'})
+    _fields(p, {'instId', 'posSide', 'type', 'amt'})
     symbol = p.get('instId', '')
-    side = p.get('posSide', 'net')
+    side = p.get('posSide', '')
+    if not symbol or side not in ('net', 'long', 'short'):
+        raise ExchangeError('51000', 'Expected instId and posSide')
     change = p.get('type', '')
     if change not in ('add', 'reduce'):
         raise ExchangeError('51000', 'Expected add or reduce')
@@ -270,10 +288,10 @@ def _settings(ex: Exchange, owner: str, path: str, p: dict[str, str], token: str
         ex.set_position_mode(owner, p.get('posMode', ''), command_id=token)
         return dict(p)
     if path == ACCOUNT + 'set-leverage':
-        _fields(p, {'instId', 'posSide', 'lever', 'mgnMode', 'ccy'})
+        _fields(p, {'instId', 'posSide', 'lever', 'mgnMode'})
         lever = _lever(p.get('lever', ''))
         ex.set_leverage(owner, symbol, lever, mode=mode, pos_side=side, command_id=token)
-        return dict(p, posSide=side, ccy=CCY, lever=str(lever))
+        return {'instId': symbol, 'posSide': side, 'mgnMode': mode, 'lever': str(lever)}
     if path == ACCOUNT + 'position/margin-balance':
         return _margin(ex, owner, p, token)
     _fields(p, {'instId', 'posSide', 'mgnMode', 'autoCxl', 'clOrdId', 'tag', 'ccy'})
@@ -323,6 +341,9 @@ def swap_sizes(
     symbol = market.symbol
     if mode not in ('isolated', 'cross') or p.get('ccy', CCY) != CCY:
         raise ExchangeError('51000', 'Expected a USDT margin mode')
+    if name == 'max-avail-size':
+        available = fmt(free_collateral(ex, owner))
+        return {'instId': symbol, 'availBuy': available, 'availSell': available}
     status = ex.swap_status(symbol)
     px = fixed(p['px']) if 'px' in p else status.mark_price
     if 'px' in p:
@@ -343,10 +364,9 @@ def swap_sizes(
         qty = available * UNIT * UNIT * lev // (px * (UNIT + lev * fee))
         return fmt(qty - qty % market.lot) if qty >= market.minimum else '0'
 
-    prefix = 'max' if name == 'max-size' else 'avail'
     return {
         'instId': symbol,
         'ccy': CCY,
-        prefix + 'Buy': size('long'),
-        prefix + 'Sell': size('short'),
+        'maxBuy': size('long'),
+        'maxSell': size('short'),
     }

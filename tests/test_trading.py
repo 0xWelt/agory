@@ -137,7 +137,9 @@ def test_account_queries():
         assert detail['availBal'] == detail['frozenBal'] == '5'
         assert detail['cashBal'] == '10'
         params = {'instId': PAIR, 'tdMode': 'cash'}
-        assert private_data(ex, 'B', A + 'max-size', params)[0]['maxBuy'] == '10'
+        with pytest.raises(ExchangeError, match='Price required'):
+            private_data(ex, 'B', A + 'max-size', params)
+        assert private_data(ex, 'B', A + 'max-size', dict(params, px='100'))[0]['maxBuy'] == '10'
         assert private_data(ex, 'B', A + 'max-size', dict(params, px='30'))[0]['maxBuy'] == '33.33'
         assert private_data(ex, 'A', A + 'max-avail-size', params)[0]['availSell'] == '5'
         assert private_data(ex, 'B', A + 'max-avail-size', params)[0]['availBuy'] == '1000'

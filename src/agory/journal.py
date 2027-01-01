@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS latest(
     kind TEXT NOT NULL, key TEXT NOT NULL, owner TEXT NOT NULL, symbol TEXT NOT NULL,
     active INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(kind,key)
 );
+CREATE INDEX IF NOT EXISTS listings ON events(key,seq) WHERE kind='Instrument';
 CREATE INDEX IF NOT EXISTS by_owner ON latest(kind,owner,seq);
 CREATE INDEX IF NOT EXISTS by_market ON latest(kind,symbol,active,seq);
 CREATE INDEX IF NOT EXISTS owner_page ON latest(kind,owner,active,CAST(key AS INTEGER));

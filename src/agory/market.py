@@ -41,12 +41,35 @@ def inst_id_code(symbol: str) -> int:
     return crc32(symbol.encode()) & 0x7FFFFFFF or 1
 
 
-def _instrument(m: Instrument) -> dict[str, object]:
+def fee_groups(ex: Exchange) -> dict[str, str]:
+    """Map distinct local schedules to ordinary v5 groups in listing order.
+
+    Never assign a special product tier to represent another fee schedule.
+    An ungrouped schedule remains queryable by instrument or family.
+    """
+    slots = {False: iter(('12', '13', '14')), True: iter(('4', '5'))}
+    rates: dict[tuple[bool, int, int], str] = {(False, 0, 0): '11'}
+    groups = {}
+    with ex.store.lock:
+        instruments = {m.symbol: m for m in ex.store.records(Instrument)}
+        for row in ex.store.db.execute(
+            "SELECT key FROM events WHERE kind='Instrument' GROUP BY key ORDER BY MIN(seq)"
+        ):
+            m = instruments[row[0]]
+            rate = (m.swap, m.maker, m.taker)
+            if rate not in rates:
+                rates[rate] = next(slots[m.swap], '')
+            groups[m.symbol] = rates[rate]
+    return groups
+
+
+def _instrument(m: Instrument, group: str) -> dict[str, object]:
     swap = m.swap
     family = m.symbol.removesuffix('-SWAP') if swap else ''
     return {
         'instId': m.symbol,
         'instIdCode': inst_id_code(m.symbol),
+        'groupId': group,
         'instType': inst_type(m.symbol),
         'baseCcy': '' if swap else m.base,
         'quoteCcy': '' if swap else m.quote,
@@ -197,10 +220,15 @@ def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
         kind = params.get('instType')
         if kind not in ('SPOT', 'SWAP'):
             raise ExchangeError('51000', 'Expected instType')
+        if name == 'instruments' and params.keys() - {'instType', 'instFamily', 'instId'}:
+            raise ExchangeError('51000', 'Unsupported instrument parameter')
+        groups = fee_groups(ex) if name == 'instruments' else {}
         family = params.get('instFamily', params.get('uly', ''))
         markets = [ex.instrument(symbol)] if symbol else ex.store.records(Instrument)
         return [
-            _instrument(m) if name == 'instruments' else _ticker(ex, m.symbol, now)
+            _instrument(m, groups[m.symbol])
+            if name == 'instruments'
+            else _ticker(ex, m.symbol, now)
             for m in markets
             if inst_type(m.symbol) == kind
             and (not family or m.symbol.removesuffix('-SWAP') == family)

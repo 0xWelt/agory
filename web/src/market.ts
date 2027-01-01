@@ -93,7 +93,11 @@ export async function api<T = Row>(path: string, body?: object) {
   return data;
 }
 export const periods = ['1m', '5m', '15m', '1H', '4H', '1D'];
-export function useSnapshot<T>(path: string, epoch: number) {
+export function useSnapshot<T>(
+  path: string,
+  epoch: number,
+  fetchRows: (path: string) => Promise<T[]> = api,
+) {
   const [state, set] = useState<{ path: string; data?: T[]; error?: string }>({ path });
   // Coalesce bursts while a request is in flight without starving slow connections.
   const refresh = useRef<() => void>(() => {});
@@ -111,7 +115,7 @@ export function useSnapshot<T>(path: string, epoch: number) {
       do {
         queued = false;
         try {
-          const data = await api<T>(path);
+          const data = await fetchRows(path);
           if (active) set({ path, data });
         } catch (error) {
           if (active) set({ path, error: message(error) });
@@ -123,10 +127,10 @@ export function useSnapshot<T>(path: string, epoch: number) {
     return () => {
       active = false;
     };
-  }, [path]);
+  }, [path, fetchRows]);
   useEffect(() => {
     refresh.current();
-  }, [path, epoch]);
+  }, [path, epoch, fetchRows]);
   return state.path === path ? state : { path };
 }
 

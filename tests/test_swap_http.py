@@ -107,7 +107,10 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     assert (pos['pos'], pos['avgPx'], pos['margin'], pos['markPx']) == ('1', '100', '30', '100')
     assert pos['liqPx'] == '70.35175879'
     assert a.post(adj, dict(margin, type='reduce'))['code'] == '0'
-    assert a.get(ACCOUNT + 'account-position-risk')['data'][0]['posData'][0]['margin'] == '20'
+    assert a.get(positions)['data'][0]['margin'] == '20'
+    assert (
+        a.get(ACCOUNT + 'account-position-risk')['data'][0]['posData'][0]['posId'] == pos['posId']
+    )
     fills = a.get(TRADE + 'fills?instType=SWAP')['data']
     bills = a.get(ACCOUNT + 'bills?instType=SWAP&type=2')['data']
     assert len(fills) == len(bills) == 1
@@ -144,8 +147,12 @@ def test_mixed_batch_code_hedging_and_close_lock():
         max_sizes = private_data(
             ex, 'a', ACCOUNT + 'max-avail-size', {'tdMode': 'isolated', 'instId': SYM}
         )[0]
-        assert max_sizes['availBuy'] == '400'
-        assert max_sizes['availSell'] == '100'
+        assert max_sizes['availBuy'] == max_sizes['availSell'] == '10000'
+        contracts = private_data(
+            ex, 'a', ACCOUNT + 'max-size', {'tdMode': 'isolated', 'instId': SYM}
+        )[0]
+        assert contracts['maxBuy'] == '400'
+        assert contracts['maxSell'] == '100'
         order = dict(LONG, posSide='long')
         items = [
             order,
@@ -164,7 +171,7 @@ def test_mixed_batch_code_hedging_and_close_lock():
         )
         (pos,) = private_data(ex, 'a', ACCOUNT + 'positions', PARAMS)
         assert pos['posSide'] == 'long'
-        assert pos['availPos'] == '1.5'
+        assert pos['availPos'] == ''
         assert private_data(ex, 'a', ACCOUNT + 'positions', {'posId': 'unknown'}) == []
         with pytest.raises(ExchangeError, match='Close positions'):
             trade_request(ex, 'a', switch, {'posMode': 'net_mode'})
@@ -216,7 +223,12 @@ def test_funding_bills_account_marks_and_grouped_history():
             == []
         )
         assert private_data(ex, 'a', ACCOUNT + 'instruments', PARAMS)[0]['ctVal'] == '1'
-        assert private_data(ex, 'a', ACCOUNT + 'trade-fee', PARAMS)[0]['makerU'] == '-0.001'
+        assert (
+            private_data(ex, 'a', ACCOUNT + 'trade-fee', {'instType': 'SWAP', 'instFamily': SPOT})[
+                0
+            ]['makerU']
+            == '-0.001'
+        )
         check(ex)
 
 

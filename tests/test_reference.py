@@ -22,11 +22,7 @@ if TYPE_CHECKING:
 _EXTRA_INPUT = {
     'R03': 'instFamily uly',
     'R04': 'instFamily uly',
-    'R06': 'uly',
-    'R08': 'leverage',
-    'R12': 'uly',
     'R24': 'instId uly',
-    'R28': 'uly',
     'R29': 'uly',
     'R30': 'uly',
     'R34': 'uly',
@@ -37,18 +33,13 @@ _EXTRA_INPUT = {
 }
 _MISSING_REQUIRED = {
     **dict.fromkeys(('R35', 'R37', 'R38'), 'instType'),
-    'R40': 'posSide',
 }
 _EXTRA_DATA = {
     'R03': 'posSide',
     'R04': 'posSide',
-    'R05': 'stpMode',
-    'R08': 'ccy',
-    'R12': 'instFamily instId',
     'R21': 'valid',
     'R26': 'valid',
     'R29': 'valid',
-    'R41': 'ccy',
 }
 _SCHEMA_ONLY = {
     'R14': 'seqId',
@@ -126,47 +117,6 @@ _ORDER_BODY = {
 }
 
 
-_RISK = {
-    'balData.' + k
-    for k in [
-        'availBal',
-        'availEq',
-        'cashBal',
-        'eqUsd',
-        'frozenBal',
-        'imr',
-        'isoEq',
-        'liab',
-        'mmr',
-        'ordFrozen',
-        'uTime',
-        'upl',
-    ]
-} | {
-    'posData.' + k
-    for k in [
-        'availPos',
-        'avgPx',
-        'cTime',
-        'fee',
-        'fundingFee',
-        'idxPx',
-        'imr',
-        'lever',
-        'liqPx',
-        'margin',
-        'markPx',
-        'mgnRatio',
-        'mmr',
-        'pnl',
-        'realizedPnl',
-        'uTime',
-        'upl',
-        'uplRatio',
-    ]
-}
-
-
 class Wire:
     def __init__(self, web: TestClient, creds: dict[str, str]) -> None:
         self.web = web
@@ -209,9 +159,7 @@ class Wire:
                 assert row[-1] in ('0', '1')
             else:
                 extra.update(check_row(case, row))
-        assert extra == set(_EXTRA_DATA.get(key, '').split()) | (
-            _RISK if key == 'R01' else set()
-        ), (key, sorted(extra))
+        assert extra == set(_EXTRA_DATA.get(key, '').split()), (key, sorted(extra))
         self.seen.add(key)
         return data[0] if data and isinstance(data[0], dict) else {}
 
