@@ -151,7 +151,7 @@ def test_invalid_code_collision_and_mixed_ws_batch(monkeypatch: pytest.MonkeyPat
         ref = {'instIdCode': code, 'ordId': oid}
         ws.send_json(
             {
-                'op': 'amend-batch-orders',
+                'op': 'batch-amend-orders',
                 'id': 'two',
                 'args': [dict(ref, newSz='2'), dict(ref, newPx='110')],
             }
@@ -196,3 +196,99 @@ def test_receipt_subcodes_and_lot_size() -> None:
             ('51121', ''),
             ('0', ''),
         ]
+
+
+@pytest.mark.parametrize(
+    'op',
+    [
+        'order',
+        'amend-order',
+        'cancel-order',
+        'batch-orders',
+        'batch-amend-orders',
+        'batch-cancel-orders',
+    ],
+)
+def test_malformed_trade_uses_operation_ack_without_ledger_effects(op: str) -> None:
+    app = create_app()
+    with TestClient(app) as web, web.websocket_connect(PRIVATE) as ws:
+        ex = app.state.exchange
+        ex.create_account('alice')
+        login(ws, app.state.identity.new_key('alice', 'test', trade=True), ex.store.clock())
+        before = ex.store.sequence
+        for args in ([], [None], {}, [{}, 1]):
+            start = ex.store.clock() * 1000
+            ws.send_json({'op': op, 'id': 'Test123', 'args': args})
+            reply = ws.receive_json()
+            assert set(reply) == {'id', 'op', 'code', 'msg', 'data', 'inTime', 'outTime'}
+            assert reply['id'] == 'Test123'
+            assert reply['op'] == op
+            assert reply['code'] == '60013'
+            assert reply['data'] == []
+            assert (
+                start
+                <= int(reply['inTime'])
+                <= int(reply['outTime'])
+                <= (ex.store.clock() + 1) * 1000
+            )
+        assert ex.store.sequence == before
+
+
+def test_rest_batch_paths_are_not_websocket_actions() -> None:
+    app = create_app()
+    with TestClient(app) as web, web.websocket_connect(PRIVATE) as ws:
+        ex = app.state.exchange
+        ex.create_account('alice')
+        ex.credit('alice', 'BTC', '25')
+        login(ws, app.state.identity.new_key('alice', 'test', trade=True), ex.store.clock())
+        code = web.get('/api/v5/public/instruments?instType=SPOT').json()['data'][0]['instIdCode']
+        item = dict(LIMIT, instIdCode=code)
+        item.pop('instId', None)
+        ws.send_json({'id': 'p', 'op': 'batch-orders', 'args': [item, dict(item, px='109')]})
+        placed = ws.receive_json()
+        assert placed['code'] == '0'
+        ids = [r['ordId'] for r in placed['data']]
+        refs = [{'instIdCode': code, 'ordId': oid} for oid in ids]
+        for wrong in ('amend-batch-orders', 'cancel-batch-orders'):
+            before = ex.store.sequence
+            ws.send_json(
+                {
+                    'id': 'x',
+                    'op': wrong,
+                    'args': [dict(r, newPx='102') for r in refs]
+                    if wrong.startswith('amend')
+                    else refs,
+                }
+            )
+            err = ws.receive_json()
+            assert err['event'] == 'error'
+            assert err['code'] == '60019'
+            assert err['id'] == 'x'
+            assert ex.store.sequence == before
+        for op in ('batch-amend-orders', 'batch-cancel-orders'):
+            args = [dict(r, newPx='106') for r in refs] if 'amend' in op else refs
+            ws.send_json({'id': 'r', 'op': op, 'args': args})
+            ack = ws.receive_json()
+            assert ack['op'] == op
+            assert ack['code'] == '0'
+            assert [row['ordId'] for row in ack['data']] == ids
+            assert all(row['sCode'] == '0' for row in ack['data'])
+            if 'amend' in op:
+                assert [fmt(o.price) for o in ex.orders()] == ['106', '106']
+        assert not ex.orders()
+        assert not ex.balance('alice', 'BTC').frozen
+        ws.send_json({'id': 'over', 'op': 'batch-orders', 'args': [item] * 33})
+        result = ws.receive_json()
+        assert result['op'] == 'batch-orders'
+        assert result['code'] == '51111'
+        assert result['data'] == []
+        assert not ex.orders()
+
+
+def test_invalid_ws_messages_do_not_receive_rest_json_errors() -> None:
+    with TestClient(create_app()) as web, web.websocket_connect(PRIVATE) as ws:
+        for raw in ('{', '{"op":"order","op":"order"}', '[]'):
+            ws.send_text(raw)
+            assert ws.receive_json()['code'] == '60012'
+        ws.send_text('ping')
+        assert ws.receive_text() == 'pong'

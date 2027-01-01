@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import WebSocketRoute
 
 from agory.server import create_app
+from agory.ws import OPS
 
 from tests.okx import EXPIRING, REST, WS, check_row, fields, required
 from tests.test_private_http import signed
@@ -27,6 +28,7 @@ def test_reference_inventory() -> None:
         for method in ops
     }
     assert declared == REST.keys()
+    assert OPS.keys() == {key.split()[-1] for key in WS if ' op ' in key}
     assert {route.path for route in app.routes if isinstance(route, WebSocketRoute)} == {
         s.split()[0] for s in WS
     }

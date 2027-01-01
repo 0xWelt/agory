@@ -18,7 +18,7 @@ from agory.private import EXPIRING, MAX_BODY, decode, expiry, throttle
 from agory.sessions import same_origin
 from agory.streams import Frame, MarketCursor, business_channel, market_update
 from agory.swap_account import ACCOUNT, account_data, position_row
-from agory.trading import ORDER_POST, TRADE, account_row, fill_event, order_event, trade_request
+from agory.trading import TRADE, account_row, fill_event, order_event, trade_request
 
 
 if TYPE_CHECKING:
@@ -30,7 +30,15 @@ if TYPE_CHECKING:
     from agory import Exchange
     from agory.identity import Identity, Principal
 
-OPS = {path.removeprefix(TRADE): path for path in ORDER_POST}
+# The batch operation names are not the corresponding REST path suffixes.
+OPS = {
+    'order': TRADE + 'order',
+    'amend-order': TRADE + 'amend-order',
+    'cancel-order': TRADE + 'cancel-order',
+    'batch-orders': TRADE + 'batch-orders',
+    'batch-amend-orders': TRADE + 'amend-batch-orders',
+    'batch-cancel-orders': TRADE + 'cancel-batch-orders',
+}
 
 
 def invalid() -> ExchangeError:
@@ -310,39 +318,59 @@ class Socket:
     def request(self, message: dict[str, Any]) -> list[Frame]:
         op = message.get('op')
         args = message.get('args')
-        if not isinstance(op, str) or not isinstance(args, list) or not 1 <= len(args) <= 32:
+        if not isinstance(op, str) or not op:
+            raise invalid()
+        if op in OPS:
+            if self.stream != 'private':
+                raise ExchangeError('60028', 'Order operations require the private URL')
+            if not message.get('id'):
+                raise invalid()
+            return [self.trade(op, args, message.get('expTime'))]
+        if op not in ('login', 'subscribe', 'unsubscribe'):
+            raise ExchangeError('60019', 'Invalid op')
+        if not isinstance(args, list) or not 1 <= len(args) <= 32:
             raise invalid()
         if op == 'login':
             return [self.login(args)]
-        if op in ('subscribe', 'unsubscribe'):
-            return self.subscribe(op, args)
-        if op not in OPS or not message.get('id'):
-            raise invalid()
+        return self.subscribe(op, args)
+
+    def trade(self, op: str, args: object, deadline: object) -> Frame:
         if not self.actor:
             raise ExchangeError('60011', 'Login required')
-        if not self.actor.trade:
-            raise ExchangeError('50120', 'Trading permission required')
         path = OPS[op]
         now = self.auth.store.clock()
-        if path in EXPIRING:
-            expiry(message.get('expTime'), now)
-        throttle(self.service, self.actor.owner, True, now)
-        batch = 'batch-' in op
-        if not batch and len(args) != 1:
-            raise invalid()
-        reply = trade_request(
-            self.auth.ex, self.actor.owner, path, args if batch else args[0], websocket=True
+        batch = op.startswith('batch-')
+        try:
+            if not self.actor.trade:
+                raise ExchangeError('50120', 'Trading permission required')
+            if (
+                not isinstance(args, list)
+                or not args
+                or (not batch and len(args) != 1)
+                or not all(isinstance(item, dict) for item in args)
+            ):
+                raise ExchangeError('60013', 'Invalid args')
+            if path in EXPIRING:
+                expiry(deadline, now)
+            throttle(self.service, self.actor.owner, True, now)
+            reply = trade_request(
+                self.auth.ex, self.actor.owner, path, args if batch else args[0], websocket=True
+            )
+        except ExchangeError as exc:
+            reply = {'code': exc.code, 'msg': str(exc), 'data': []}
+        return dict(
+            reply, op=op, inTime=str(now * 1000), outTime=str(self.auth.store.clock() * 1000)
         )
-        return [
-            dict(reply, op=op, inTime=str(now * 1000), outTime=str(self.auth.store.clock() * 1000))
-        ]
 
     def handle(self, raw: bytes) -> list[Frame]:
         request_id = ''
         with self.auth.store.lock:
             self.refresh()
             try:
-                message = decode(raw)
+                try:
+                    message = decode(raw)
+                except ExchangeError as exc:
+                    raise invalid() from exc
                 if not isinstance(message, dict):
                     raise invalid()
                 value = message.get('id', '')

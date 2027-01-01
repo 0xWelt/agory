@@ -140,9 +140,12 @@ def test_order_deadlines_only_apply_to_placement_and_amendment() -> None:
         code = web.get('/api/v5/public/instruments?instType=SPOT').json()['data'][0]['instIdCode']
         oid = ex.place_order('maker', 'BTC-USDT', side='sell', price='101', size='1').order_id
         item = {'instIdCode': code, 'ordId': oid}
-        for op in ('order', 'amend-order', 'batch-orders', 'amend-batch-orders'):
+        for op in ('order', 'amend-order', 'batch-orders', 'batch-amend-orders'):
             ws.send_json({'op': op, 'args': [item], 'id': 'late', 'expTime': '1'})
-            assert ws.receive_json()['code'] == '50037'
+            response = ws.receive_json()
+            assert response['code'] == '50037'
+            assert response['op'] == op
+            assert response['data'] == []
         ws.send_json({'op': 'cancel-order', 'args': [item], 'id': 'cancel', 'expTime': '1'})
         assert ws.receive_json()['code'] == '0'
         assert not ex.orders()
