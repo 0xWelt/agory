@@ -107,7 +107,7 @@ def test_time_driven_updates_without_trades_and_account_isolation():
         clock.time += MAX_AGE + 1
         assert viewer.read(ex, 'a')[0]['data'][0]['upl'] == ''
         assert balances.read(ex, 'a')[0]['data'][0]['details'][0]['availBal'] == '0'
-        assert quotes[0].read(ex, '')[0]['data'][0]['valid'] is False
+        assert quotes[0].read(ex, '')[0]['data'][0]['markPx'] == ''
         assert quotes[1].read(ex, '')[0]['data'][0]['fundingRate'] == ''
         assert quotes[2].read(ex, '') == []
         assert quotes[3].read(ex, '')[0]['data'][0]['idxPx'] == ''

@@ -4,13 +4,12 @@ from calendar import monthrange
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from agory.bars import DAY
-
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
+DAY = 86_400_000
 _ORDERS = '!instType instFamily instId ordType state category after before begin end limit'
 _FILLS = 'instType instFamily instId ordId subType after before begin end limit'
 _BILLS = 'instType instId ccy mgnMode ctType type subType after before begin end limit'

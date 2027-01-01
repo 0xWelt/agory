@@ -62,7 +62,7 @@ The browser uses the following local routes. These are separate from the [signed
 
 ## Health, access and recovery
 
-`GET /health` checks that the HTTP service responds. For market readiness inspect the order book, the latest trade and the mark's `valid` flag. Empty markets have no synthetic counterparties. Two different accounts need to trade spot to establish the first index.
+`GET /health` checks that the HTTP service responds. For market readiness inspect the order book, the latest trade and the `markPx` and `idxPx` price strings. Empty markets have no synthetic counterparties. Two different accounts need to trade spot to establish the first index.
 
 To serve other machines, expose a single origin with HTTPS and WebSocket upgrades for `/ws/v5/`. Preserve the host, exact path, query and request body. Review [Uvicorn's proxy configuration](https://www.uvicorn.org/deployment/) when selecting trusted forwarders. A signed trading key cannot administer users or markets.
 

@@ -1,9 +1,7 @@
 import { useSnapshot, type Row } from './market';
 import { positive } from './orders';
 export function usable(row: Row | undefined, field: string) {
-  return (
-    !!row && positive(row[field]) && String(row.stale) !== 'true' && String(row.valid) !== 'false'
-  );
+  return !!row && positive(row[field]);
 }
 export function useSwap(id: string, market: number, account: number) {
   const indexId = id.replace(/-SWAP$/, '');
