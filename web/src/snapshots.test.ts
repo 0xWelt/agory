@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
-import { api, ApiError, message, snapshotReader } from './market';
+import { advance, api, ApiError, batchChanges, epochOf, message, snapshotReader } from './market';
 import { activate, disconnect } from './signing';
 
 beforeEach(() => {
@@ -10,6 +10,60 @@ afterEach(() => {
   disconnect();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+test('a burst refreshes affected views once and preserves unrelated versions', () => {
+  let state: ReadonlyMap<string, number> = new Map();
+  const apply = vi.fn((topics: Set<string>) => {
+    state = advance(state, topics);
+  });
+  const batch = batchChanges(apply);
+  for (let i = 0; i < 50; i++) batch.schedule('books');
+  batch.schedule('tickers');
+  vi.advanceTimersByTime(399);
+  expect(apply).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  const first = epochOf(state);
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(first('books')).toBe(1);
+  expect(first('tickers')).toBe(1);
+  expect(first('trades')).toBe(0);
+  expect(first('index-tickers', 'mark-price')).toBe(0);
+
+  batch.schedule('trades');
+  batch.schedule('mark-price');
+  vi.advanceTimersByTime(400);
+  const second = epochOf(state);
+  expect(second('books')).toBe(first('books'));
+  expect(second('trades')).toBe(1);
+  expect(second('index-tickers', 'mark-price')).toBe(1);
+  expect(first('trades')).toBe(0);
+  batch.schedule('books');
+  batch.stop();
+  vi.advanceTimersByTime(1000);
+  expect(apply).toHaveBeenCalledTimes(2);
+});
+
+test('full reconciliation survives a queued account update and reaches every reader', () => {
+  let state: ReadonlyMap<string, number> = new Map();
+  const batch = batchChanges((topics) => {
+    state = advance(state, topics);
+  });
+  batch.schedule('account');
+  vi.advanceTimersByTime(400);
+  const before = epochOf(state);
+  expect(before('account', 'orders')).toBe(1);
+  expect(before('orders')).toBe(0);
+  batch.schedule('positions');
+  batch.schedule();
+  batch.schedule('account');
+  vi.advanceTimersByTime(400);
+  const after = epochOf(state);
+  expect(after('positions')).toBeGreaterThan(before('positions'));
+  expect(after('account')).toBeGreaterThan(before('account'));
+  expect(after('orders')).toBeGreaterThan(before('orders'));
+  expect(after('trades')).toBeGreaterThan(before('trades'));
+  batch.stop();
 });
 
 test('a throttled fee snapshot recovers even without another stream message', async () => {

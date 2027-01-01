@@ -64,12 +64,18 @@ test('reconnect subscribes again and requests a fresh snapshot', () => {
   const stop = subscribe('public', 'BTC-USDT', refresh, vi.fn());
   sockets[0].onopen();
   expect(sockets[0].url).toBe('wss://local/ws/v5/public');
+  sockets[0].onmessage({ data: '{"arg":{"channel":"books"},"data":[]}' });
+  expect(refresh).toHaveBeenLastCalledWith('books');
+  sockets[0].onmessage({ data: '{"arg":{"channel":"unknown"},"data":[]}' });
+  expect(refresh).toHaveBeenLastCalledWith(undefined);
   sockets[0].onmessage({ data: '{"data":[]}' });
+  expect(refresh).toHaveBeenLastCalledWith(undefined);
   sockets[0].onclose();
   vi.advanceTimersByTime(1000);
   sockets[1].onopen();
   expect(sockets[1].send).toHaveBeenCalledWith(expect.stringContaining('BTC-USDT'));
-  expect(refresh).toHaveBeenCalledTimes(3);
+  expect(refresh).toHaveBeenCalledTimes(5);
+  expect(refresh).toHaveBeenLastCalledWith();
   stop();
   expect(sockets[1].close).toHaveBeenCalled();
 
