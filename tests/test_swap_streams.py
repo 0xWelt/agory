@@ -54,11 +54,15 @@ def test_swap_order_and_position_reconnect() -> None:
         assert ws.receive_json()['code'] == '0'
         assert ws.receive_json()['data'][0]['state'] == 'live'
         ex.place_order('b', SYM, mode='cross', side='sell', price='100', size='2')
-        row = ws.receive_json()['data'][0]
+        events = {
+            frame['arg']['channel']: frame for frame in (ws.receive_json(), ws.receive_json())
+        }
+        row = events['positions']['data'][0]
+        assert events['positions']['eventType'] == 'event_update'
         assert row['pos'] == '2'
         assert row['posSide'] == 'net'
         assert row['lever'] == '1'
-        assert ws.receive_json()['data'][0]['state'] == 'filled'
+        assert events['orders']['data'][0]['state'] == 'filled'
         assert [row] == private_data(ex, 'a', ACCOUNT + 'positions', {})
         with web.websocket_connect(PRIVATE) as again:
             login(again, key, ex.store.clock())
@@ -99,6 +103,7 @@ def test_time_driven_updates_without_trades_and_account_isolation():
         for sub in (viewer, combined, balances):
             assert sub.read(ex, 'a') == []
         spot(ex, '90')
+        clock.time += 5000
         assert viewer.read(ex, 'a')[0]['data'][0]['upl'] == '-5'
         assert balances.read(ex, 'a')[0]['data'][0]['details'][0]['availBal'] == '9895'
         assert combined.read(ex, 'a') == []
@@ -114,7 +119,8 @@ def test_time_driven_updates_without_trades_and_account_isolation():
 
 
 def test_rapid_net_reversal_reuses_position_id_and_preserves_close_history():
-    with Exchange(clock=Clock()) as ex:
+    clock = Clock()
+    with Exchange(clock=clock) as ex:
         setup(ex)
         trade(ex)
         sub = Subscription(POS)
@@ -122,6 +128,7 @@ def test_rapid_net_reversal_reuses_position_id_and_preserves_close_history():
         original = sub.read(ex, 'a')[0]['data'][0]
         combined.read(ex, 'a')
         trade(ex, '105', '2', seller='a', buyer='b')
+        clock.time += 50
         (opened,) = sub.read(ex, 'a')[0]['data']
         assert opened['posId'] == original['posId']
         assert opened['tradeId'] == ex.trades(SYM)[0].id

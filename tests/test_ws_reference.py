@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from agory.server import create_app
 
-from tests.okx import WS, check_row, fields, required
+from tests.okx import WS, Case, Row, check_row, fields, required
 from tests.test_swap import SPOT, SYM, spot, trade
 from tests.test_ws import login
 
@@ -67,20 +67,29 @@ def test_channel(subscription: str) -> None:
             spot(ex, '80')
             ex.tick()
         frame = ws.receive_json()
-        assert frame['arg']['channel'] == name
-        assert frame['data']
-        if name == 'orders':
-            assert frame['arg'] == dict(arg, uid='a')
-        if name == 'instruments':
-            assert [d['instId'] for d in frame['data']] == ['LTC-USDT']
-        for row in frame['data']:
-            if name.endswith('1m'):
-                assert len(row) == len(fields(case['data']))
-                assert all(isinstance(cell, str) for cell in row)
-                assert row[-1] in ('0', '1')
-            else:
-                extra = check_row(case, row)
-                assert not extra, (case['id'], sorted(extra))
+        _check_push(frame, case, arg, private=path == '/ws/v5/private')
+
+
+def _check_push(frame: Row, case: Case, arg: dict[str, str], *, private: bool) -> None:
+    name = arg['channel']
+    assert frame['arg']['channel'] == name
+    assert frame['data']
+    if private:
+        assert frame['arg'] == dict(arg, uid='a')
+    if name in ('account', 'positions'):
+        assert frame['eventType'] == 'snapshot'
+        assert type(frame['curPage']) is int
+        assert frame['lastPage'] is True
+    if name == 'instruments':
+        assert [d['instId'] for d in frame['data']] == ['LTC-USDT']
+    for row in frame['data']:
+        if name.endswith('1m'):
+            assert len(row) == len(fields(case['data']))
+            assert all(isinstance(cell, str) for cell in row)
+            assert row[-1] in ('0', '1')
+        else:
+            extra = check_row(case, row)
+            assert not extra, (case['id'], sorted(extra))
 
 
 def test_ws_actions() -> None:
