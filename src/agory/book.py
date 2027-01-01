@@ -1,13 +1,15 @@
 """Price-time priority planning. No account, storage or clock side effects."""
 
-from dataclasses import dataclass
+from bisect import bisect_left, insort
+from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import TYPE_CHECKING
 
 from agory.models import UNIT, ExchangeError, multiply
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,16 +100,102 @@ def crosses(taker: Order, maker: Order) -> bool:
     return maker.price <= taker.price if taker.buying else maker.price >= taker.price
 
 
-def plan(taker: Order, book: Iterable[Order], lot: int) -> Plan:
+@dataclass(slots=True)
+class _Level:
+    size: int = 0
+    orders: dict[str, Order] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class _Side:
+    """Negative bid keys keep the best price at the front on either side."""
+
+    prices: list[int] = field(default_factory=list)
+    levels: dict[int, _Level] = field(default_factory=dict)
+    size: int = 0
+
+    def add(self, order: Order) -> None:
+        price = -order.price if order.buying else order.price
+        if price not in self.levels:
+            insort(self.prices, price)
+            self.levels[price] = _Level()
+        level = self.levels[price]
+        previous = level.orders.get(order.id)
+        delta = order.remaining - (previous.remaining if previous else 0)
+        level.size += delta
+        self.size += delta
+        # Overwriting without deleting preserves priority on a partial fill or size cut.
+        level.orders[order.id] = order
+
+    def remove(self, order: Order) -> None:
+        price = -order.price if order.buying else order.price
+        level = self.levels[price]
+        del level.orders[order.id]
+        level.size -= order.remaining
+        self.size -= order.remaining
+        if not level.orders:
+            del self.levels[price]
+            self.prices.pop(bisect_left(self.prices, price))
+
+    def __iter__(self) -> Iterator[Order]:
+        for price in self.prices:
+            yield from self.levels[price].orders.values()
+
+    def depth(self, limit: int) -> list[tuple[int, int, int]]:
+        rows = []
+        for key in self.prices[:limit]:
+            level = self.levels[key]
+            rows.append((abs(key), level.size, len(level.orders)))
+        return rows
+
+
+@dataclass(slots=True)
+class OrderBook:
+    """One market, with only its active orders and aggregate price levels."""
+
+    sequence: int = -1
+    bids: _Side = field(default_factory=_Side)
+    asks: _Side = field(default_factory=_Side)
+    orders: dict[str, Order] = field(default_factory=dict)
+
+    def opposite(self, taker: Order) -> _Side:
+        return self.asks if taker.buying else self.bids
+
+    def update(self, sequence: int, active: Iterable[Order], closed: Iterable[str]) -> None:
+        for key in closed:
+            if old := self.orders.pop(key, None):
+                (self.bids if old.buying else self.asks).remove(old)
+        # Last update time can differ from queue priority, including at startup.
+        for order in sorted(active, key=lambda o: o.priority):
+            side = self.bids if order.buying else self.asks
+            old = self.orders.get(order.id)
+            if old and old.priority != order.priority:
+                side.remove(old)
+            side.add(order)
+            self.orders[order.id] = order
+        self.sequence = sequence
+
+    def depth(self, limit: int) -> dict[str, list[tuple[int, int, int]]]:
+        return {'bids': self.bids.depth(limit), 'asks': self.asks.depth(limit)}
+
+
+def _makers(taker: Order, book: Iterable[Order] | OrderBook) -> Iterable[Order]:
+    if isinstance(book, OrderBook):
+        return takewhile(lambda o: crosses(taker, o), book.opposite(taker))
+    return sorted(
+        (o for o in book if crosses(taker, o)),
+        key=lambda o: (o.price if taker.buying else -o.price, o.priority),
+    )
+
+
+def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
     """Plan all effects up front so failed FOK and post-only cannot mutate the book."""
     validate_kind(taker)
-    makers = [o for o in book if crosses(taker, o)]
-    makers.sort(key=lambda o: (o.price if taker.buying else -o.price, o.priority))
     actions: list[Match] = []
     left = taker.remaining
     budget = taker.budget
     reason = ''
-    for maker in makers:
+    for maker in _makers(taker, book):
         if left <= 0:
             break
         if taker.kind == 'post_only':

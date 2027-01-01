@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 
 from agory import spot, swap
-from agory.book import Order, Plan, depth, plan, validate_kind
+from agory.book import Order, Plan, plan, validate_kind
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
 
 
@@ -59,8 +59,9 @@ class Exchange(swap.SwapLedger):
         return order
 
     def order_book(self, symbol: str, limit: int = 20) -> dict[str, list[tuple[int, int, int]]]:
-        self.instrument(symbol)
-        return depth(self.orders(symbol=symbol), limit)
+        with self.store.transaction():
+            self.instrument(symbol)
+            return self.store.book(symbol).depth(limit)
 
     def trades(self, symbol: str, *, limit: int = 100, before: int | None = None) -> list[Trade]:
         return self.store.records(Trade, symbol=symbol, active=True, limit=limit, before=before)
@@ -303,10 +304,9 @@ class Exchange(swap.SwapLedger):
         )
         if order.reduce_only and order.size % market.lot:
             raise ExchangeError('51121', 'Invalid order size')
-        book = self.orders(symbol=order.symbol)
+        book = self.store.book(order.symbol)
         if order.budget:
-            capacity = sum(o.remaining for o in book if o.side != order.side)
-            order = replace(order, size=capacity)
+            order = replace(order, size=book.opposite(order).size)
         matched = plan(order, book, market.lot)
         if not market.swap and order.kind == 'market' and not ban_amend:
             funded = spot.fit_market_order(self, market, order, matched)

@@ -825,7 +825,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
     # A resting close may have lost its collateral since placement. Remove
     # that maker and replan without replaying any earlier fills in this sweep.
     while True:
-        matched = plan(order, ex.orders(symbol=p.symbol), market.lot)
+        matched = plan(order, ex.store.book(p.symbol), market.lot)
         if not matched.filled:
             liquidation_event(ex, p, now, 0, '', 0)
             return

@@ -10,7 +10,7 @@ from dataclasses import asdict, is_dataclass
 from typing import TYPE_CHECKING, Any
 
 from agory import rollups
-from agory.book import Order
+from agory.book import Order, OrderBook
 from agory.models import ExchangeError, Receipt, Trade
 from agory.swap_prices import PricePoint
 
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
+_MAX_CLOSED = 1024
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(
     seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL,
@@ -55,6 +56,8 @@ def milliseconds() -> int:
 class Journal:
     def __init__(self, path: str | Path, clock: Callable[[], int] = milliseconds):
         self.lock = threading.RLock()
+        self._books: dict[str, OrderBook] = {}
+        self._changed_books: set[str] = set()
         self.writing = False
         self.clock = clock
         if path != ':memory:':
@@ -88,6 +91,7 @@ class Journal:
                 self.db.commit()
             finally:
                 self.writing = False
+                self._changed_books.clear()
                 if self.db.in_transaction:
                     self.db.rollback()
 
@@ -114,6 +118,44 @@ class Journal:
                  WHERE kind='Order' AND symbol=? AND active=?"""
         with self.lock:
             return max(self.db.execute(sql, (symbol, active)).fetchone()[0] for active in (0, 1))
+
+    def book(self, symbol: str) -> OrderBook:
+        """The caller holds a transaction and consumes the view before releasing it."""
+        if not self.db.in_transaction:
+            raise RuntimeError('Expected a book read inside a transaction')
+        seq = self.book_sequence(symbol)
+        # Commands can replan after rolling back a sweep and canceling a maker.
+        # Never put these transient revisions into the committed cache.
+        if symbol in self._changed_books:
+            transient = OrderBook()
+            transient.update(seq, self.records(Order, symbol=symbol, active=True), ())
+            return transient
+
+        book = self._books.get(symbol)
+        if book and book.sequence == seq:
+            return book
+        closed: list[str] = []
+        if book and book.orders and seq > book.sequence:
+            closed = [
+                row[0]
+                for row in self.db.execute(
+                    """SELECT key FROM latest WHERE kind='Order' AND symbol=? AND active=0
+                   AND seq>? LIMIT ?""",
+                    (symbol, book.sequence, _MAX_CLOSED + 1),
+                )
+            ]
+            # Avoid walking an unbounded cancellation history after a long idle period.
+            if len(closed) > _MAX_CLOSED:
+                book = None
+        else:
+            book = None
+        if book is None:
+            book = OrderBook()
+            closed = []
+        changed = self.records(Order, symbol=symbol, active=True, since=book.sequence)
+        book.update(seq, changed, closed)
+        self._books[symbol] = book
+        return book
 
     def follow[T](self, model: type[T], since: int, *, symbol: str | None = None) -> Iterator[T]:
         """Stream committed events in order. Callers own the read transaction."""
@@ -186,6 +228,8 @@ class Journal:
             (*fields, json.dumps(asdict(record), separators=(',', ':'))),
         ).lastrowid
         self.db.execute('INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?)', (*fields, seq))
+        if isinstance(record, Order):
+            self._changed_books.add(symbol)
         if isinstance(record, (Trade, PricePoint)):
             assert seq is not None
             rollups.append(self.db, seq, symbol, record)
@@ -334,6 +378,7 @@ class Journal:
     def rebuild(self) -> None:
         """Recreate the query index without running business logic again."""
         with self.transaction(write=True):
+            self._books.clear()
             self.db.execute('DELETE FROM minutes')
             rollups.replay(self.db)
             self.db.execute('DELETE FROM latest')
