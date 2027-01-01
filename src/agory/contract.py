@@ -3,7 +3,7 @@
 from typing import Any
 
 from agory.history import HISTORY_PARAMS
-from agory.market import PUBLIC_PATHS
+from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
 from agory.sessions import COOKIE
 from agory.swap_account import CLOSE
@@ -21,24 +21,8 @@ from agory.trading import (
 
 type Schema = dict[str, Any]
 _HEADER_AUTH = ('OK-ACCESS-KEY', 'OK-ACCESS-TIMESTAMP', 'OK-ACCESS-SIGN', 'OK-ACCESS-PASSPHRASE')
-_LIST = '!instType instId instFamily uly'
-_BARS = '!instId bar after before limit'
 _QUERIES = {
-    'time': '',
-    'status': '',
-    'instruments': '!instType instId instFamily',
-    'tickers': _LIST,
-    'ticker': '!instId',
-    'books': '!instId sz',
-    'books-full': '!instId sz',
-    'trades': '!instId limit',
-    'history-trades': '!instId type after before limit',
-    'index-tickers': 'instId quoteCcy',
-    'mark-price': _LIST,
-    'open-interest': _LIST,
-    'funding-rate': '!instId',
-    'funding-rate-history': '!instId after before limit',
-    'premium-history': '!instId after before limit',
+    **PUBLIC_PARAMS,
     'balance': 'ccy',
     'config': '',
     'account-position-risk': 'instType',
@@ -204,6 +188,7 @@ def _components() -> dict[str, Schema]:
             feeGroup=_array(_object('groupId maker taker')),
         ),
         'Book': _object('ts', asks=levels, bids=levels, seqId=integer),
+        'FullBook': _object('ts', asks=levels, bids=levels),
         'Ticker': _object(
             'instId instType last lastSz open24h high24h low24h vol24h volCcy24h sodUtc0 sodUtc8 askPx askSz bidPx bidSz ts'
         ),
@@ -261,7 +246,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'ticker': 'Ticker',
         'tickers': 'Ticker',
         'books': 'Book',
-        'books-full': 'Book',
+        'books-full': 'FullBook',
         'trades': 'PublicTrade',
         'history-trades': 'PublicTrade',
         'order': 'Order',
@@ -286,7 +271,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'time': 'ts',
         'status': '',
         'mark-price': 'instType instId markPx ts',
-        'funding-rate': 'instId instType fundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate premium settState settFundingRate ts',
+        'funding-rate': 'instId instType fundingRate nextFundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate premium settState settFundingRate ts',
         'open-interest': 'instId instType oi oiCcy oiUsd ts',
         'index-tickers': 'instId idxPx high24h low24h open24h sodUtc0 sodUtc8 ts',
         'funding-rate-history': 'instId instType fundingTime fundingRate realizedRate',
@@ -298,8 +283,6 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'close-position': 'instId posSide clOrdId tag',
     }
     row = _object(names[name])
-    if name in ('mark-price', 'funding-rate', 'index-tickers'):
-        row['properties']['valid'] = {'type': 'boolean'}
     if name == 'config':
         row['properties']['autoLoan'] = {'type': 'boolean'}
     return row
@@ -333,7 +316,7 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
             operation['parameters'] = [_parameter('expTime', 'header')]
         operation['requestBody'] = _instructions(path)
     else:
-        fields = _BARS if name.endswith('candles') else _QUERIES[name]
+        fields = _QUERIES[name]
         operation['parameters'] = [_parameter(k) for k in fields.split()]
         if name in (
             'mark-price',

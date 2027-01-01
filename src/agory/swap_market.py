@@ -1,9 +1,11 @@
 """Market views for linear swaps, derived from accepted local price samples."""
 
+from collections import deque
 from itertools import groupby, islice, takewhile
 from typing import TYPE_CHECKING
 
-from agory.bars import DAY, OFFSET, interval, number
+from agory.bars import DAY, OFFSET, interval, number, recent_start
+from agory.history import months_ago, nearest_newer
 from agory.models import ExchangeError, Instrument, fmt
 from agory.swap import INTERVAL, Funding, Position
 from agory.swap_prices import MAX_RATE, PricePoint
@@ -47,7 +49,6 @@ def _index(ex: Exchange, symbol: str) -> dict[str, object]:
         'sodUtc0': opening(now - now % DAY),
         'sodUtc8': opening(now - (now + OFFSET) % DAY),
         'ts': str(status.time),
-        'valid': status.valid,
     }
 
 
@@ -60,7 +61,7 @@ def _reference(ex: Exchange, symbol: str, name: str) -> dict[str, object]:
         oi = sum(max(0, p.size) for p in ex.store.records(Position, symbol=symbol, active=True))
         row.update(oi=fmt(oi), oiCcy=fmt(oi), oiUsd='')
     elif name == 'mark-price':
-        row.update(markPx=fmt(status.mark_price) if status.valid else '', valid=status.valid)
+        row.update(markPx=fmt(status.mark_price) if status.valid else '')
     else:
         schedule = ex.store.get(Funding, symbol)
         if not schedule:
@@ -77,7 +78,6 @@ def _reference(ex: Exchange, symbol: str, name: str) -> dict[str, object]:
             interestRate=fmt(schedule.interest),
             settState='settled',
             settFundingRate=fmt(last[0].funding_rate) if last else '',
-            valid=status.valid,
         )
     return row
 
@@ -85,7 +85,9 @@ def _reference(ex: Exchange, symbol: str, name: str) -> dict[str, object]:
 def _history(ex: Exchange, symbol: str, name: str, p: Mapping[str, str]) -> list[Row]:
     after = number(p, 'after', 10**21)
     before = number(p, 'before', -1)
+    nearest = nearest_newer(name, p)
     if name == 'funding-rate-history':
+        before = max(before, months_ago(ex.store.clock()) - 1)
         limit = number(p, 'limit', 400, 400)
         rates: list[Row] = [
             {
@@ -98,19 +100,20 @@ def _history(ex: Exchange, symbol: str, name: str, p: Mapping[str, str]) -> list
             for h in ex.funding_history(symbol, limit=-1)
             if before < h.time < after
         ]
-        return rates[:limit]
+        return rates[-limit:] if nearest else rates[:limit]
     limit = number(p, 'limit', 100, 100)
-    points: list[Row] = list(
-        islice(
-            (
-                {'instId': symbol, 'premium': fmt(point.basis), 'ts': str(point.time)}
-                for point in ex.store.samples(PricePoint, symbol)
-                if before < point.time < after
-            ),
-            limit,
+    before = max(before, months_ago(ex.store.clock(), 6) - 1)
+    samples = (
+        point
+        for point in takewhile(
+            lambda point: before < point.time, ex.store.samples(PricePoint, symbol)
         )
+        if point.time < after
     )
-    return points
+    return [
+        {'instId': symbol, 'premium': fmt(point.basis), 'ts': str(point.time)}
+        for point in (deque(samples, limit) if nearest else islice(samples, limit))
+    ]
 
 
 def _candles(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -> list[Row]:
@@ -122,10 +125,10 @@ def _candles(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) 
     after = number(p, 'after', 10**21)
     rows: list[Row] = []
     points = ex.store.samples(PricePoint, symbol)
-    for i, ((start, end), group) in enumerate(
-        groupby(points, lambda point: interval(point.time, bar))
-    ):
-        if (not history and i >= 1440) or start <= before:
+    if not history:
+        before = max(before, recent_start(now, bar) - 1)
+    for (start, end), group in groupby(points, lambda point: interval(point.time, bar)):
+        if start <= before:
             break
         if start >= after:
             continue
@@ -164,7 +167,7 @@ def swap_data(ex: Exchange, path: str, p: Mapping[str, str]) -> list[Row]:
     if name in ('mark-price', 'open-interest'):
         if p.get('instType') != 'SWAP':
             raise ExchangeError('51000', 'Expected SWAP instType')
-        family = p.get('instFamily', p.get('uly', ''))
+        family = p.get('instFamily', '')
         markets = [ex.instrument(symbol)] if symbol else ex.store.records(Instrument)
         return [
             _reference(ex, m.symbol, name)
@@ -175,7 +178,11 @@ def swap_data(ex: Exchange, path: str, p: Mapping[str, str]) -> list[Row]:
         raise ExchangeError('51000', 'Expected instId')
     ex.swap_status(symbol + '-SWAP' if 'index-' in name else symbol)
     if name.endswith('candles'):
-        return _candles(ex, symbol, p, history=name.startswith('history-'))
+        history = name.startswith('history-')
+        unit = p.get('bar', '1m').removesuffix('utc')
+        if unit in ('1s', '2D', '3D') or (history and unit == '3M'):
+            raise ExchangeError('51000', 'Invalid reference price interval')
+        return _candles(ex, symbol, p, history=history)
     if name.endswith('history'):
         return _history(ex, symbol, name, p)
     return [_reference(ex, symbol, name)]

@@ -4,7 +4,8 @@ from itertools import groupby, takewhile
 from typing import TYPE_CHECKING
 from zlib import crc32
 
-from agory.bars import DAY, OFFSET, interval, number
+from agory.bars import DAY, OFFSET, interval, number, recent_start
+from agory.history import months_ago
 from agory.models import ExchangeError, Instrument, Trade, fmt, multiply
 from agory.swap_market import SWAP_PATHS, swap_data
 
@@ -30,6 +31,31 @@ PUBLIC_PATHS = (
     '/api/v5/market/history-candles',
 )
 type Row = dict[str, object] | list[str]
+
+
+_BARS = '!instId bar after before limit'
+PUBLIC_PARAMS = {
+    'time': '',
+    'status': 'state',
+    'instruments': '!instType instId instFamily',
+    'tickers': '!instType instFamily',
+    'ticker': '!instId',
+    'books': '!instId sz',
+    'books-full': '!instId sz',
+    'trades': '!instId limit',
+    'history-trades': '!instId type after before limit',
+    'index-tickers': 'instId quoteCcy',
+    'mark-price': '!instType instId instFamily',
+    'open-interest': '!instType instId instFamily',
+    'funding-rate': '!instId',
+    'funding-rate-history': '!instId after before limit',
+    'premium-history': '!instId after before limit',
+    **{
+        prefix + kind + 'candles': _BARS
+        for prefix in ('', 'history-')
+        for kind in ('', 'mark-price-', 'index-')
+    },
+}
 
 
 def inst_type(symbol: str) -> str:
@@ -141,7 +167,10 @@ def _trades(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -
         if history and mode == '1'
         else ex.store.samples(Trade, symbol)
     )
+    first = months_ago(ex.store.clock()) if history else 0
     for t in trades:
+        if t.time < first:
+            break
         if history and not before < (int(t.id) if mode == '1' else t.time) < after:
             continue
         rows.append(
@@ -166,7 +195,7 @@ def _candles(
     bar = p.get('bar', '1m')
     if bar == '1s' and not history:
         raise ExchangeError('51000', '1s requires history-candles')
-    interval(now, bar)
+    current, _ = interval(now, bar)
     limit = number(p, 'limit', 100, 300)
     after = number(p, 'after', 10**21)
     before = number(p, 'before', -DAY * 100)
@@ -175,8 +204,18 @@ def _candles(
     def bucket(t: Trade) -> tuple[int, int]:
         return interval(t.time, bar)
 
-    for i, ((start, end), group) in enumerate(groupby(ex.store.samples(Trade, symbol), bucket)):
-        if (not history and i >= 1440) or start <= before:
+    if not history:
+        before = max(before, recent_start(now, bar) - 1)
+        last = ex.trades(symbol, limit=1)
+        if last and last[0].time < current and before < current < after:
+            close = fmt(last[0].price)
+            rows.append([str(current), close, close, close, close, '0', '0', '0', '0'])
+            if limit == 1:
+                return rows
+    elif bar == '1s':
+        before = max(before, months_ago(now) - 1)
+    for (start, end), group in groupby(ex.store.samples(Trade, symbol), bucket):
+        if start <= before:
             break
         if start >= after:
             continue
@@ -205,6 +244,11 @@ def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]
     """Return the OKX data array. The transport owns the response envelope."""
     if path not in PUBLIC_PATHS:
         raise ExchangeError('50115', 'Unknown public endpoint')
+    spec = PUBLIC_PARAMS[path.rsplit('/', 1)[-1]]
+    if params.keys() - set(spec.removeprefix('!').split()):
+        raise ExchangeError('51000', 'Unsupported market parameter')
+    if spec.startswith('!') and not params.get(spec.split()[0][1:]):
+        raise ExchangeError('51000', 'Missing required market parameter')
     if path in SWAP_PATHS:
         return swap_data(ex, path, params)
     return _snapshot(ex, path, params)
@@ -213,6 +257,14 @@ def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]
 def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
     name = path.rsplit('/', 1)[1]
     now = ex.store.clock()
+    if name == 'status' and params.get('state', 'scheduled') not in (
+        'scheduled',
+        'ongoing',
+        'pre_open',
+        'completed',
+        'canceled',
+    ):
+        raise ExchangeError('51000', 'Invalid state')
     if name in ('time', 'status'):
         return [{'ts': str(now)}] if name == 'time' else []
     symbol = params.get('instId', '')
@@ -220,10 +272,8 @@ def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
         kind = params.get('instType')
         if kind not in ('SPOT', 'SWAP'):
             raise ExchangeError('51000', 'Expected instType')
-        if name == 'instruments' and params.keys() - {'instType', 'instFamily', 'instId'}:
-            raise ExchangeError('51000', 'Unsupported instrument parameter')
         groups = fee_groups(ex) if name == 'instruments' else {}
-        family = params.get('instFamily', params.get('uly', ''))
+        family = params.get('instFamily', '')
         markets = [ex.instrument(symbol)] if symbol else ex.store.records(Instrument)
         return [
             _instrument(m, groups[m.symbol])

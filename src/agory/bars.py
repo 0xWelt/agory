@@ -3,13 +3,13 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from agory.history import DAY, months_ago
 from agory.models import ExchangeError
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-DAY = 86_400_000
 OFFSET = DAY // 3
 SHORT = {
     '1s': 1000,
@@ -60,3 +60,13 @@ def interval(ts: int, bar: str) -> tuple[int, int]:
         )
 
     return boundary(month), boundary(month + months)
+
+
+def recent_start(now: int, bar: str) -> int:
+    """Start of the oldest bar in a 1,440-interval rolling window."""
+    start, end = interval(now, bar)
+    unit = bar.removesuffix('utc')
+    if unit in ('1M', '3M'):
+        shift = OFFSET if unit == bar else 0
+        return months_ago(start + shift, 1439 * int(unit[0])) - shift
+    return start - 1439 * (end - start)

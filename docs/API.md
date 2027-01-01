@@ -48,16 +48,16 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | Operation | Local behavior |
 | --- | --- |
 | `GET /api/v5/public/time` | Server time in Unix milliseconds |
-| `GET /api/v5/system/status` | Empty maintenance list |
+| `GET /api/v5/system/status` | Empty maintenance list. Accepts the documented `state` filter |
 | `GET /api/v5/public/instruments` | Use `instType=SPOT` or `SWAP`. Inspect `state`, `tickSz`, `lotSz` and `minSz` before submitting |
 | `GET /api/v5/market/ticker` | One local market by `instId` |
 | `GET /api/v5/market/tickers` | All markets for an instrument type |
 | `GET /api/v5/market/books` | Up to 400 price levels per side, including the journal sequence |
 | `GET /api/v5/market/books-full` | Up to 5,000 levels per side |
 | `GET /api/v5/market/trades` | Last 500 trades at most |
-| `GET /api/v5/market/history-trades` | Up to 100 trades per page. Cursor is a trade ID, or a timestamp with `type=2` and `after` |
+| `GET /api/v5/market/history-trades` | Up to 100 trades per page for the last 3 months. Cursor is a trade ID, or a timestamp with `type=2` and `after` |
 | `GET /api/v5/market/candles` | Local OHLC and volume, up to 300 rows per page |
-| `GET /api/v5/market/history-candles` | Older local bars, also supports `bar=1s` |
+| `GET /api/v5/market/history-candles` | Older local bars. `bar=1s` covers up to 3 months |
 | `GET /api/v5/market/index-tickers` | Supply a spot pair such as `BTC-USDT` or `quoteCcy=USDT` |
 | `GET /api/v5/market/index-candles` | Local spot index samples in OHLC bars |
 | `GET /api/v5/market/history-index-candles` | Earlier index bars, up to 100 per page |
@@ -66,10 +66,12 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | `GET /api/v5/market/history-mark-price-candles` | Earlier mark bars |
 | `GET /api/v5/public/open-interest` | Contracts counted once per matched pair |
 | `GET /api/v5/public/funding-rate` | Current simulated rate and settlement time |
-| `GET /api/v5/public/funding-rate-history` | Settled rates, up to 400 per page |
-| `GET /api/v5/public/premium-history` | Local basis samples, up to 100 per page |
+| `GET /api/v5/public/funding-rate-history` | Settled rates for the last 3 months, up to 400 per page |
+| `GET /api/v5/public/premium-history` | Local basis samples for the last 6 months, up to 100 per page |
 
-Bars are newest first. Empty intervals are omitted. The last field is `"1"` for a closed interval and `"0"` for an open interval. Local archives read the same retained journal as recent history. There is no import of external history.
+For trade and candle history, `before` alone returns the latest matching data. Funding and premium history use the general paging rule and return the closest newer records first, in descending order.
+
+Bars are newest first. The current ordinary candle uses the previous close for all four prices and zero volume until the first trade in the interval. An instrument with no trades has no candle. Local historical series omit gaps. Trade bars have nine columns. Index and mark bars have six and use only recorded price points. The last field is `"1"` for a closed interval and `"0"` for an open interval. Local archives read the same retained journal as recent history. There is no import of external history.
 
 ## Signed REST
 
@@ -164,6 +166,6 @@ Private operation IDs correlate responses. After an interrupted instruction, rec
 
 Agory forms prices solely from local matches. An empty swap can have an index and mark while its last trade is blank. An accepted underlying spot print gives a 60-second reference. Subsequent prints are averaged with the previous index. A jump over 10% needs a second aggressive order within one minute and within 3% of the candidate. Same-account fills are prevented and rapid reversals by the same pair are excluded from pricing. Coordinated multi-account behavior can still affect the market.
 
-Perpetual trades contribute one premium sample per aggressive order. The basis is capped at ±2% and smoothed with weight 1/4. Mark equals index times one plus basis. Every eight hours, the funding rate is the configured interest (default 0.01%) plus one eighth of the basis, capped at ±0.1%. Invalid prices are returned as empty strings with `valid=false`. While stale, new exposure, liquidation and funding are blocked. Paired reductions and cancellations remain possible. Missed stale funding intervals are skipped.
+Perpetual trades contribute one premium sample per aggressive order. The basis is capped at ±2% and smoothed with weight 1/4. Mark equals index times one plus basis. Every eight hours, the funding rate is the configured interest (default 0.01%) plus one eighth of the basis, capped at ±0.1%. When no current price is available, this simulator returns an empty `idxPx` or `markPx` and withholds the rate. Check the price fields directly. While stale, new exposure, liquidation and funding are blocked. Paired reductions and cancellations remain possible. Missed stale funding intervals are skipped.
 
 Maintenance is 0.5% of marked notional. Liquidation attempts to release eligible holds and close against the internal book. Without sufficient liquidity the remainder stays open for another attempt. Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options, attached strategy orders and real deposits or withdrawals are outside this implementation.

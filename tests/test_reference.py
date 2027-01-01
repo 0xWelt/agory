@@ -18,22 +18,6 @@ if TYPE_CHECKING:
     from tests.okx import Row
 
 
-# Known 0.2.0 deviations. Exact sets ensure a correction also removes its exception.
-_EXTRA_INPUT = {
-    'R24': 'instId uly',
-    'R29': 'uly',
-    'R30': 'uly',
-}
-_EXTRA_DATA = {
-    'R21': 'valid',
-    'R26': 'valid',
-    'R29': 'valid',
-}
-_SCHEMA_ONLY = {
-    'R14': 'seqId',
-}
-
-
 def test_reference_inventory() -> None:
     app = create_app()
     declared = {
@@ -80,7 +64,7 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         assert not headers
         inputs = {p['name'] for p in params}
         mandatory = {p['name'] for p in params if p['required']}
-    assert inputs - fields(case['params']).keys() == set(_EXTRA_INPUT.get(key, '').split())
+    assert inputs <= fields(case['params']).keys(), key
     assert required(case['params']) <= mandatory
     result = api['responses']['200']['content']['application/json']['schema']
     row = result['properties']['data']['items']
@@ -90,7 +74,7 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         assert row['minItems'] == row['maxItems'] == len(fields(case['data']))
     else:
         delta = row['properties'].keys() - fields(case['data']).keys()
-        assert delta == set((_EXTRA_DATA | _SCHEMA_ONLY).get(key, '').split())
+        assert not delta, (key, delta)
 
 
 SPOT = 'BTC-USDT'
@@ -108,6 +92,7 @@ _ORDER_BODY = {
 class Wire:
     def __init__(self, web: TestClient, creds: dict[str, str]) -> None:
         self.web = web
+        self.schema = web.get('/openapi.json').json()
         self.creds = creds
         self.seen: set[str] = set()
 
@@ -137,6 +122,11 @@ class Wire:
         data = reply['data']
         assert isinstance(data, list)
         assert data or name == 'system/status', name
+        descriptor = self.schema['paths'][path][method.lower()]['responses']['200']['content'][
+            'application/json'
+        ]['schema']['properties']['data']['items']
+        if '$ref' in descriptor:
+            descriptor = self.schema['components']['schemas'][descriptor['$ref'].split('/')[-1]]
         extra = set()
         for row in data:
             if name.endswith('candles'):
@@ -146,8 +136,12 @@ class Wire:
                 assert row[0].isdigit()
                 assert row[-1] in ('0', '1')
             else:
+                assert row.keys() <= descriptor['properties'].keys(), (
+                    key,
+                    row.keys() - descriptor['properties'].keys(),
+                )
                 extra.update(check_row(case, row))
-        assert extra == set(_EXTRA_DATA.get(key, '').split()), (key, sorted(extra))
+        assert not extra, (key, sorted(extra))
         self.seen.add(key)
         return data[0] if data and isinstance(data[0], dict) else {}
 

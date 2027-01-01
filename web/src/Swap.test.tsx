@@ -34,8 +34,8 @@ test('swap cold start offers spot discovery, risk controls and no invented quote
 test('index and mark require positive non-stale prices', () => {
   expect(usable(undefined, 'idxPx')).toBe(false);
   expect(usable({ idxPx: '0' }, 'idxPx')).toBe(false);
-  expect(usable({ markPx: '10', stale: 'true' }, 'markPx')).toBe(false);
-  expect(usable({ markPx: '10', valid: 'false' }, 'markPx')).toBe(false);
+  expect(usable({ markPx: '' }, 'markPx')).toBe(false);
+  expect(usable({ markPx: '10' }, 'markPx')).toBe(true);
   expect(usable({ idxPx: '10' }, 'idxPx')).toBe(true);
 });
 test('stale prices do not suppress existing position controls', () => {

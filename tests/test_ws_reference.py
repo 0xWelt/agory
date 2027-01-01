@@ -12,9 +12,6 @@ from tests.test_ws import login
 
 _EXTRA = {
     'W03': 'count seqId',
-    'W10': 'valid',
-    'W11': 'valid',
-    'W12': 'valid',
     'W13': 'details.fillPx instFamily',
     'W19': (
         'balData.availBal balData.availEq balData.eq balData.eqUsd balData.frozenBal '

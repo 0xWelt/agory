@@ -22,7 +22,8 @@ if TYPE_CHECKING:
 
 PUB = '/api/v5/public/'
 MARKET = '/api/v5/market/'
-PARAM = {'instId': SYM, 'instType': 'SWAP'}
+ID = {'instId': SYM}
+PARAM = {**ID, 'instType': 'SWAP'}
 
 
 def test_swap_http_metadata_and_unpriced_bootstrap(tmp_path: Path) -> None:
@@ -48,12 +49,12 @@ def test_swap_http_metadata_and_unpriced_bootstrap(tmp_path: Path) -> None:
         )
         (mark,) = client.get(PUB + 'mark-price', params=PARAM).json()['data']
         assert mark['markPx'] == ''
-        assert mark['valid'] is False
+        assert 'valid' not in mark
         (idx,) = client.get(MARKET + 'index-tickers', params={'quoteCcy': 'USDT'}).json()['data']
         assert idx['idxPx'] == ''
-        assert idx['valid'] is False
+        assert 'valid' not in idx
         assert client.get(PUB + 'open-interest', params=PARAM).json()['data'][0]['oi'] == '0'
-        assert client.get(PUB + 'funding-rate', params=PARAM).json()['data'][0]['fundingRate'] == ''
+        assert client.get(PUB + 'funding-rate', params=ID).json()['data'][0]['fundingRate'] == ''
         assert client.get(MARKET + 'index-tickers').json()['code'] == '51000'
         assert client.get(PUB + 'mark-price', params={'instType': 'SPOT'}).json()['code'] == '51000'
         assert client.get(PUB + 'funding-rate').json()['code'] == '51000'
@@ -64,10 +65,10 @@ def test_index_mark_basis_volume_and_history():
     with Exchange(clock=clock) as ex:
         setup(ex)
         trade(ex, '102', size='2')
-        (row,) = public_data(ex, MARKET + 'ticker', PARAM)
+        (row,) = public_data(ex, MARKET + 'ticker', ID)
         assert isinstance(row, dict)
         assert row['vol24h'] == row['volCcy24h'] == '2'
-        (k,) = public_data(ex, MARKET + 'candles', PARAM)
+        (k,) = public_data(ex, MARKET + 'candles', ID)
         assert isinstance(k, list)
         assert k[5:8] == ['2', '2', '204']
         (oi,) = public_data(ex, PUB + 'open-interest', PARAM)
@@ -79,11 +80,11 @@ def test_index_mark_basis_volume_and_history():
         (mark,) = public_data(ex, PUB + 'mark-price', PARAM)
         assert isinstance(mark, dict)
         assert mark['markPx'] == '100.5'
-        (funding,) = public_data(ex, PUB + 'funding-rate', PARAM)
+        (funding,) = public_data(ex, PUB + 'funding-rate', ID)
         assert isinstance(funding, dict)
         assert funding['premium'] == '0.005'
         assert funding['fundingRate'] == '0.000725'
-        (premium,) = public_data(ex, PUB + 'premium-history', {**PARAM, 'limit': '1'})
+        (premium,) = public_data(ex, PUB + 'premium-history', {**ID, 'limit': '1'})
         assert isinstance(premium, dict)
         assert premium['premium'] == '0.005'
         clock.time = INTERVAL
@@ -92,24 +93,24 @@ def test_index_mark_basis_volume_and_history():
             (bar,) = public_data(ex, MARKET + prefix + 'index-candles', {'instId': SPOT})
             assert isinstance(bar, list)
             assert bar[1:] == ['100', '100', '100', '100', '1']
-            (bar,) = public_data(ex, MARKET + prefix + 'mark-price-candles', PARAM)
+            (bar,) = public_data(ex, MARKET + prefix + 'mark-price-candles', ID)
             assert isinstance(bar, list)
             assert bar[1:] == ['100', '100.5', '100', '100.5', '1']
         with pytest.raises(ExchangeError):
-            public_data(ex, MARKET + 'mark-price-candles', {**PARAM, 'limit': '101'})
+            public_data(ex, MARKET + 'mark-price-candles', {**ID, 'limit': '101'})
         history = PUB + 'funding-rate-history'
-        (payment,) = public_data(ex, history, PARAM)
+        (payment,) = public_data(ex, history, ID)
         assert isinstance(payment, dict)
         assert payment['realizedRate'] == funding['fundingRate']
-        assert public_data(ex, history, {**PARAM, 'after': str(INTERVAL)}) == []
-        assert public_data(ex, history, {**PARAM, 'before': str(INTERVAL)}) == []
+        assert public_data(ex, history, {**ID, 'after': str(INTERVAL)}) == []
+        assert public_data(ex, history, {**ID, 'before': str(INTERVAL)}) == []
         with pytest.raises(ExchangeError):
-            public_data(ex, history, {**PARAM, 'limit': '401'})
+            public_data(ex, history, {**ID, 'limit': '401'})
         clock.time += MAX_AGE + 1
         (expired,) = public_data(ex, PUB + 'mark-price', PARAM)
         assert isinstance(expired, dict)
         assert expired['markPx'] == ''
-        assert expired['valid'] is False
+        assert 'valid' not in expired
 
 
 def test_quiet_market_funds_once_and_expires_basis_without_writes():

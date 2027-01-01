@@ -68,6 +68,8 @@ def health() -> dict[str, str]:
 def public(request: Request) -> JSONResponse:
     ex: Exchange = request.app.state.exchange
     with ex.store.transaction():
+        if len(request.query_params.multi_items()) != len(request.query_params):
+            raise ExchangeError('51000', 'Duplicate query parameter')
         return response(public_data(ex, request.url.path, request.query_params))
 
 
