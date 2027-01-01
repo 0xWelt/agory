@@ -189,7 +189,7 @@ def _trades(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -
     return rows
 
 
-def _candles(
+def trade_candles(
     ex: Exchange, symbol: str, p: Mapping[str, str], now: int, *, history: bool
 ) -> list[Row]:
     bar = p.get('bar', '1m')
@@ -249,6 +249,8 @@ def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]
         raise ExchangeError('51000', 'Unsupported market parameter')
     if spec.startswith('!') and not params.get(spec.split()[0][1:]):
         raise ExchangeError('51000', 'Missing required market parameter')
+    if params.get('bar', '').removesuffix('utc') == '5D':
+        raise ExchangeError('51000', 'Invalid bar')
     if path in SWAP_PATHS:
         return swap_data(ex, path, params)
     return _snapshot(ex, path, params)
@@ -304,4 +306,4 @@ def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
         ]
     if name.endswith('trades'):
         return _trades(ex, symbol, params, history=name == 'history-trades')
-    return _candles(ex, symbol, params, now, history=name == 'history-candles')
+    return trade_candles(ex, symbol, params, now, history=name == 'history-candles')

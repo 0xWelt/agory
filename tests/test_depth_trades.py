@@ -38,11 +38,13 @@ def test_book_chain_survives_gaps_idle_and_reset() -> None:
             dict(snap, ts=str(clock.time), prevSeqId=snap['seqId'], bids=[], asks=[])
         ]
         ex.place_order('A', PAIR, side='sell', price='12', size='1')
+        clock.time += 100
         gap = book.read(ex, '')[0]['data'][0]
         assert gap['prevSeqId'] == snap['seqId']
         assert gap['seqId'] > gap['prevSeqId'] + 1
         # A receiver that missed the last update must discard its local book.
         ex.place_order('A', PAIR, side='sell', price='13', size='1')
+        clock.time += 100
         delta = book.read(ex, '')[0]['data'][0]
         assert delta['prevSeqId'] == gap['seqId'] != snap['seqId']
         reset = Subscription(arg)
@@ -53,10 +55,12 @@ def test_book_chain_survives_gaps_idle_and_reset() -> None:
         # A reset can decrease seqId. Preserve the link and continue from the new ID.
         reset.cursor.sequence = 10**12
         ex.place_order('B', PAIR, side='buy', price='10', size='1')
+        clock.time += 100
         restart = reset.read(ex, '')[0]['data'][0]
         assert restart['prevSeqId'] == 10**12
         assert restart['seqId'] < restart['prevSeqId']
         ex.place_order('B', PAIR, side='buy', price='11', size='1')
+        clock.time += 100
         assert reset.read(ex, '')[0]['data'][0]['prevSeqId'] == restart['seqId']
 
 

@@ -116,7 +116,9 @@ def _history(ex: Exchange, symbol: str, name: str, p: Mapping[str, str]) -> list
     ]
 
 
-def _candles(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -> list[Row]:
+def reference_candles(
+    ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool
+) -> list[Row]:
     bar = p.get('bar', '1m')
     now = ex.store.clock()
     interval(now, bar)
@@ -182,7 +184,7 @@ def swap_data(ex: Exchange, path: str, p: Mapping[str, str]) -> list[Row]:
         unit = p.get('bar', '1m').removesuffix('utc')
         if unit in ('1s', '2D', '3D') or (history and unit == '3M'):
             raise ExchangeError('51000', 'Invalid reference price interval')
-        return _candles(ex, symbol, p, history=history)
+        return reference_candles(ex, symbol, p, history=history)
     if name.endswith('history'):
         return _history(ex, symbol, name, p)
     return [_reference(ex, symbol, name)]

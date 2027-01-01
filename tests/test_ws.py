@@ -212,7 +212,7 @@ def test_idle_interval_does_not_restart_receive() -> None:
             return {'type': 'websocket.receive', 'text': 'ping'}
 
         ws.receive.side_effect = delayed
-        frames = incoming_frames(ws)
+        frames = incoming_frames(ws, lambda: 0.01)
         assert await anext(frames) is None
         event.set()
         assert await anext(frames) == {'type': 'websocket.receive', 'text': 'ping'}

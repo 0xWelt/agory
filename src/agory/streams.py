@@ -6,9 +6,10 @@ from hashlib import sha256
 from itertools import groupby
 from typing import TYPE_CHECKING, Any
 
-from agory.market import public_data
+from agory.market import public_data, trade_candles
 from agory.models import ExchangeError, Fill, fmt
 from agory.swap import Liquidation
+from agory.swap_market import reference_candles
 
 
 if TYPE_CHECKING:
@@ -17,6 +18,25 @@ if TYPE_CHECKING:
 type Frame = dict[str, Any]
 type Levels = dict[int, tuple[int, int]]
 DEPTH = {'books': 400, 'books5': 5, 'bbo-tbt': 1}
+# Milliseconds between pushes, independent of how often the client sends data.
+MIN_PERIOD = {
+    'books': 100,
+    'books5': 100,
+    'bbo-tbt': 10,
+    'tickers': 100,
+    'mark-price': 200,
+    'index-tickers': 100,
+    'open-interest': 3000,
+    'funding-rate': 30000,
+}
+REPEAT = {
+    'mark-price': 10000,
+    'index-tickers': 60000,
+    'funding-rate': 30000,
+    'books': 60000,
+    'books5': 60000,
+    'bbo-tbt': 60000,
+}
 PAGE = 256
 MARKET = '/api/v5/market/'
 
@@ -33,6 +53,15 @@ class MarketCursor:
     instruments: dict[str, dict[str, object]] = field(default_factory=dict)
     last_sent: int = -1
 
+    def ready(self, channel: str, now: int) -> bool:
+        if self.last_sent < 0:
+            return True
+        delay = 1000 if 'candle' in channel else MIN_PERIOD.get(channel, 0)
+        return now - self.last_sent >= delay
+
+    def repeat(self, channel: str, now: int) -> bool:
+        return channel in REPEAT and now - self.last_sent >= REPEAT[channel]
+
 
 def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
     channel = arg['channel']
@@ -40,7 +69,7 @@ def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame
     book = {side: {px: (sz, count) for px, sz, count in levels} for side, levels in depth.items()}
     now = ex.store.clock()
     idle = cursor.book == book
-    if idle and now - cursor.last_sent < 60000:
+    if idle and not cursor.repeat(channel, now):
         return []
     update = channel == 'books' and bool(cursor.book)
     seq = cursor.sequence if idle else ex.store.book_sequence(arg['instId'])
@@ -144,7 +173,13 @@ def business_channel(name: str) -> bool:
 
 def _candles(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
     prefix, _, bar = arg['channel'].partition('candle')
-    path = MARKET + 'history-' + prefix + 'candles'
+    # Business channels have their own periods. Reuse the bar calculation,
+    # keeping the REST history request rules out of the subscription.
+    symbol = arg['instId']
+    if prefix:
+        if bar == '1s':
+            raise ExchangeError('60018', 'Unsupported reference candle')
+        ex.swap_status(symbol + '-SWAP' if prefix == 'index-' else symbol)
     batch = 100 if prefix else 300
     params = {
         'instId': arg['instId'],
@@ -153,7 +188,11 @@ def _candles(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Fr
     }
     frames: list[Frame] = []
     while True:
-        page = public_data(ex, path, params)
+        page = (
+            reference_candles(ex, symbol, params, history=True)
+            if prefix
+            else trade_candles(ex, symbol, params, ex.store.clock(), history=True)
+        )
         for bar in page:
             assert isinstance(bar, list)
             if cursor.candle and (int(bar[0]) < int(cursor.candle[0]) or bar == cursor.candle):
@@ -199,7 +238,7 @@ def _snapshot(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[F
         {k: v for k, v in row.items() if k != 'ts'} for row in rows if isinstance(row, dict)
     ]
     digest = sha256(json.dumps(comparable, sort_keys=True).encode()).digest()
-    if digest == cursor.digest:
+    if digest == cursor.digest and not cursor.repeat(channel, ex.store.clock()):
         return []
     cursor.digest = digest
     return [{'arg': arg.copy(), 'data': rows}]
