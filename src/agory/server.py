@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -94,12 +94,14 @@ def health() -> dict[str, str]:
 
 
 def public(request: Request) -> JSONResponse:
-    ex: Exchange = request.app.state.exchange
+    ex: Exchange = request.app.state.market_reader
     with ex.store.transaction():
         if len(request.query_params.multi_items()) != len(request.query_params):
             raise ExchangeError('51000', 'Duplicate query parameter')
         ip = request.client.host if request.client else ''
-        request.app.state.limits.admit(ex, 'GET ' + request.url.path, ip, request.query_params)
+        request.app.state.market_limits.admit(
+            ex, 'GET ' + request.url.path, ip, request.query_params
+        )
         data = public_data(ex, request.url.path, request.query_params)
     return response(data)
 
@@ -113,10 +115,24 @@ class AgoryAPI(FastAPI):
         return doc
 
 
+def _reader(ex: Exchange, readers: ExitStack) -> Exchange:
+    """Each file-backed reader owns its connection, lock and market caches."""
+    db = ex.store.db
+    path = db.execute('PRAGMA database_list').fetchone()[2]
+    if not path or db.execute('PRAGMA journal_mode').fetchone()[0] != 'wal':
+        return ex
+
+    # Follow replacements of the simulation clock after startup.
+    def clock() -> int:
+        return ex.store.clock()
+
+    return readers.enter_context(Exchange(path, clock=clock, _read_only=True))
+
+
 def create_app(path: str | Path = ':memory:') -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
-        with Exchange.open(path) as ex, CommandWriter() as writer:
+        with Exchange.open(path) as ex, ExitStack() as readers, CommandWriter() as writer:
             if not ex.store.records(Instrument):
                 ex.add_spot('BTC-USDT')
             spot = ex.store.get(Instrument, 'BTC-USDT')
@@ -126,6 +142,15 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             application.state.identity = Identity(ex)
             application.state.login_times = deque()
             application.state.limits = Limits()
+            application.state.market_reader = _reader(ex, readers)
+            application.state.account_reader = _reader(ex, readers)
+
+            # Public HTTP quotas are by IP. REST and WS trading continue
+            # to share the original admission windows on the writer.
+            def admission_clock() -> int:
+                return application.state.limits.clock()
+
+            application.state.market_limits = Limits(clock=admission_clock)
             driver = RiskDriver(ex)
             application.state.writer = writer
             await writer.submit(driver.step)

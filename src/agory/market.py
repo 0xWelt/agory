@@ -1,6 +1,7 @@
 """OKX public snapshots derived solely from the local exchange journal."""
 
-from typing import TYPE_CHECKING
+from itertools import islice
+from typing import TYPE_CHECKING, NamedTuple
 from zlib import crc32
 
 from agory.bars import DAY, interval, number, recent_start
@@ -130,6 +131,26 @@ def _ticker(ex: Exchange, symbol: str, now: int) -> dict[str, object]:
         return view.read(ex, symbol, inst_type(symbol), now)
 
 
+class RecentTrades(NamedTuple):
+    sequence: int
+    limit: int
+    rows: tuple[Trade, ...]
+
+
+def _recent(ex: Exchange, symbol: str, limit: int) -> tuple[Trade, ...]:
+    # At most one immutable page per instrument. History has time-dependent
+    # cutoffs and cursors, so only the uncursored recent endpoint uses it.
+    with ex.store.transaction():
+        seq = ex.store.sample_sequence(Trade, symbol)
+        page = ex.recent.get(symbol)
+        if not ex.store.writing and page and page.sequence == seq and page.limit >= limit:
+            return page.rows[:limit]
+        rows = tuple(islice(ex.store.samples(Trade, symbol), limit))
+        if not ex.store.writing:
+            ex.recent[symbol] = RecentTrades(seq, limit, rows)
+        return rows
+
+
 def _trades(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -> list[Row]:
     limit = number(p, 'limit', 100, 100 if history else 500)
     mode = p.get('type', '1') if history else '1'
@@ -138,11 +159,12 @@ def _trades(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -
     after = number(p, 'after', 10**21)
     before = number(p, 'before', -1)
     rows: list[Row] = []
-    trades = (
-        ex.store.samples(Trade, symbol, after=after, before=before)
-        if history and mode == '1'
-        else ex.store.samples(Trade, symbol)
-    )
+    if not history:
+        trades = _recent(ex, symbol, limit)
+    elif mode == '1':
+        trades = ex.store.samples(Trade, symbol, after=after, before=before)
+    else:
+        trades = ex.store.samples(Trade, symbol)
     first = months_ago(ex.store.clock()) if history else 0
     for t in trades:
         if t.time < first:

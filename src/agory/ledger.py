@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from agory.market import RecentTrades
+
 ISSUER = '@issuer'
 FEES = '@fees'
 CLEARING = '@clearing'
@@ -27,8 +29,15 @@ def asset_code(code: str) -> str:
 
 
 class Ledger:
-    def __init__(self, path: str | Path = ':memory:', *, clock: Callable[[], int] = milliseconds):
-        self.store = Journal(path, clock)
+    def __init__(
+        self,
+        path: str | Path = ':memory:',
+        *,
+        clock: Callable[[], int] = milliseconds,
+        _read_only: bool = False,
+    ):
+        self.store = Journal(path, clock, read_only=_read_only)
+        self.recent: dict[str, RecentTrades] = {}
         self.depths: defaultdict[tuple[str, int], DepthView] = defaultdict(DepthView)
         self.tickers: defaultdict[str, Ticker] = defaultdict(Ticker)
         self.indices: defaultdict[str, Day] = defaultdict(Day)
