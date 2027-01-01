@@ -5,7 +5,7 @@ import pytest
 
 from agory import Exchange
 from agory.ledger import ISSUER
-from agory.models import ExchangeError, Movement, fixed, fmt, multiply
+from agory.models import UNIT, ExchangeError, Movement, fixed, fmt, multiply
 
 
 if TYPE_CHECKING:
@@ -18,6 +18,23 @@ if TYPE_CHECKING:
 def test_invalid_value(value: str) -> None:
     with pytest.raises(ExchangeError):
         fixed(value)
+
+
+@pytest.mark.parametrize(
+    ('value', 'text'),
+    [
+        (0, '0'),
+        (10 * UNIT, '10'),
+        (-10 * UNIT, '-10'),
+        (-1, '-0.00000001'),
+        (UNIT - 1, '0.99999999'),
+        (UNIT + 10, '1.0000001'),
+        (10**40 * UNIT, '1' + '0' * 40),
+        (-(10**40 * UNIT + 1), '-1' + '0' * 40 + '.00000001'),
+    ],
+)
+def test_exact_whole_and_fractional_text(value: int, text: str) -> None:
+    assert fmt(value) == text
 
 
 def test_precision_and_instruments() -> None:

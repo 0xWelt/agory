@@ -29,8 +29,10 @@ def fixed(value: str, *, zero: bool = False) -> int:
 
 def fmt(value: int) -> str:
     whole, fraction = divmod(abs(value), UNIT)
+    if not fraction:
+        return str(-whole if value < 0 else whole)
     sign = '-' if value < 0 else ''
-    return f'{sign}{whole}.{fraction:08d}'.rstrip('0').rstrip('.')
+    return f'{sign}{whole}.{fraction:08d}'.rstrip('0')
 
 
 def multiply(price: int, size: int) -> int:
