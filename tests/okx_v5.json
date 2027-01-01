@@ -468,13 +468,13 @@
       "params": "!instIdCode:integer !tdMode ccy clOrdId tag !side posSide !ordType !sz px speedBump outcome pxUsd pxVol reduceOnly:boolean tgtCcy banAmend:boolean pxAmendType tradeQuoteCcy slippagePct rpiTakerAccess:boolean rpiPxRound:boolean stpMode",
       "data": "ordId clOrdId tag ts sCode sMsg subCode"
     },
-    "/ws/v5/private op amend-batch-orders": {
+    "/ws/v5/private op batch-amend-orders": {
       "id": "W25",
       "reference": "order-book-trading-trade-ws-amend-multiple-orders",
       "params": "!instIdCode:integer cxlOnFail:boolean ordId clOrdId reqId newSz newPx speedBump newPxUsd newPxVol pxAmendType rpiTakerAccess:boolean rpiPxRound:boolean",
       "data": "ordId clOrdId ts reqId sCode sMsg subCode"
     },
-    "/ws/v5/private op cancel-batch-orders": {
+    "/ws/v5/private op batch-cancel-orders": {
       "id": "W26",
       "reference": "order-book-trading-trade-ws-cancel-multiple-orders",
       "params": "!instIdCode:integer ordId clOrdId",

@@ -93,16 +93,21 @@ def test_ws_actions() -> None:
         code = next(row['instIdCode'] for row in instruments if row['instId'] == SPOT)
         assert type(code) is int
         seen = set()
-        for suffix in ('order', 'batch-orders'):
+        # Literal operation names from the WS request tables. In particular the
+        # batch amend and cancel names do not follow their REST route suffixes.
+        for actions in (
+            ('order', 'amend-order', 'cancel-order'),
+            ('batch-orders', 'batch-amend-orders', 'batch-cancel-orders'),
+        ):
             oid = ''
-            for op in (suffix, 'amend-' + suffix, 'cancel-' + suffix):
+            for op in actions:
                 case = WS[path + ' op ' + op]
                 arg = {'instIdCode': code}
                 if not oid:
                     arg.update(tdMode='cash', ordType='limit', side='sell', px='110', sz='1')
                 else:
                     arg['ordId'] = oid
-                    if op.startswith('amend'):
+                    if 'amend' in op:
                         arg['newPx'] = '111'
                 assert required(case['params']) <= arg.keys() <= fields(case['params']).keys()
                 ws.send_json({'id': case['id'], 'op': op, 'args': [arg]})

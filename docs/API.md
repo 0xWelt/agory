@@ -160,6 +160,8 @@ Use `instType` instead of `instId` for `instruments` and `liquidation-orders`. P
 {"id":"request1","op":"order","args":[{"instIdCode":123456,"tdMode":"isolated","posSide":"net","side":"buy","ordType":"limit","sz":"1","px":"100"}]}
 ```
 
+WS order operations are `order`, `amend-order`, `cancel-order`, `batch-orders`, [`batch-amend-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-amend-multiple-orders) and [`batch-cancel-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-cancel-multiple-orders). The corresponding REST batch paths end in `amend-batch-orders` and `cancel-batch-orders`. Use a distinct alphanumeric request `id` of up to 32 characters. A malformed argument list returns an order reply with code `60013` and empty `data`.
+
 Replace the example number 123456 with the integer from `GET /api/v5/public/instruments?instType=SWAP`. The WS [placement](https://www.okx.com/docs-v5/log_en/#2026-03-26) and [amendment and cancellation](https://www.okx.com/docs-v5/log_en/#2026-04-07-deprecate-instid-request-parameter-in-ws-order-operation-channels) changes apply to both single and batch requests. REST order details show the last execution. The private orders channel reports execution fields for the current update only.
 
 Private operation IDs correlate responses. After an interrupted instruction, reconcile via REST before retrying. Reconnect, authenticate again and resubscribe. Account and position subscriptions provide an initial snapshot. Order and trade events start at subscription time. Closing a leg publishes zero size for its old ID.
