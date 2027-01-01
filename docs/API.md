@@ -160,6 +160,8 @@ Use `instType` instead of `instId` for `instruments` and `liquidation-orders`. P
 {"id":"request1","op":"order","args":[{"instIdCode":123456,"tdMode":"isolated","posSide":"net","side":"buy","ordType":"limit","sz":"1","px":"100"}]}
 ```
 
+The [`balance_and_position` channel](https://www.okx.com/docs-v5/en/#trading-account-websocket-balance-and-position-channel) starts with nonzero cash and open positions. Subsequent events reflect committed transfers, executions, liquidations, funding, margin adjustments or leverage changes. Cash entries contain only `ccy`, `cashBal` and `uTime`. Order holds and changes in unrealized PnL alone do not create cash events. Use `account` and `positions` for risk and available collateral.
+
 The private [`fills` channel](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-fills-channel) requires VIP4 or higher. Agory simulates Lv1 accounts. A subscription to `fills` receives error `64003`. Use `orders` and reconcile its execution IDs with REST `GET /api/v5/trade/fills`. Both `orders` and `positions` require `instType`. Subscribe to `orders` before trading. No initial order history is pushed.
 
 WS order operations are `order`, `amend-order`, `cancel-order`, `batch-orders`, [`batch-amend-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-amend-multiple-orders) and [`batch-cancel-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-cancel-multiple-orders). The corresponding REST batch paths end in `amend-batch-orders` and `cancel-batch-orders`. Use a distinct alphanumeric request `id` of up to 32 characters. A malformed argument list returns an order reply with code `60013` and empty `data`.

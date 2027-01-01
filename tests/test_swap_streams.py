@@ -101,7 +101,7 @@ def test_time_driven_updates_without_trades_and_account_isolation():
         spot(ex, '90')
         assert viewer.read(ex, 'a')[0]['data'][0]['upl'] == '-5'
         assert balances.read(ex, 'a')[0]['data'][0]['details'][0]['availBal'] == '9895'
-        assert combined.read(ex, 'a')[0]['data'][0]['posData'][0]['upl'] == '-5'
+        assert combined.read(ex, 'a') == []
         for channel in quotes:
             channel.read(ex, '')
         clock.time += MAX_AGE + 1
@@ -132,7 +132,9 @@ def test_rapid_net_reversal_reuses_position_id_and_preserves_close_history():
         assert opened['pos'] == '-1'
         delta = combined.read(ex, 'a')[0]['data'][0]
         assert delta['trades'] == [{'instId': SYM, 'tradeId': ex.trades(SYM)[0].id}]
-        assert delta['posData'] == [opened]
+        assert delta['posData'][0]['pos'] == '-1'
+        assert delta['posData'][0]['posId'] == opened['posId']
+        assert 'upl' not in delta['posData'][0]
 
 
 def test_public_liquidation_has_no_owner_or_private_order_id():
