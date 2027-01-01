@@ -214,9 +214,9 @@ def create_account(auth: Auth, body: Credentials) -> JSONResponse:
 
 
 @admin.post('/credit')
-def fund(auth: Auth, body: Credit) -> JSONResponse:
-    receipt = auth.ex.credit(
-        body.user, body.ccy, body.amount, command_id='deposit:' + body.command_id
+async def fund(request: Request, auth: Auth, body: Credit) -> JSONResponse:
+    receipt = await request.app.state.writer.submit(
+        auth.ex.credit, body.user, body.ccy, body.amount, command_id='deposit:' + body.command_id
     )
     return success({'seqId': receipt.last_seq})
 
@@ -248,9 +248,10 @@ def instruments(auth: Auth) -> JSONResponse:
 
 
 @admin.post('/instruments')
-def add_instrument(auth: Auth, body: Listing) -> JSONResponse:
+async def add_instrument(request: Request, auth: Auth, body: Listing) -> JSONResponse:
     create = auth.ex.add_swap if body.inst_type == 'SWAP' else auth.ex.add_spot
-    market = create(
+    market = await request.app.state.writer.submit(
+        create,
         body.inst_id,
         tick_size=body.tick_sz,
         lot_size=body.lot_sz,
@@ -262,8 +263,11 @@ def add_instrument(auth: Auth, body: Listing) -> JSONResponse:
 
 
 @admin.post('/instruments/status')
-def instrument_status(auth: Auth, body: ListingStatus) -> JSONResponse:
-    return success(_listing(auth.ex.set_market_enabled(body.inst_id, enabled=body.enabled)))
+async def instrument_status(request: Request, auth: Auth, body: ListingStatus) -> JSONResponse:
+    market = await request.app.state.writer.submit(
+        auth.ex.set_market_enabled, body.inst_id, enabled=body.enabled
+    )
+    return success(_listing(market))
 
 
 router.include_router(admin)

@@ -20,6 +20,7 @@ from agory.models import Instrument
 from agory.risk import RiskDriver
 from agory.sessions import router
 from agory.trading import PRIVATE_GET, PRIVATE_POST
+from agory.writer import CommandWriter
 
 
 if TYPE_CHECKING:
@@ -115,7 +116,7 @@ class AgoryAPI(FastAPI):
 def create_app(path: str | Path = ':memory:') -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
-        with Exchange.open(path) as ex:
+        with Exchange.open(path) as ex, CommandWriter() as writer:
             if not ex.store.records(Instrument):
                 ex.add_spot('BTC-USDT')
             spot = ex.store.get(Instrument, 'BTC-USDT')
@@ -126,10 +127,11 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             application.state.login_times = deque()
             application.state.limits = Limits()
             driver = RiskDriver(ex)
-            await asyncio.to_thread(driver.step)
+            application.state.writer = writer
+            await writer.submit(driver.step)
             stop = asyncio.Event()
             async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(driver.run(stop))
+                tasks.create_task(driver.run(stop, writer))
                 try:
                     yield
                 finally:

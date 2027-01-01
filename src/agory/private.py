@@ -108,6 +108,8 @@ async def private(request: Request) -> JSONResponse:
         if len(raw) + len(chunk) > MAX_BODY:
             raise ExchangeError('51000', 'Request is too large')
         raw.extend(chunk)
+    if request.method == 'POST':
+        return await request.app.state.writer.submit(execute_http, request, bytes(raw))
     return await run_in_threadpool(execute_http, request, bytes(raw))
 
 

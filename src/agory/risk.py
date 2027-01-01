@@ -11,6 +11,7 @@ from agory.swap_prices import MAX_AGE, Premium
 
 if TYPE_CHECKING:
     from agory.exchange import Exchange
+    from agory.writer import CommandWriter
 
 
 class RiskDriver:
@@ -34,10 +35,10 @@ class RiskDriver:
             )
             self.due = min(due, default=now + MAX_AGE)
 
-    async def run(self, stop: asyncio.Event) -> None:
+    async def run(self, stop: asyncio.Event, writer: CommandWriter) -> None:
         while not stop.is_set():
             try:
-                await asyncio.to_thread(self.step)
+                await writer.submit(self.step)
             except ExchangeError:
                 logging.getLogger(__name__).exception('Risk calculation rolled back')
             try:
