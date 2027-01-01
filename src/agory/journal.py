@@ -7,13 +7,12 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agory import rollups
 from agory.book import Order, OrderBook
-from agory.codec import decoder
+from agory.codec import decoder, encode_record
 from agory.models import ExchangeError, Receipt, Trade
 from agory.swap_prices import PricePoint
 
@@ -267,12 +266,12 @@ class Journal:
     def put(
         self, key: str, record: object, *, owner: str = '', symbol: str = '', active: bool = True
     ) -> None:
-        if not self.db.in_transaction or not is_dataclass(record) or isinstance(record, type):
+        if not self.db.in_transaction:
             raise RuntimeError('Expected a record within a transaction')
         fields = (type(record).__name__, key, owner, symbol, int(active))
         seq = self.db.execute(
             'INSERT INTO events(kind,key,owner,symbol,active,payload) VALUES(?,?,?,?,?,?)',
-            (*fields, json.dumps(asdict(record), separators=(',', ':'))),
+            (*fields, encode_record(record)),
         ).lastrowid
         self.db.execute('INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?)', (*fields, seq))
         # A savepoint rollback can reuse an earlier sequence number.
