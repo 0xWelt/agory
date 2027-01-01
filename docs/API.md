@@ -144,7 +144,7 @@ Use the same host as REST. Send JSON text frames and the literal text `ping` for
 | --- | --- |
 | `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
 | `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all` |
-| `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `orders`, `fills`, and the single and batch order placement, amendment and cancellation operations |
+| `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `orders`, and the single and batch order placement, amendment and cancellation operations |
 
 ```json
 {"op":"subscribe","args":[{"channel":"books","instId":"BTC-USDT-SWAP"},{"channel":"index-tickers","instId":"BTC-USDT"},{"channel":"mark-price","instId":"BTC-USDT-SWAP"}]}
@@ -159,6 +159,8 @@ Use `instType` instead of `instId` for `instruments` and `liquidation-orders`. P
 ```json
 {"id":"request1","op":"order","args":[{"instIdCode":123456,"tdMode":"isolated","posSide":"net","side":"buy","ordType":"limit","sz":"1","px":"100"}]}
 ```
+
+The private [`fills` channel](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-fills-channel) requires VIP4 or higher. Agory simulates Lv1 accounts. A subscription to `fills` receives error `64003`. Use `orders` and reconcile its execution IDs with REST `GET /api/v5/trade/fills`. Both `orders` and `positions` require `instType`. Subscribe to `orders` before trading. No initial order history is pushed.
 
 WS order operations are `order`, `amend-order`, `cancel-order`, `batch-orders`, [`batch-amend-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-amend-multiple-orders) and [`batch-cancel-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-cancel-multiple-orders). The corresponding REST batch paths end in `amend-batch-orders` and `cancel-batch-orders`. Use a distinct alphanumeric request `id` of up to 32 characters. A malformed argument list returns an order reply with code `60013` and empty `data`.
 

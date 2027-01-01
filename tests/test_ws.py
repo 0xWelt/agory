@@ -170,11 +170,8 @@ def test_market_sweep_has_one_terminal_event_and_two_fills() -> None:
             ex.place_order('a', 'BTC-USDT', side='sell', price=price, size='1')
         key = app.state.identity.new_key('b', 'test', trade=True)
         login(ws, key, ex.store.clock())
-        ws.send_json(
-            {'op': 'subscribe', 'args': [ORDERS, {'channel': 'fills', 'instType': 'SPOT'}]}
-        )
-        for _ in range(2):
-            assert ws.receive_json()['event'] == 'subscribe'
+        ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
+        assert ws.receive_json()['event'] == 'subscribe'
         ws.send_json(
             {
                 'op': 'order',
@@ -191,9 +188,11 @@ def test_market_sweep_has_one_terminal_event_and_two_fills() -> None:
             }
         )
         assert ws.receive_json()['code'] == '0'
-        rows = [ws.receive_json()['data'][0] for _ in range(5)]
-        assert [r.get('state') for r in rows] == ['live', 'partially_filled', 'filled', None, None]
-        assert [r['tradeId'] for r in rows[1:3]] == [r['tradeId'] for r in rows[3:]]
+        rows = [ws.receive_json()['data'][0] for _ in range(3)]
+        assert [r['state'] for r in rows] == ['live', 'partially_filled', 'filled']
+        path = '/api/v5/trade/fills?instType=SPOT'
+        fills = web.get(path, headers=signed(key, 'GET', path)).json()['data']
+        assert [r['tradeId'] for r in rows[1:]] == [r['tradeId'] for r in reversed(fills)]
         assert ex.balance('b', 'USDT').frozen == 0
 
 
