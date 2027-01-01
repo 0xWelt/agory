@@ -15,4 +15,6 @@ Run `uv run --frozen python -m benchmarks.market --trades 3000 --readers 20 --ro
 
 Use `uv run --frozen python -m benchmarks.history` for writes with an attached swap, the first ticker after reopening, and trade, index and mark price candles. The write distribution covers the final 500 fills at most. The first ticker is one observation per database.
 
+Use `uv run --frozen python -m benchmarks.orders` for lookups by order ID and client ID, 50 levels of depth, and non-crossing place/cancel pairs. The maker starts with 1,000 uniquely tagged asks across 100 prices. Each measured round restores that book and adds two canceled orders to history.
+
 Report vulnerabilities [privately](SECURITY.md).
