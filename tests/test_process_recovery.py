@@ -11,6 +11,7 @@ import pytest
 from agory import Exchange, fmt
 
 from tests.test_swap import SPOT
+from tests.test_ticker import ticker
 
 
 if TYPE_CHECKING:
@@ -61,12 +62,14 @@ def test_crash_boundary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, mid_
     assert process.exitcode == (71 if mid_fill else 72)
     with Exchange.open(path) as ex:
         assert ex.store.db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+        assert ticker(ex)['vol24h'] == ('0' if mid_fill else '4')
         ex.store.rebuild()
         assert (ex.store.sequence == before) is mid_fill
         assert len(ex.trades(SPOT)) == int(not mid_fill)
         assert fmt(ex.balance('A', 'BTC').frozen) == ('10' if mid_fill else '6')
         result = _buy(ex)
         assert result == _buy(ex)
+        assert ticker(ex)['vol24h'] == '4'
         assert len(ex.trades(SPOT)) == len(ex.fills('A')) == len(ex.fills('B')) == 1
         assert fmt(ex.balance('B', 'USDT').available) == '600'
         assert fmt(ex.balance('A', 'USDT').available) == '400'

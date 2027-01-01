@@ -70,7 +70,7 @@ class Exchange(swap.SwapLedger):
         return depth(self.orders(symbol=symbol), limit)
 
     def trades(self, symbol: str, *, limit: int = 100, before: int | None = None) -> list[Trade]:
-        return self.store.records(Trade, symbol=symbol, limit=limit, before=before)
+        return self.store.records(Trade, symbol=symbol, active=True, limit=limit, before=before)
 
     def fills(
         self, owner: str, symbol: str | None = None, *, limit: int = 100, before: int | None = None

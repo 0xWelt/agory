@@ -1,14 +1,16 @@
 """Market views for linear swaps, derived from accepted local price samples."""
 
 from collections import deque
-from itertools import groupby, islice, takewhile
+from itertools import islice, takewhile
 from typing import TYPE_CHECKING
 
-from agory.bars import DAY, OFFSET, interval, number, recent_start
+from agory.bars import DAY, interval, number, recent_start
 from agory.history import months_ago, nearest_newer
 from agory.models import ExchangeError, Instrument, fmt
+from agory.rollups import candles
 from agory.swap import INTERVAL, Funding, Position
 from agory.swap_prices import MAX_RATE, PricePoint
+from agory.ticker import Day
 
 
 if TYPE_CHECKING:
@@ -33,23 +35,16 @@ SWAP_PATHS = (
 
 
 def _index(ex: Exchange, symbol: str) -> dict[str, object]:
-    status = ex.swap_status(symbol + '-SWAP')
-    now = ex.store.clock()
-    points = list(takewhile(lambda p: p.time >= now - DAY, ex.store.samples(PricePoint, symbol)))
-
-    def opening(start: int) -> str:
-        return next((fmt(p.price) for p in reversed(points) if p.time >= start), '')
-
-    return {
-        'instId': symbol,
-        'idxPx': fmt(status.index_price) if status.valid else '',
-        'high24h': fmt(max(p.price for p in points)) if points else '',
-        'low24h': fmt(min(p.price for p in points)) if points else '',
-        'open24h': opening(now - DAY),
-        'sodUtc0': opening(now - now % DAY),
-        'sodUtc8': opening(now - (now + OFFSET) % DAY),
-        'ts': str(status.time),
-    }
+    with ex.store.transaction():
+        status = ex.swap_status(symbol + '-SWAP')
+        view = Day() if ex.store.writing else ex.indices[symbol]
+        stats = view.read(ex.store, PricePoint, symbol, ex.store.clock())
+        return {
+            'instId': symbol,
+            'idxPx': fmt(status.index_price) if status.valid else '',
+            **stats,
+            'ts': str(status.time),
+        }
 
 
 def _reference(ex: Exchange, symbol: str, name: str) -> dict[str, object]:
@@ -126,22 +121,16 @@ def reference_candles(
     before = number(p, 'before', -DAY * 100)
     after = number(p, 'after', 10**21)
     rows: list[Row] = []
-    points = ex.store.samples(PricePoint, symbol)
     if not history:
         before = max(before, recent_start(now, bar) - 1)
-    for (start, end), group in groupby(points, lambda point: interval(point.time, bar)):
-        if start <= before:
-            break
-        if start >= after:
-            continue
-        prices = [x.price for x in group]
+    for start, end, candle in candles(ex.store, PricePoint, symbol, bar, before, after):
         rows.append(
             [
                 str(start),
-                fmt(prices[-1]),
-                fmt(max(prices)),
-                fmt(min(prices)),
-                fmt(prices[0]),
+                fmt(candle.opening),
+                fmt(candle.high),
+                fmt(candle.low),
+                fmt(candle.close),
                 '1' if end <= now else '0',
             ]
         )

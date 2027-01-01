@@ -9,7 +9,9 @@ from contextlib import contextmanager
 from dataclasses import asdict, is_dataclass
 from typing import TYPE_CHECKING, Any
 
-from agory.models import ExchangeError, Receipt
+from agory import rollups
+from agory.models import ExchangeError, Receipt, Trade
+from agory.swap_prices import PricePoint
 
 
 if TYPE_CHECKING:
@@ -27,9 +29,12 @@ CREATE TABLE IF NOT EXISTS latest(
     active INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(kind,key)
 );
 CREATE INDEX IF NOT EXISTS listings ON events(key,seq) WHERE kind='Instrument';
-CREATE INDEX IF NOT EXISTS by_owner ON latest(kind,owner,seq);
+CREATE INDEX IF NOT EXISTS account_seq ON latest(kind,owner,seq) WHERE owner<>'';
+DROP INDEX IF EXISTS by_owner;
 CREATE INDEX IF NOT EXISTS by_market ON latest(kind,symbol,active,seq);
-CREATE INDEX IF NOT EXISTS owner_page ON latest(kind,owner,active,CAST(key AS INTEGER));
+CREATE INDEX IF NOT EXISTS account_page ON latest(kind,owner,active,CAST(key AS INTEGER))
+    WHERE owner<>'';
+DROP INDEX IF EXISTS owner_page;
 CREATE INDEX IF NOT EXISTS fill_order ON events(owner,json_extract(payload,'$.order_id'),seq) WHERE kind='Fill';
 CREATE INDEX IF NOT EXISTS trade_link ON events(kind,owner,json_extract(payload,'$.trade_id'),seq) WHERE kind IN ('Fill','PositionClose');
 CREATE TABLE IF NOT EXISTS receipts(
@@ -59,8 +64,11 @@ class Journal:
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=FULL')
-        self.db.executescript(_SCHEMA)
+        self.db.executescript(_SCHEMA + rollups.SCHEMA)
         self.db.row_factory = sqlite3.Row
+        if rollups.missing(self.db):
+            with self.transaction(write=True):
+                rollups.replay(self.db)
 
     @contextmanager
     def transaction(self, *, write: bool = False) -> Generator[None]:
@@ -89,12 +97,12 @@ class Journal:
         with self.lock:
             return self.db.execute('SELECT coalesce(max(seq), 0) FROM events').fetchone()[0]
 
-    def trade_sequence(self, symbol: str) -> int:
-        """Last immutable trade in this read snapshot, using the by_market index."""
+    def sample_sequence(self, model: type[rollups.Sample], symbol: str) -> int:
+        """Last immutable sample in this read snapshot, using the by_market index."""
         with self.lock:
             return self.db.execute(
-                "SELECT coalesce(max(seq), 0) FROM latest WHERE kind='Trade' AND symbol=? AND active=1",
-                (symbol,),
+                'SELECT coalesce(max(seq), 0) FROM latest WHERE kind=? AND symbol=? AND active=1',
+                (model.__name__, symbol),
             ).fetchone()[0]
 
     def book_sequence(self, symbol: str) -> int:
@@ -175,6 +183,9 @@ class Journal:
             (*fields, json.dumps(asdict(record), separators=(',', ':'))),
         ).lastrowid
         self.db.execute('INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?)', (*fields, seq))
+        if isinstance(record, (Trade, PricePoint)):
+            assert seq is not None
+            rollups.append(self.db, seq, symbol, record)
 
     def get[T](self, model: type[T], key: str) -> T | None:
         with self.lock:
@@ -199,6 +210,8 @@ class Journal:
         args: list[Any] = [model.__name__, since]
         if owner is not None:
             sql += ' AND l.owner=?'
+            if owner:
+                sql += " AND l.owner<>''"
             args.append(owner)
         if symbol is not None:
             sql += ' AND l.symbol=?'
@@ -231,6 +244,9 @@ class Journal:
         sql = """SELECT l.key,e.payload FROM latest l JOIN events e USING(seq)
             WHERE l.kind=? AND l.owner=? AND l.active=?
             AND CAST(l.key AS INTEGER)<? AND CAST(l.key AS INTEGER)>?"""
+        # Public samples have no owner and never need the account paging index.
+        if owner:
+            sql += " AND l.owner<>''"
         args: list[Any] = [model.__name__, owner, int(active)]
         if symbol is not None:
             sql += ' AND l.symbol=?'
@@ -258,7 +274,7 @@ class Journal:
             FROM latest l JOIN events f ON f.seq=l.seq
             JOIN latest o ON o.kind='Order' AND o.key=json_extract(f.payload, '$.order_id')
             JOIN events e ON e.seq=o.seq
-            WHERE l.kind='Fill' AND l.owner=? AND l.symbol=? AND l.seq<=?
+            WHERE l.kind='Fill' AND l.owner<>'' AND l.owner=? AND l.symbol=? AND l.seq<=?
             AND json_extract(e.payload, '$.mode')=? AND json_extract(e.payload, '$.pos_side')=?
             ORDER BY l.seq DESC LIMIT 1"""
         with self.lock:
@@ -302,6 +318,8 @@ class Journal:
     def rebuild(self) -> None:
         """Recreate the query index without running business logic again."""
         with self.transaction(write=True):
+            self.db.execute('DELETE FROM minutes')
+            rollups.replay(self.db)
             self.db.execute('DELETE FROM latest')
             self.db.execute(
                 'INSERT OR REPLACE INTO latest SELECT kind,key,owner,symbol,active,seq FROM events ORDER BY seq'

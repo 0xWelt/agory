@@ -67,7 +67,7 @@ def _snapshot(ex: Exchange, owner: str, now: int) -> list[Frame]:
     if pending:
         rows = ex.store.db.execute(
             """SELECT e.payload FROM latest l JOIN events e USING(seq)
-            WHERE l.kind='Bill' AND l.owner=? ORDER BY l.seq DESC""",
+            WHERE l.kind='Bill' AND l.owner<>'' AND l.owner=? ORDER BY l.seq DESC""",
             (owner,),
         )
         for row in rows:

@@ -97,7 +97,7 @@ class Portfolio:
             and self.seen != seq
             and ex.store.db.execute(
                 """SELECT 1 FROM latest WHERE kind IN ('Balance','Position')
-            AND owner=? AND seq>? LIMIT 1""",
+            AND owner<>'' AND owner=? AND seq>? LIMIT 1""",
                 (owner, self.seen),
             ).fetchone()
             is not None
