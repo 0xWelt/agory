@@ -27,7 +27,7 @@ test('REST signs exact encoded bytes without management cookies', async () => {
     expect(headers.get('OK-ACCESS-KEY')).toBe(demo.apiKey);
     expect(headers.get('OK-ACCESS-PASSPHRASE')).toBe(demo.passphrase);
     expect(headers.get('OK-ACCESS-SIGN')).toBe(
-      proof(ts + options.method + path + (options.body ?? '')),
+      proof(ts + options.method + path + (typeof options.body === 'string' ? options.body : '')),
     );
     expect(options.credentials).toBe('omit');
     expect(options.redirect).toBe('error');

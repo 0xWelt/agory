@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { closeRequest, reconcileClose, type CloseRequest } from './close';
 import { api, message, number, useSnapshot, type Row } from './market';
 import { aligned, direction, kinds, positive, size, swapOrder } from './orders';
 import type { Props } from './Trading';
@@ -19,15 +20,7 @@ function useCommand(refresh: () => void) {
     report('');
     try {
       const [row] = await api(path, body);
-      if (path === 'trade/close-position' && row?.state === 'canceled') {
-        report(
-          +row.accFillSz > 0
-            ? '已平 ' + row.accFillSz + ' 张，剩余仓位缺少对手单'
-            : '未成交，盘口暂无可用对手单',
-        );
-      } else {
-        report(success + (row?.ordId ? ' · ' + row.ordId : ''));
-      }
+      report(success + (row?.ordId ? ' · ' + row.ordId : ''));
       done?.();
     } catch (e) {
       report(message(e));
@@ -352,18 +345,27 @@ export function SwapTicket({
   );
 }
 
-function PositionActions({ row: r, refresh }: { row: Row; refresh: () => void }) {
+function PositionActions({
+  row: r,
+  refresh,
+  close,
+  closing,
+}: {
+  row: Row;
+  refresh: () => void;
+  close: (row: Row) => void;
+  closing: boolean;
+}) {
   const [amount, set] = useState(''),
     [edit, toggle] = useState(false);
   const { run, busy, notice } = useCommand(refresh);
   const { instId, mgnMode, posSide } = r;
   return (
-    <fieldset disabled={busy}>
+    <fieldset disabled={busy || closing}>
       {mgnMode === 'isolated' && <button onClick={() => toggle(!edit)}>调整保证金</button>}
       <button
         onClick={() => {
-          if (window.confirm('确认按市价平掉该仓位？'))
-            void run('trade/close-position', { instId, mgnMode, posSide }, '平仓已提交');
+          if (window.confirm('确认按市价平掉该仓位？')) close(r);
         }}
       >
         市价全平
@@ -414,6 +416,23 @@ export function Positions({
   refresh: () => void;
 }) {
   const [history, select] = useState(false);
+  const [pending, track] = useState<CloseRequest>();
+  const [checking, setChecking] = useState(false);
+  const [notice, report] = useState('');
+  async function verify(request: CloseRequest, submit: boolean) {
+    if (checking || (submit && pending)) return;
+    setChecking(true);
+    track(request);
+    report('正在核对平仓结果…');
+    try {
+      const result = await reconcileClose(request, submit);
+      report(result.notice);
+      if (result.final) track(undefined);
+    } finally {
+      setChecking(false);
+      refresh();
+    }
+  }
   const past = useSnapshot<Row>(
     history ? 'account/positions-history?instType=SWAP&instId=' + encodeURIComponent(id) : '',
     epoch,
@@ -453,6 +472,14 @@ export function Positions({
           </button>
         ))}
       </nav>
+      {notice && (
+        <div role="status">
+          {notice}
+          {pending && !checking && (
+            <button onClick={() => void verify(pending, false)}>核对平仓结果</button>
+          )}
+        </div>
+      )}
       <div className="scroll">
         <table>
           <thead>
@@ -493,7 +520,12 @@ export function Positions({
                       <td>{percent(r.mgnRatio || r.mmrRatio)}</td>
                       <td>{r.liqPx || '—'}</td>
                       <td>
-                        <PositionActions row={r} refresh={refresh} />
+                        <PositionActions
+                          row={r}
+                          refresh={refresh}
+                          closing={!!pending}
+                          close={(row) => void verify(closeRequest(row), true)}
+                        />
                       </td>
                     </>
                   )}

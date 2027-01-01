@@ -49,7 +49,6 @@ _EXTRA_DATA = {
     'R26': 'valid',
     'R29': 'valid',
     'R41': 'ccy',
-    'R48': 'accFillSz mgnMode ordId state',
 }
 _SCHEMA_ONLY = {
     'R14': 'seqId',

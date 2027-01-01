@@ -40,6 +40,14 @@ const errors = new Map<string, string>([
 export const message = (error: unknown) =>
   error instanceof Error ? errors.get(error.message) || error.message : '请求失败';
 
+export class ApiError extends Error {
+  code: string;
+  constructor(code: string, detail: string) {
+    super(detail);
+    this.code = code;
+  }
+}
+
 export async function request<T>(
   path: string,
   body?: object,
@@ -67,7 +75,11 @@ export async function request<T>(
     (!wire && path !== '/api/session' && data.code === '50111')
   )
     location.reload();
-  if (!res.ok) throw Error(data.msg || data.detail || res.statusText);
+  if (!res.ok) {
+    if (wire && data.code && res.status < 500)
+      throw new ApiError(String(data.code), data.msg || res.statusText);
+    throw Error(data.msg || data.detail || res.statusText);
+  }
   return data;
 }
 export async function api<T = Row>(path: string, body?: object) {
@@ -77,7 +89,7 @@ export async function api<T = Row>(path: string, body?: object) {
   );
   const first = data?.[0] as Row | undefined;
   if (String(code) !== '0' || (first?.sCode && String(first.sCode) !== '0'))
-    throw Error(first?.sMsg || msg || '请求未成功');
+    throw new ApiError(String(first?.sCode || code), first?.sMsg || msg || '请求未成功');
   return data;
 }
 export const periods = ['1m', '5m', '15m', '1H', '4H', '1D'];

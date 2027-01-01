@@ -83,7 +83,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `POST /api/v5/trade/amend-batch-orders` | Amend up to 20 orders |
 | `POST /api/v5/trade/cancel-order` | Cancel the unfilled remainder |
 | `POST /api/v5/trade/cancel-batch-orders` | Cancel up to 20 orders |
-| `POST /api/v5/trade/close-position` | Submit a market close for the leg. `autoCxl` can cancel competing close orders |
+| `POST /api/v5/trade/close-position` | Submit a market close for the leg. `autoCxl` can cancel competing close orders. Acknowledges `instId`, `posSide`, `clOrdId` and `tag` |
 | `GET /api/v5/trade/order` | Identify the order by instrument and `ordId` or `clOrdId` |
 | `GET /api/v5/trade/orders-pending` | Active and partially filled orders |
 | `GET /api/v5/trade/orders-history` | Filled and canceled orders |
@@ -115,6 +115,10 @@ Use `after` for older records and `before` for newer records. Order history uses
 - For a swap such as `BTC-USDT-SWAP`, use `tdMode=isolated` or `cross`. Size is in contracts. One contract represents one unit of the base asset and can be divided by the lot size. In net mode a sufficiently large opposite trade reverses the position. Use `reduceOnly=true` for a close without reversal.
 - In hedge mode, `buy/long` and `sell/short` open separate legs. `sell/long` and `buy/short` close them. Cross leverage is shared by both directions. Isolated hedge leverage is set per `posSide`.
 - A market order, including a full-position close, can be partially filled or canceled for lack of liquidity. Check the resulting position. For amendments `newSz` includes fills already received. Reducing it to or below the filled quantity completes the order as `filled` and releases the remainder. Do not include the same order twice in one amendment batch. When both identifiers are supplied, `ordId` takes precedence over `clOrdId`.
+
+### Reconcile a position close
+
+Send a unique `clOrdId` with [close-position](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-close-positions). The acknowledgment does not report execution. After acceptance or a lost response, query `trade/order` by instrument and client ID. Compare its `accFillSz` to `trade/fills` for the resulting `ordId` and check `account/positions` for the same margin mode and position side. An empty book can leave the entire position open. Rechecking the outcome must not submit a second close.
 
 ## Receipts and retry
 

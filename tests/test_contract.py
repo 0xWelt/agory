@@ -110,7 +110,12 @@ def test_post_examples_in_order_and_batch_forms():
         ex.place_order(
             'other', SYM, side='buy', mode='cross', size='1', price='101', reduce_only=True
         )
-        assert send(TRADE + 'close-position')['state'] == 'filled'
+        assert send(TRADE + 'close-position') == {
+            'instId': SYM,
+            'posSide': 'net',
+            'clOrdId': '',
+            'tag': '',
+        }
         assert not ex.positions('admin')
         assert seen == set(PRIVATE_POST)
 
