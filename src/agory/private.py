@@ -37,6 +37,14 @@ def decode(raw: bytes) -> Any:
         raise ExchangeError('51000', 'Invalid JSON') from exc
 
 
+def parse_body(raw: bytes) -> Any:
+    """Decode bounded input outside the lock, but defer errors until after authorization."""
+    try:
+        return decode(raw)
+    except ExchangeError as error:
+        return error
+
+
 def caller(request: Request, auth: Identity, body: bytes) -> Principal:
     target = request.scope['raw_path']
     if query := request.scope['query_string']:
@@ -63,6 +71,7 @@ def execute_http(request: Request, body: bytes) -> JSONResponse:
     ex = auth.ex
     path = request.url.path
     write = request.method == 'POST'
+    payload = parse_body(body) if write else None
     with auth.store.lock:
         now = auth.store.clock()
         actor = caller(request, auth, body)
@@ -73,7 +82,8 @@ def execute_http(request: Request, body: bytes) -> JSONResponse:
                 expiry(request.headers.get('expTime'), now)
             if request.url.query:
                 raise ExchangeError('51000', 'Use a JSON body for trading instructions')
-            payload = decode(body)
+            if isinstance(payload, ExchangeError):
+                raise payload
             request.app.state.limits.admit(ex, 'POST ' + path, actor.owner, payload)
             result = trade_request(ex, actor.owner, path, payload)
             if path in ORDER_POST:
@@ -89,7 +99,7 @@ def execute_http(request: Request, body: bytes) -> JSONResponse:
                     'msg': '',
                     'data': private_data(ex, actor.owner, path, request.query_params),
                 }
-        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+    return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
 
 async def private(request: Request) -> JSONResponse:

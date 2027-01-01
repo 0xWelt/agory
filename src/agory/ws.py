@@ -17,7 +17,7 @@ from agory.limits import Limits, Rule, Window
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
 from agory.portfolio import Portfolio
-from agory.private import EXPIRING, MAX_BODY, decode, expiry
+from agory.private import EXPIRING, MAX_BODY, expiry, parse_body
 from agory.sessions import same_origin
 from agory.streams import PAGE, Frame, MarketCursor, business_channel, market_update
 from agory.trading import TRADE, order_event, trade_request
@@ -366,14 +366,11 @@ class Socket:
         )
 
     def handle(self, raw: bytes) -> list[Frame]:
+        message = parse_body(raw)
         request_id = ''
         with self.auth.store.lock:
             self.refresh()
             try:
-                try:
-                    message = decode(raw)
-                except ExchangeError as exc:
-                    raise invalid() from exc
                 if not isinstance(message, dict):
                     raise invalid()
                 value = message.get('id', '')
@@ -383,14 +380,14 @@ class Socket:
                 frames = self.request(message)
             except ExchangeError as exc:
                 frames = [{'event': 'error', 'code': exc.code, 'msg': str(exc), 'connId': self.id}]
-            if request_id:
-                for frame in frames:
-                    if (
-                        frame.get('event') in ('subscribe', 'unsubscribe', 'error', 'login')
-                        or 'op' in frame
-                    ):
-                        frame['id'] = request_id
-            return frames
+        if request_id:
+            for frame in frames:
+                if (
+                    frame.get('event') in ('subscribe', 'unsubscribe', 'error', 'login')
+                    or 'op' in frame
+                ):
+                    frame['id'] = request_id
+        return frames
 
     def poll_interval(self) -> float:
         if not self.subs:
