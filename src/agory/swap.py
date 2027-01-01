@@ -80,6 +80,26 @@ class Position:
         return key(self.owner, self.symbol, self.mode, self.pos_side)
 
 
+@dataclass(slots=True)
+class _Valuation:
+    """Transient figures for one risk pass. Keep the stored position immutable."""
+
+    row: Position
+    mark_price: int
+    upl: int
+    mmr: int
+    margin_ratio: int = 0
+
+    def snapshot(self) -> Position:
+        return replace(
+            self.row,
+            mark_price=self.mark_price,
+            upl=self.upl,
+            mmr=self.mmr,
+            margin_ratio=self.margin_ratio,
+        )
+
+
 def key(owner: str, symbol: str, mode: str, pos_side: str) -> str:
     if mode not in ('cross', 'isolated') or pos_side not in ('net', 'long', 'short'):
         raise ExchangeError('51000', 'Invalid margin mode or position side')
@@ -404,17 +424,18 @@ class SwapLedger(Ledger):
     def positions(self, owner: str, symbol: str | None = None) -> list[Position]:
         with self.store.transaction():
             rows = self.store.records(Position, owner=owner, active=True)
-            return self._value_positions(owner, rows, {}, symbol)
+            values = self._value_positions(owner, rows, {})
+            return [v.snapshot() for v in values if not symbol or v.row.symbol == symbol]
 
     def _value_positions(
         self,
         owner: str,
         rows: list[Position],
         marks: dict[str, tuple[int, int]],
-        symbol: str | None = None,
-    ) -> list[Position]:
+    ) -> list[_Valuation]:
         """Share a mark only within an unchanged snapshot and clock millisecond."""
-        positions = []
+        values = []
+        cross = []
         for p in rows:
             now = self.store.clock()
             cached = marks.get(p.symbol)
@@ -424,19 +445,19 @@ class SwapLedger(Ledger):
             mark = cached[1]
             upl = unrealized(p, mark) if mark else 0
             mmr = ceil_div(mark * abs(p.size) * MAINTENANCE, UNIT**2)
-            ratio = (p.margin + upl) * UNIT // mmr if mmr else 0
-            positions.append(replace(p, mark_price=mark, upl=upl, mmr=mmr, margin_ratio=ratio))
-        cross = [p for p in positions if p.mode == 'cross']
-        shared = 0
-        if cross and all(p.mark_price for p in cross):
-            equity = self.balance(owner, CCY).available + sum(p.margin + p.upl for p in cross)
-            maintenance = sum(p.mmr for p in cross)
+            value = _Valuation(p, mark, upl, mmr)
+            if p.mode == 'cross':
+                cross.append(value)
+            elif mmr:
+                value.margin_ratio = (p.margin + upl) * UNIT // mmr
+            values.append(value)
+        if cross and all(v.mark_price for v in cross):
+            equity = self.balance(owner, CCY).available + sum(v.row.margin + v.upl for v in cross)
+            maintenance = sum(v.mmr for v in cross)
             shared = equity * UNIT // maintenance if maintenance else 0
-        return [
-            replace(p, margin_ratio=shared) if p.mode == 'cross' else p
-            for p in positions
-            if not symbol or p.symbol == symbol
-        ]
+            for v in cross:
+                v.margin_ratio = shared
+        return values
 
 
 def unrealized(p: Position, mark: int) -> int:
@@ -880,20 +901,20 @@ def tick(ex: Exchange) -> Receipt:
         marks: dict[str, tuple[int, int]] = {}
         changed = False
         for owner in sorted(grouped):
-            positions = (
-                ex.positions(owner)
-                if changed
-                else ex._value_positions(owner, grouped[owner], marks)
-            )
-            valid = all(p.mark_price for p in positions if p.mode == 'cross')
-            for p in positions:
-                if p.mark_price and (p.mode == 'isolated' or valid) and p.margin_ratio < UNIT:
-                    liquidate(ex, p, now)
-                    # A sweep can change the balance, positions or orders of a later
-                    # owner. Re-read every remaining portfolio after the first attempt.
+            # A sweep can change later owners' positions and the mark itself.
+            if changed:
+                rows = ex.store.records(Position, owner=owner, active=True)
+                marks.clear()
+            else:
+                rows = grouped[owner]
+            values = ex._value_positions(owner, rows, marks)
+            valid = all(v.mark_price for v in values if v.row.mode == 'cross')
+            for v in values:
+                if v.mark_price and (v.row.mode == 'isolated' or valid) and v.margin_ratio < UNIT:
+                    liquidate(ex, v.snapshot(), now)
                     changed = True
-                elif p.margin_ratio >= UNIT and (changed or p.key in dry):
-                    clear_dry_book(ex, p)
+                elif v.margin_ratio >= UNIT and (changed or (dry and v.row.key in dry)):
+                    clear_dry_book(ex, v.row)
         return ''
 
     return ex.store.execute('@engine', None, ['tick'], run)
