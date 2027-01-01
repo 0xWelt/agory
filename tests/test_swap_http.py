@@ -7,7 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agory import Exchange, ExchangeError
-from agory.market import inst_id_code
 from agory.server import create_app
 from agory.trading import ACCOUNT, TRADE, private_data, trade_request
 
@@ -83,7 +82,7 @@ def test_signed_agents_swap_roundtrip_and_reconciliation():
         assert a.get(positions)['data'][0]['pos'] == '1'
         assert b.get(positions)['data'][0]['pos'] == '-1'
         ref = {'instId': SYM, 'ordId': oid}
-        assert b.post(TRADE + 'cancel-order', ref)['data'][0]['sCode'] == '51603'
+        assert b.post(TRADE + 'cancel-order', ref)['data'][0]['sCode'] == '51400'
         assert a.post(TRADE + 'amend-order', dict(ref, newSz='3', newPx='99'))['code'] == '0'
         assert a.get(TRADE + 'orders-pending?instType=SPOT')['data'] == []
         (order,) = a.get(TRADE + 'orders-pending?instType=SWAP')['data']
@@ -147,8 +146,7 @@ def test_mixed_batch_code_hedging_and_close_lock():
         )[0]
         assert max_sizes['availBuy'] == '400'
         assert max_sizes['availSell'] == '100'
-        order = dict(LONG, posSide='long', instIdCode=inst_id_code(SYM))
-        del order['instId']
+        order = dict(LONG, posSide='long')
         items = [
             order,
             dict(SHORT, posSide='long'),

@@ -9,8 +9,9 @@ NUMBER = re.compile(r'([0-9]{1,16})(?:\.([0-9]{1,8})0*)?')
 
 
 class ExchangeError(ValueError):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, sub_code: str = '') -> None:
         self.code = code
+        self.sub_code = sub_code
         super().__init__(message)
 
 
@@ -61,11 +62,13 @@ class Instrument:
 
     def validate(self, price: int, size: int) -> None:
         if not self.enabled:
-            raise ExchangeError('51001', 'Market suspended')
+            raise ExchangeError('51022', 'Market suspended')
         if price <= 0 or price % self.tick:
             raise ExchangeError('51000', 'Invalid tick size')
-        if size < self.minimum or size % self.lot:
+        if size < self.minimum:
             raise ExchangeError('51020', 'Invalid order size')
+        if size % self.lot:
+            raise ExchangeError('51121', 'Invalid order size')
 
 
 @dataclass(frozen=True, slots=True)

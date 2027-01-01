@@ -82,7 +82,7 @@ class Exchange(swap.SwapLedger):
 
     def _cancel(self, order: Order, reason: str) -> None:
         if not order.active:
-            raise ExchangeError('51401', 'Order already completed')
+            raise ExchangeError('51400', 'Order already completed')
         market = self.instrument(order.symbol)
         canceled = (swap if market.swap else spot).release(self, market, order)
         self._save(replace(canceled, state='canceled', reason=reason, updated=self.store.clock()))
@@ -114,7 +114,7 @@ class Exchange(swap.SwapLedger):
             self.account(owner)
             current = self.get_order(owner, order_id)
             if not current.active:
-                raise ExchangeError('51502', 'Order already completed')
+                raise ExchangeError('51503', 'Order already completed')
             original = current
             if price is None and size is None:
                 raise ExchangeError('51000', 'Missing new price or size')
@@ -122,14 +122,15 @@ class Exchange(swap.SwapLedger):
                 raise ExchangeError('51000', 'Invalid amendment ID')
             px = current.price if price is None else fixed(price)
             qty = current.size if size is None else fixed(size)
-            if qty < current.filled:
-                raise ExchangeError('51503', 'New size is below executed size')
             market = self.instrument(current.symbol)
             updated = replace(
                 current, updated=self.store.clock(), request_id=request_id, amend_result='0'
             )
-            if qty == current.filled:
-                self._cancel(updated, 'amend_to_filled')
+            if qty <= current.filled:
+                released = (swap if market.swap else spot).release(self, market, updated)
+                self._save(
+                    replace(released, size=current.filled, state='filled', reason='amend_to_filled')
+                )
                 return order_id
             market.validate(px, qty)
             priority = (
@@ -306,7 +307,7 @@ class Exchange(swap.SwapLedger):
             order.size if not order.budget and not order.reduce_only else market.minimum,
         )
         if order.reduce_only and order.size % market.lot:
-            raise ExchangeError('51020', 'Invalid order size')
+            raise ExchangeError('51121', 'Invalid order size')
         book = self.orders(symbol=order.symbol)
         if order.budget:
             capacity = sum(o.remaining for o in book if o.side != order.side)
@@ -316,7 +317,7 @@ class Exchange(swap.SwapLedger):
             if matched.filled < market.minimum:
                 raise ExchangeError('51020', 'Budget too small or book empty')
             if order.buying and self.balance(order.owner, market.quote).available < order.budget:
-                raise ExchangeError('51008', 'Insufficient balance')
+                raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
             # Quote-denominated market orders report sz in quote units and fills in base.
             order = replace(order, size=matched.filled)
         return order, matched

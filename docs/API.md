@@ -41,7 +41,7 @@ order_id = reply['data'][0]['ordId']
 order = client.request(f'/api/v5/trade/order?instId=BTC-USDT&ordId={order_id}')
 ```
 
-A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `avgPx` or subscribe to `orders` to observe execution. Price-time priority applies at the resting order's price. Quantities and prices use decimal strings with up to eight fractional digits. IDs are local to the instance. Look up `instIdCode` in the instrument list when using numeric IDs.
+A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `avgPx` or subscribe to `orders` to observe execution. Price-time priority applies at the resting order's price. Quantities and prices use decimal strings with up to eight fractional digits. IDs are local to the instance. Use `instId` for REST. For WebSocket order entry, read the integer `instIdCode` from the matching instrument on this server. The deprecated WS order parameter `instId` is ignored. Subscriptions still use the identifiers documented for their own channel.
 
 ## Public REST
 
@@ -114,7 +114,7 @@ Use `after` for older records and `before` for newer records. Order history uses
 - For spot use `tdMode=cash`. A market buy spends quote currency by default. A market sell specifies base quantity. Use `tgtCcy` to select `base_ccy` or `quote_ccy` explicitly. Fees come out of the asset received.
 - For a swap such as `BTC-USDT-SWAP`, use `tdMode=isolated` or `cross`. Size is in contracts. One contract represents one unit of the base asset and can be divided by the lot size. In net mode a sufficiently large opposite trade reverses the position. Use `reduceOnly=true` for a close without reversal.
 - In hedge mode, `buy/long` and `sell/short` open separate legs. `sell/long` and `buy/short` close them. Cross leverage is shared by both directions. Isolated hedge leverage is set per `posSide`.
-- A market order, including a full-position close, can be partially filled or canceled for lack of liquidity. Check the resulting position. For amendments `newSz` includes fills already received. Reducing it to the filled amount cancels the remainder.
+- A market order, including a full-position close, can be partially filled or canceled for lack of liquidity. Check the resulting position. For amendments `newSz` includes fills already received. Reducing it to or below the filled quantity completes the order as `filled` and releases the remainder. Do not include the same order twice in one amendment batch. When both identifiers are supplied, `ordId` takes precedence over `clOrdId`.
 
 ## Receipts and retry
 
@@ -145,8 +145,10 @@ Use `instType` instead of `instId` for `instruments` and `liquidation-orders`. P
 ```
 
 ```json
-{"id":"request1","op":"order","args":[{"instId":"BTC-USDT-SWAP","tdMode":"isolated","posSide":"net","side":"buy","ordType":"limit","sz":"1","px":"100"}]}
+{"id":"request1","op":"order","args":[{"instIdCode":123456,"tdMode":"isolated","posSide":"net","side":"buy","ordType":"limit","sz":"1","px":"100"}]}
 ```
+
+Replace the example number 123456 with the integer from `GET /api/v5/public/instruments?instType=SWAP`. The WS [placement](https://www.okx.com/docs-v5/log_en/#2026-03-26) and [amendment and cancellation](https://www.okx.com/docs-v5/log_en/#2026-04-07-deprecate-instid-request-parameter-in-ws-order-operation-channels) changes apply to both single and batch requests. REST order details show the last execution. The private orders channel reports execution fields for the current update only.
 
 Private operation IDs correlate responses. After an interrupted instruction, reconcile via REST before retrying. Reconnect, authenticate again and resubscribe. Account and position subscriptions provide an initial snapshot. Order and trade events start at subscription time. Closing a leg publishes zero size for its old ID. For `books`, apply the snapshot first, then replace levels or delete zero sizes. Match `prevSeqId` to the prior `seqId`. Sequence numbers can skip because other instruments share the journal. On mismatch or `60014`, start with a fresh subscription and reconcile state.
 

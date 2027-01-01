@@ -19,28 +19,23 @@ if TYPE_CHECKING:
 
 
 # Known 0.2.0 deviations. Exact sets ensure a correction also removes its exception.
-_ORDER = 'amendResult execType fillFee fillFeeCcy fillPnl instIdCode reqId'
 _EXTRA_INPUT = {
-    'R03': 'instFamily instIdCode uly',
-    'R04': 'instFamily instIdCode uly',
+    'R03': 'instFamily uly',
+    'R04': 'instFamily uly',
     'R06': 'uly',
-    'R08': 'instIdCode leverage',
-    'R09': 'instIdCode',
-    'R12': 'instIdCode uly',
+    'R08': 'leverage',
+    'R12': 'uly',
     'R24': 'instId uly',
     'R28': 'uly',
     'R29': 'uly',
     'R30': 'uly',
-    'R34': 'instIdCode uly',
-    'R35': 'instIdCode uly',
-    'R36': 'instIdCode',
-    'R37': 'instIdCode uly',
-    'R38': 'instIdCode uly',
-    'R39': 'begin end instIdCode uly',
-    **dict.fromkeys(('R43', 'R44', 'R45', 'R46', 'R47', 'R49'), 'instIdCode'),
+    'R34': 'uly',
+    'R35': 'uly',
+    'R37': 'uly',
+    'R38': 'uly',
+    'R39': 'begin end uly',
 }
 _MISSING_REQUIRED = {
-    **dict.fromkeys(('R08', 'R09', 'R36', 'R43', 'R44', 'R45', 'R46', 'R47', 'R49'), 'instId'),
     **dict.fromkeys(('R35', 'R37', 'R38'), 'instType'),
     'R40': 'posSide',
 }
@@ -53,20 +48,11 @@ _EXTRA_DATA = {
     'R21': 'valid',
     'R26': 'valid',
     'R29': 'valid',
-    'R34': 'fillFee fillFeeCcy tdMode',
-    'R35': 'fillFee fillFeeCcy tdMode',
-    **dict.fromkeys(('R36', 'R37', 'R38', 'R39'), _ORDER),
     'R41': 'ccy',
     'R48': 'accFillSz mgnMode ordId state',
 }
 _SCHEMA_ONLY = {
     'R14': 'seqId',
-    'R43': 'tag',
-    'R44': 'tag',
-    'R45': 'reqId',
-    'R46': 'reqId tag',
-    'R47': 'reqId tag',
-    'R49': 'reqId',
 }
 
 

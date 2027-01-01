@@ -51,7 +51,7 @@ async def reject(_request: Request, exc: Exception) -> JSONResponse:
         '50113',
     ):
         result.status_code = 401
-    elif exc.code == '51000':
+    elif exc.code in ('51000', '51406', '51501'):
         result.status_code = 400
     return result
 
