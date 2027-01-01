@@ -42,6 +42,33 @@ def test_reference_inventory() -> None:
             fields(entry['params'])
 
 
+def test_wrong_method_on_a_known_path() -> None:
+    # https://www.okx.com/docs-v5/en/#error-code-rest-api-public (50115)
+    methods: dict[str, set[str]] = {}
+    for operation in REST:
+        method, path = operation.split()
+        methods.setdefault(path, set()).add(method)
+    app = create_app()
+    with TestClient(app) as web:
+        seq = app.state.exchange.store.sequence
+        for path, allowed in methods.items():
+            for method in sorted({'GET', 'POST', 'DELETE', 'PATCH', 'PUT', 'HEAD'} - allowed):
+                rejected = web.request(method, path)
+                assert rejected.status_code == 405, (method, path)
+                if method == 'HEAD':
+                    assert not rejected.content
+                else:
+                    assert rejected.json() == {
+                        'code': '50115',
+                        'msg': 'Invalid request method.',
+                        'data': [],
+                    }
+                assert set(rejected.headers['Allow'].split(', ')) == allowed
+        assert app.state.exchange.store.sequence == seq
+        assert web.get('/api/v5/no-such-route').status_code == 404
+        assert 'detail' in web.delete('/health').json()
+
+
 @pytest.fixture(scope='module')
 def spec() -> dict[str, Any]:
     return create_app().openapi()
