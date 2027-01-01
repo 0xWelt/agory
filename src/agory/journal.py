@@ -86,6 +86,23 @@ class Journal:
         with self.lock:
             return self.db.execute('SELECT coalesce(max(seq), 0) FROM events').fetchone()[0]
 
+    def book_sequence(self, symbol: str) -> int:
+        """Same order revision across REST and all subscribers for a market."""
+        sql = """SELECT coalesce(max(seq), 0) FROM latest
+                 WHERE kind='Order' AND symbol=? AND active=?"""
+        with self.lock:
+            return max(self.db.execute(sql, (symbol, active)).fetchone()[0] for active in (0, 1))
+
+    def follow[T](self, model: type[T], since: int, *, symbol: str | None = None) -> Iterator[T]:
+        """Stream committed events in order. Callers own the read transaction."""
+        sql = 'SELECT payload FROM events WHERE seq>? AND kind=?'
+        params: list[object] = [since, model.__name__]
+        if symbol is not None:
+            sql += ' AND symbol=?'
+            params.append(symbol)
+        for row in self.db.execute(sql + ' ORDER BY seq', params):
+            yield model(**json.loads(row[0]))
+
     def execute(
         self,
         actor: str,

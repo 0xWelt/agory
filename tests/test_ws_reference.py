@@ -11,8 +11,6 @@ from tests.test_ws import login
 
 
 _EXTRA = {
-    'W03': 'count seqId',
-    'W13': 'details.fillPx instFamily',
     'W19': (
         'balData.availBal balData.availEq balData.eq balData.eqUsd balData.frozenBal '
         'balData.imr balData.isoEq balData.liab balData.mmr balData.ordFrozen balData.upl '
@@ -55,6 +53,10 @@ def test_channel(subscription: str) -> None:
         assert ack['event'] == 'subscribe'
         assert ack['arg'] == arg
         assert ack['connId']
+        if name == 'instruments':
+            ws.send_text('ping')
+            assert ws.receive_text() == 'pong'
+            ex.add_spot('LTC-USDT')
         if name in ('trades', 'trades-all'):
             spot(ex)
         if name in ('orders', 'fills'):
@@ -67,6 +69,8 @@ def test_channel(subscription: str) -> None:
         frame = ws.receive_json()
         assert frame['arg']['channel'] == name
         assert frame['data']
+        if name == 'instruments':
+            assert [d['instId'] for d in frame['data']] == ['LTC-USDT']
         for row in frame['data']:
             if name.endswith('1m'):
                 assert len(row) == len(fields(case['data']))

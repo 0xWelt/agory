@@ -188,9 +188,6 @@ class Subscription:
             in (
                 'orders',
                 'fills',
-                'books',
-                'books5',
-                'bbo-tbt',
                 'trades',
                 'trades-all',
                 'liquidation-orders',
@@ -205,7 +202,11 @@ class Subscription:
             frames = changes(ex, owner, self.arg, self.seen)
         else:
             frames = self.portfolio.read(ex, owner, self.arg, since=self.seen)
-        self.seen = seq
+        self.seen = (
+            self.cursor.sequence
+            if channel in ('trades', 'trades-all', 'liquidation-orders')
+            else seq
+        )
         self.second = now
         return frames
 

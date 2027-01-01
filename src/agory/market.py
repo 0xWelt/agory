@@ -295,7 +295,7 @@ def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
         return [
             {
                 'ts': str(now),
-                **({'seqId': ex.store.sequence} if name == 'books' else {}),
+                **({'seqId': ex.store.book_sequence(symbol)} if name == 'books' else {}),
                 **{
                     side: [[fmt(px), fmt(sz), *padding, str(count)] for px, sz, count in levels]
                     for side, levels in book.items()

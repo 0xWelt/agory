@@ -160,7 +160,13 @@ Use `instType` instead of `instId` for `instruments` and `liquidation-orders`. P
 
 Replace the example number 123456 with the integer from `GET /api/v5/public/instruments?instType=SWAP`. The WS [placement](https://www.okx.com/docs-v5/log_en/#2026-03-26) and [amendment and cancellation](https://www.okx.com/docs-v5/log_en/#2026-04-07-deprecate-instid-request-parameter-in-ws-order-operation-channels) changes apply to both single and batch requests. REST order details show the last execution. The private orders channel reports execution fields for the current update only.
 
-Private operation IDs correlate responses. After an interrupted instruction, reconcile via REST before retrying. Reconnect, authenticate again and resubscribe. Account and position subscriptions provide an initial snapshot. Order and trade events start at subscription time. Closing a leg publishes zero size for its old ID. For `books`, apply the snapshot first, then replace levels or delete zero sizes. Match `prevSeqId` to the prior `seqId`. Sequence numbers can skip because other instruments share the journal. On mismatch or `60014`, start with a fresh subscription and reconcile state.
+Private operation IDs correlate responses. After an interrupted instruction, reconcile via REST before retrying. Reconnect, authenticate again and resubscribe. Account and position subscriptions provide an initial snapshot. Order and trade events start at subscription time. Closing a leg publishes zero size for its old ID.
+
+Read the instrument list from `GET /api/v5/public/instruments`. The [`instruments` subscription](https://www.okx.com/docs-v5/log_en/#2022-12-28) only reports subsequent changes.
+
+For [`books`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel), start with a snapshot (`prevSeqId=-1`). Replace levels or delete zero sizes. Each update must link its `prevSeqId` to the previous `seqId`. IDs need not be consecutive. Discard the local book and resubscribe if the link is broken. The [deprecated checksum](https://www.okx.com/docs-v5/log_en/#2026-06-23-deprecation-of-checksum-field-in-order-book-channels) is always zero. A minute without changes produces empty arrays and repeats the sequence ID. `books5` and `bbo-tbt` deliver complete snapshots instead.
+
+[`trades`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-trades-channel) groups executions by taker order and price. Local executions have a single source. The last trade ID identifies each group, and `count` gives its size in matches. [`trades-all`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-all-trades-channel) on the business connection delivers individual executions. Both start with new trades only. After reconnecting, query trade history to recover missed executions.
 
 ## Simulation model
 

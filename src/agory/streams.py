@@ -3,12 +3,11 @@
 import json
 from dataclasses import dataclass, field
 from hashlib import sha256
-from itertools import zip_longest
+from itertools import groupby
 from typing import TYPE_CHECKING, Any
-from zlib import crc32
 
 from agory.market import public_data
-from agory.models import UNIT, ExchangeError, Trade, fmt
+from agory.models import ExchangeError, Fill, fmt
 from agory.swap import Liquidation
 
 
@@ -18,6 +17,7 @@ if TYPE_CHECKING:
 type Frame = dict[str, Any]
 type Levels = dict[int, tuple[int, int]]
 DEPTH = {'books': 400, 'books5': 5, 'bbo-tbt': 1}
+PAGE = 256
 MARKET = '/api/v5/market/'
 
 
@@ -30,32 +30,23 @@ class MarketCursor:
     book: dict[str, Levels] = field(default_factory=dict)
     candle: list[str] | None = None
     digest: bytes = b''
-
-
-def _checksum(book: dict[str, Levels]) -> int:
-    # Legacy signed CRC over the interleaved top 25, including unmatched levels.
-    sides = [list(book[side].items())[:25] for side in ('bids', 'asks')]
-    parts = []
-    for pair in zip_longest(*sides):
-        for level in pair:
-            if level is not None:
-                price, (size, _) = level
-                parts.extend((fmt(price), fmt(size)))
-    value = crc32(':'.join(parts).encode())
-    return value if value < 2**31 else value - 2**32
+    instruments: dict[str, dict[str, object]] = field(default_factory=dict)
+    last_sent: int = -1
 
 
 def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
     channel = arg['channel']
     depth = ex.order_book(arg['instId'], DEPTH[channel])
     book = {side: {px: (sz, count) for px, sz, count in levels} for side, levels in depth.items()}
-    if cursor.book == book:
+    now = ex.store.clock()
+    idle = cursor.book == book
+    if idle and now - cursor.last_sent < 60000:
         return []
     update = channel == 'books' and bool(cursor.book)
-    seq = ex.store.sequence
-    row: Frame = {'ts': str(ex.store.clock()), 'seqId': seq}
+    seq = cursor.sequence if idle else ex.store.book_sequence(arg['instId'])
+    row: Frame = {'ts': str(now), 'seqId': seq}
     if channel == 'books':
-        row.update(prevSeqId=cursor.sequence, checksum=_checksum(book))
+        row.update(prevSeqId=cursor.sequence, checksum=0)
     for side, current in book.items():
         old = cursor.book[side] if update else {}
         prices = sorted(current.keys() | old.keys(), reverse=side == 'bids')
@@ -67,73 +58,83 @@ def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame
         ]
     cursor.book = book
     cursor.sequence = seq
-    return [{'arg': arg.copy(), 'action': 'update' if update else 'snapshot', 'data': [row]}]
+    frame: Frame = {'arg': arg.copy(), 'data': [row]}
+    if channel == 'books':
+        frame['action'] = 'update' if update else 'snapshot'
+    return [frame]
 
 
 def _trades(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
-    seq = ex.store.sequence
-    previous = cursor.sequence
-    cursor.sequence = seq
-    if previous < 0:
+    if cursor.sequence < 0:
+        cursor.sequence = ex.store.sequence
         return []
-    trades = ex.store.records(Trade, symbol=arg['instId'], since=previous, limit=2001)
-    if len(trades) > 2000:
-        raise ExchangeError('60014', 'Resubscribe and reconcile trades')
-    return [
-        {
-            'arg': arg.copy(),
-            'data': [
-                {
-                    'instId': t.symbol,
-                    'tradeId': t.id,
-                    'px': fmt(t.price),
-                    'sz': fmt(t.size),
-                    'side': t.side,
-                    'ts': str(t.time),
-                    'count': '1',
-                    'seqId': int(t.id),
-                    'source': '0',
-                }
-            ],
+    aggregate = arg['channel'] == 'trades'
+    # The taker fill links the public trade ID to its aggressor without changing
+    # prior journal entries. The order ID stays internal even for aggregated data.
+    fills = (
+        fill
+        for fill in ex.store.follow(Fill, cursor.sequence, symbol=arg['instId'])
+        if not fill.maker
+    )
+    frames: list[Frame] = []
+    for _, group in groupby(fills, lambda f: (f.order_id if aggregate else f.trade_id, f.price)):
+        last = None
+        size, count = 0, 0
+        for fill in group:
+            last = fill
+            size += fill.size
+            count += 1
+        assert last is not None
+        row: Frame = {
+            'instId': last.symbol,
+            'tradeId': last.trade_id,
+            'px': fmt(last.price),
+            'sz': fmt(size),
+            'side': last.side,
+            'ts': str(last.time),
+            'source': '0',
         }
-        for t in reversed(trades)
-    ]
+        if aggregate:
+            row.update(count=str(count), seqId=int(last.trade_id))
+        frames.append({'arg': arg.copy(), 'data': [row]})
+        if len(frames) == PAGE:
+            # groupby may have read ahead. Advance only through the last complete group.
+            cursor.sequence = int(last.id)
+            return frames
+    cursor.sequence = ex.store.sequence
+    return frames
 
 
 def _liquidations(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
     if arg['instType'] != 'SWAP':
         raise ExchangeError('60012', 'Expected SWAP')
-    previous = cursor.sequence
-    cursor.sequence = ex.store.sequence
-    if previous < 0:
+    if cursor.sequence < 0:
+        cursor.sequence = ex.store.sequence
         return []
-    events = ex.store.records(Liquidation, since=previous, limit=2001)
-    if len(events) > 2000:
-        raise ExchangeError('60014', 'Resubscribe to liquidations')
     frames = []
-    for item in reversed(events):
+    for item in ex.store.follow(Liquidation, cursor.sequence):
         if not item.filled:
             continue
-        family = item.symbol.removesuffix('-SWAP')
-        order = ex.get_order(item.owner, item.order_id)
         detail = {
-            'side': order.side,
-            'posSide': 'long' if item.size > 0 else 'short',
+            'side': 'sell' if item.size > 0 else 'buy',
+            'posSide': item.pos_side,
             'sz': fmt(item.filled),
             'ts': str(item.time),
-            'bkPx': '',
+            'bkPx': fmt(item.mark_price),
             'bkLoss': fmt(item.insurance),
-            'ccy': 'USDT',
-            'fillPx': fmt(order.value * UNIT // order.filled),
+            'ccy': '',
         }
         row = {
             'instType': 'SWAP',
             'instId': item.symbol,
-            'uly': family,
-            'instFamily': family,
+            'uly': item.symbol.removesuffix('-SWAP'),
             'details': [detail],
         }
         frames.append({'arg': arg.copy(), 'data': [row]})
+        if len(frames) == PAGE:
+            cursor.sequence = int(item.id)
+            return frames
+    cursor.sequence = ex.store.sequence
     return frames
 
 
@@ -180,10 +181,18 @@ def _snapshot(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[F
         params['instType'] = 'SWAP'
     rows = public_data(ex, path, params)
     if channel == 'instruments':
+        changed = []
         for row in rows:
             if isinstance(row, dict):
                 row.pop('maxLmtAmt', None)
                 row.pop('maxMktAmt', None)
+                symbol = str(row['instId'])
+                if row != cursor.instruments.get(symbol):
+                    cursor.instruments[symbol] = row.copy()
+                    changed.append(row)
+        if cursor.subscription is None or not changed:
+            return []
+        return [{'arg': arg.copy(), 'data': changed}]
     if not rows and channel in ('mark-price', 'open-interest'):
         raise ExchangeError('60012', 'Expected a swap instrument')
     comparable = [
@@ -228,5 +237,7 @@ def market_update(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> li
             frames = _snapshot(ex, arg, cursor)
         else:
             raise ExchangeError('60012', 'Unknown channel')
+        if frames:
+            cursor.last_sent = ex.store.clock()
         cursor.subscription = arg.copy()
         return frames
