@@ -1,10 +1,16 @@
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from agory import Exchange
+from agory.models import UNIT
 from agory.swap import MAX_AGE, Position
 from agory.swap_prices import IndexTrade
 
 from tests.test_swap import SYM, Clock, check, setup, spot, trade
+
+
+if TYPE_CHECKING:
+    from agory.swap import _Valuation
 
 
 def test_quiet_pass_loads_positions_once_and_prices_per_market():
@@ -39,7 +45,7 @@ def test_price_expires_between_owners_in_the_same_pass():
 
         def evaluate(
             owner: str, rows: list[Position], marks: dict[str, tuple[int, int]]
-        ) -> list[Position]:
+        ) -> list[_Valuation]:
             positions = value(owner, rows, marks)
             observed[owner] = positions[0].mark_price
             if owner == 'a':
@@ -72,4 +78,47 @@ def test_liquidation_rereads_the_counterparty_before_its_turn():
         assert ex.liquidations('a')[0].state == 'filled'
         assert not ex.positions('a')
         assert not ex.positions('b')
+        check(ex)
+
+
+def test_filtered_cross_valuation_uses_the_entire_portfolio_and_current_marks():
+    clock = Clock()
+    with Exchange(clock=clock) as ex:
+        setup(ex)
+        trade(ex, mode='cross')
+        ex.add_spot('ETH-USDT')
+        ex.add_swap('ETH-USDT-SWAP')
+        ex.credit('seller', 'ETH', '1')
+        ex.place_order('seller', 'ETH-USDT', side='sell', price='200', size='1')
+        ex.place_order('buyer', 'ETH-USDT', side='buy', price='200', size='1')
+        for owner, side in [('b', 'sell'), ('a', 'buy')]:
+            ex.place_order(owner, 'ETH-USDT-SWAP', side=side, mode='cross', price='200', size='1')
+
+        original = ex.store.records(Position, active=True)
+        (btc,) = ex.positions('a', SYM)
+        ratio = (10000 * UNIT) * UNIT // (3 * UNIT // 2)
+        assert btc.mark_price == 100 * UNIT
+        assert btc.mmr == UNIT // 2
+        assert btc.margin_ratio == ratio
+        assert [p.margin_ratio for p in ex.positions('a')] == [ratio, ratio]
+
+        clock.time += MAX_AGE + 1
+        spot(ex)
+        ex.tick()
+        (current,) = ex.positions('a', SYM)
+        assert current.mark_price == btc.mark_price
+        assert current.margin_ratio == 0
+        assert btc.margin_ratio == ratio
+        assert not ex.liquidations('a')
+        assert ex.store.records(Position, active=True) == original
+        check(ex)
+
+
+def test_healthy_pass_does_not_copy_position_snapshots():
+    with Exchange() as ex:
+        setup(ex)
+        trade(ex)
+        trade(ex, buyer='c', seller='seller', mode='cross')
+        with patch('agory.swap._Valuation.snapshot', side_effect=AssertionError('unexpected copy')):
+            ex.tick()
         check(ex)
