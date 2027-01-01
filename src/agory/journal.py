@@ -1,6 +1,7 @@
 """Append-only state changes and atomic, rebuildable SQLite projections."""
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -58,6 +59,8 @@ class Journal:
         self.lock = threading.RLock()
         self._books: dict[str, OrderBook] = {}
         self._changed_books: set[str] = set()
+        self._listeners: dict[str, set[Callable[[], None]]] = {}
+        self._first_signal: int | None = None
         self.writing = False
         self.clock = clock
         if path != ':memory:':
@@ -76,6 +79,27 @@ class Journal:
             with self.transaction(write=True):
                 rollups.replay(self.db)
 
+    def listen(self, owner: str, wake: Callable[[], None], *, enabled: bool) -> None:
+        """Register a nonblocking wakeup while the subscriber owns the journal lock."""
+        with self.lock:
+            if enabled:
+                self._listeners.setdefault(owner, set()).add(wake)
+            elif owner in self._listeners:
+                self._listeners[owner].discard(wake)
+                if not self._listeners[owner]:
+                    del self._listeners[owner]
+
+    def _signals(self) -> list[Callable[[], None]]:
+        if self._first_signal is None:
+            return []
+        # Use surviving rows only. A command may have rolled back a matching
+        # savepoint, then committed an unrelated cancellation in its place.
+        rows = self.db.execute(
+            "SELECT DISTINCT owner FROM events WHERE seq>=? AND owner<>''",
+            (self._first_signal,),
+        )
+        return [wake for row in rows for wake in self._listeners.get(row[0], ())]
+
     @contextmanager
     def transaction(self, *, write: bool = False) -> Generator[None]:
         with self.lock:
@@ -88,8 +112,16 @@ class Journal:
             self.writing = write
             try:
                 yield
+                signals = self._signals() if write else ()
                 self.db.commit()
+                for wake in signals:
+                    try:
+                        wake()
+                    except Exception:
+                        # A listener cannot turn a committed order into a failed command.
+                        logging.getLogger(__name__).exception('Subscriber wakeup failed')
             finally:
+                self._first_signal = None
                 self.writing = False
                 self._changed_books.clear()
                 if self.db.in_transaction:
@@ -228,6 +260,9 @@ class Journal:
             (*fields, json.dumps(asdict(record), separators=(',', ':'))),
         ).lastrowid
         self.db.execute('INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?)', (*fields, seq))
+        # A savepoint rollback can reuse an earlier sequence number.
+        if owner in self._listeners and seq is not None:
+            self._first_signal = min(self._first_signal or seq, seq)
         if isinstance(record, Order):
             self._changed_books.add(symbol)
         if isinstance(record, (Trade, PricePoint)):

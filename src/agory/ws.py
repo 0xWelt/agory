@@ -156,8 +156,22 @@ class Subscription:
         return frames
 
 
+class Wakeup:
+    """One coalesced edge on the socket loop, with no extra waiter task."""
+
+    def __init__(self):
+        self.loop = asyncio.get_running_loop()
+        self.signal: asyncio.Future[None] = self.loop.create_future()
+
+    def set(self) -> None:
+        if not self.signal.done():
+            self.signal.set_result(None)
+
+
 class Socket:
-    def __init__(self, ws: WebSocket, stream: str):
+    def __init__(self, ws: WebSocket, stream: str, changed: Wakeup):
+        self.changed = changed
+        self.queued = False
         self.service: FastAPI = ws.app
         self.auth: Identity = ws.app.state.identity
         self.stream = stream
@@ -237,7 +251,19 @@ class Socket:
             before = {sub.arg['channel'] for sub in self.subs.values()}
             after = {sub.arg['channel'] for sub in pending.values()}
             self.limits.replace_channels(self.actor.owner, self.id, before, after)
+            self.auth.store.listen(
+                self.actor.owner,
+                self.wake,
+                enabled=bool(after & {'orders', 'balance_and_position'}),
+            )
         self.subs = pending
+
+    def wake(self) -> None:
+        # Journal lock serializes this flag with updates(). The event is only
+        # a hint. Per-subscription cursors remain the source of delivery order.
+        if not self.queued:
+            self.changed.loop.call_soon_threadsafe(self.changed.set)
+            self.queued = True
 
     def disconnect(self) -> None:
         with self.auth.store.lock:
@@ -371,27 +397,45 @@ class Socket:
             return 1.0
         if any(sub.arg['channel'] == 'bbo-tbt' for sub in self.subs.values()):
             return 0.01
-        return 0.05 if self.stream == 'private' else 0.1
+        if self.stream != 'private':
+            return 0.1
+        if any(sub.arg['channel'] in ('account', 'positions') for sub in self.subs.values()):
+            return 0.05
+        # Revocation, independent database writers and lost hints.
+        return 0.25
 
     def updates(self) -> list[Frame]:
         with self.auth.store.transaction():
+            self.queued = False
             self.refresh()
             frames = []
             for sub in self.subs.values():
                 frames.extend(sub.read(self.auth.ex, self.actor.owner if self.actor else ''))
+                if (
+                    sub.arg['channel'] in ('orders', 'balance_and_position')
+                    and sub.seen < self.auth.store.sequence
+                ):
+                    self.wake()
             return frames
 
 
 async def incoming_frames(
-    websocket: WebSocket, period: Callable[[], float]
+    websocket: WebSocket, period: Callable[[], float], changed: Wakeup | None = None
 ) -> AsyncGenerator[Message | None]:
     # Leave one pending ASGI receive alive across snapshots. Cancelling the
     # receive on each timeout could discard a frame delivered on that boundary.
     pending = asyncio.create_task(websocket.receive())
     try:
         while True:
-            done, _ = await asyncio.wait({pending}, timeout=period())
-            if not done:
+            waiters: set[asyncio.Future[Any]] = {pending}
+            if changed:
+                waiters.add(changed.signal)
+            done, _ = await asyncio.wait(
+                waiters, timeout=period(), return_when=asyncio.FIRST_COMPLETED
+            )
+            if changed and changed.signal in done:
+                changed.signal = changed.loop.create_future()
+            if pending not in done:
                 yield None
                 continue
             message = pending.result()
@@ -405,7 +449,10 @@ async def incoming_frames(
 
 
 async def _dispatch(websocket: WebSocket, socket: Socket) -> None:
-    async with aclosing(incoming_frames(websocket, socket.poll_interval)) as incoming_stream:
+    changed = socket.changed if socket.stream == 'private' else None
+    async with aclosing(
+        incoming_frames(websocket, socket.poll_interval, changed)
+    ) as incoming_stream:
         async for incoming in incoming_stream:
             if socket.limits.clock() - socket.last_sent >= 30000:
                 await websocket.close(code=4004, reason='No data received in 30s')
@@ -439,7 +486,7 @@ async def endpoint(websocket: WebSocket) -> None:
     stream = websocket.url.path.rsplit('/', 1)[-1]
     try:
         same_origin(websocket)
-        socket = await run_in_threadpool(Socket, websocket, stream)
+        socket = await run_in_threadpool(Socket, websocket, stream, Wakeup())
     except ExchangeError:
         await websocket.close(code=1008)
         return
