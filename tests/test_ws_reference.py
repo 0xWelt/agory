@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from agory.server import create_app
 
-from tests.okx import WS, Case, Row, check_row, fields, required
+from tests.okx import CANDLES, WS, Case, Row, check_row, fields, required
 from tests.test_swap import SPOT, SYM, spot, trade
 from tests.test_ws import login
 
@@ -46,10 +46,12 @@ def test_channel(subscription: str) -> None:
         ack = ws.receive_json()
         if name == 'fills':
             # These local Lv1 accounts have no VIP4 entitlement.
+            assert set(ack) == {'event', 'code', 'msg', 'connId'}
             assert ack['event'] == 'error'
             assert ack['code'] == '64003'
             assert ack['connId']
             return
+        assert set(ack) == {'event', 'arg', 'connId'}
         assert ack['event'] == 'subscribe'
         assert ack['arg'] == arg
         assert ack['connId']
@@ -79,18 +81,23 @@ def test_channel(subscription: str) -> None:
 
 def _check_push(frame: Row, case: Case, arg: dict[str, str], *, private: bool) -> None:
     name = arg['channel']
-    assert frame['arg']['channel'] == name
+    assert frame['arg'] == (dict(arg, uid='a') if private else arg)
+    assert isinstance(frame['data'], list)
     assert frame['data']
-    if private:
-        assert frame['arg'] == dict(arg, uid='a')
+    envelope = {'arg', 'data'}
+    if name == 'books':
+        envelope.add('action')
+        assert frame['action'] == 'snapshot'
     if name in ('account', 'positions'):
+        envelope.update(('eventType', 'curPage', 'lastPage'))
         assert frame['eventType'] == 'snapshot'
         assert type(frame['curPage']) is int
         assert frame['lastPage'] is True
+    assert set(frame) == envelope
     if name == 'instruments':
         assert [d['instId'] for d in frame['data']] == ['LTC-USDT']
     for row in frame['data']:
-        if name.endswith('1m'):
+        if case['id'] in CANDLES:
             assert len(row) == len(fields(case['data']))
             assert all(isinstance(cell, str) for cell in row)
             assert row[-1] in ('0', '1')
@@ -130,6 +137,10 @@ def test_ws_actions() -> None:
                 assert required(case['params']) <= arg.keys() <= fields(case['params']).keys()
                 ws.send_json({'id': case['id'], 'op': op, 'args': [arg]})
                 ack = ws.receive_json()
+                assert set(ack) == {'id', 'op', 'code', 'msg', 'data', 'inTime', 'outTime'}
+                assert isinstance(ack['inTime'], str)
+                assert isinstance(ack['outTime'], str)
+                assert 10**15 <= int(ack['inTime']) <= int(ack['outTime']) < 10**16
                 assert ack['id'] == case['id']
                 assert ack['op'] == op
                 assert ack['code'] == '0'

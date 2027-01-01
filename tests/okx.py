@@ -20,6 +20,50 @@ WS: dict[str, Case] = REFERENCE['ws']
 EXPIRING = {'order', 'batch-orders', 'amend-order', 'amend-batch-orders'}
 
 
+# Minimum fields for the concrete success examples exercised here. A field can be
+# conditional in another product or account mode. Candle examples are tuples,
+# R33 has no maintenance events, and W17 tests the Lv1 rejection only.
+CANDLES: set[str] = {'R15', 'R16', 'R17', 'R18', 'R20', 'R22', 'W04', 'W14', 'W15'}
+EXAMPLE_FIELDS: dict[str, set[str]] = {
+    key: set(names.split())
+    for keys, names in {
+        'R01': 'ts balData posData',
+        'R02 W20': 'uTime details',
+        'R03 R04': 'billId ccy type subType balChg ts',
+        'R05': 'uid posMode acctStpMode',
+        'R06 R28 W08': 'instId instIdCode instType tickSz lotSz minSz state',
+        'R07 R41': 'instId lever mgnMode',
+        'R08': 'instId availBuy availSell',
+        'R09': 'instId maxBuy maxSell',
+        'R10 W18': 'instId posId mgnMode posSide pos uTime',
+        'R11': 'instId posId posSide closeTotalPos realizedPnl uTime',
+        'R12': 'level instType feeGroup ts',
+        'R13 W06 W07': 'asks bids ts seqId',
+        'R14': 'asks bids ts',
+        'R19 R25 W03': 'instId tradeId px sz side ts',
+        'R21 W12': 'instId idxPx ts',
+        'R23 R24 W01': 'instId last askPx bidPx ts',
+        'R26 W10': 'instId fundingRate fundingTime ts',
+        'R27': 'instId fundingRate fundingTime',
+        'R29 W11': 'instId markPx ts',
+        'R30 W09': 'instId oi ts',
+        'R31': 'instId premium ts',
+        'R32': 'ts',
+        'R34 R35': 'instId ordId tradeId billId fillPx fillSz fee ts',
+        'R36 R37 R38 R39 W16': 'instId ordId side sz accFillSz state uTime',
+        'R40': 'instId posSide type amt',
+        'R42': 'posMode',
+        'R43 R44 R45 R46 R47 R49 W21 W22 W23 W24 W25 W26': 'ordId sCode sMsg ts',
+        'R48': 'instId posSide clOrdId tag',
+        'W02': 'instId tradeId px sz side ts count seqId',
+        'W05': 'asks bids ts seqId prevSeqId checksum',
+        'W13': 'instType instId details',
+        'W19': 'pTime eventType',
+    }.items()
+    for key in keys.split()
+}
+
+
 def fields(spec: str) -> dict[str, str]:
     result = {}
     for entry in spec.split():
@@ -36,6 +80,11 @@ def required(spec: str) -> set[str]:
 def check_row(case: Case, row: Row, section: str = 'data') -> set[str]:
     """Return extra keys, but never waive a type mismatch on a documented key."""
     types = {'string': str, 'integer': int, 'array': list, 'boolean': bool, 'object': dict}
+    if section == 'data':
+        assert EXAMPLE_FIELDS[case['id']] <= row.keys(), (
+            case['id'],
+            EXAMPLE_FIELDS[case['id']] - row.keys(),
+        )
     schema = fields(case[section])
     extra = set()
     for name, value in row.items():
@@ -43,7 +92,14 @@ def check_row(case: Case, row: Row, section: str = 'data') -> set[str]:
             extra.add(name)
             continue
         assert type(value) is types[schema[name]], (case['id'], section, name, value)
-        if name in case and isinstance(value, list | dict):
+        if name in ('asks', 'bids'):
+            for level in value:
+                assert isinstance(level, list)
+                assert len(level) == 4
+                assert all(isinstance(v, str) for v in level)
+        elif isinstance(value, list) and name not in case:
+            assert all(isinstance(v, str) for v in value)
+        elif name in case and isinstance(value, list | dict):
             for obj in value if isinstance(value, list) else [value]:
                 extra.update(f'{name}.{k}' for k in check_row(case, obj, name))
     return extra

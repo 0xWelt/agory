@@ -339,7 +339,7 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
         elif name == 'order':
             operation['description'] += ' Supply instId, plus ordId or clOrdId.'
     schema = _object(
-        'code msg inTime outTime' if path in ORDER_POST else 'code msg',
+        'code msg inTime outTime' if write and path in ORDER_POST else 'code msg',
         data=_array(_response_item(path, write=write)),
     )
     schema['required'] = ['code', 'msg', 'data']
