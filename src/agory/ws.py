@@ -16,9 +16,9 @@ from agory.market import inst_type
 from agory.models import ExchangeError, Fill
 from agory.private import EXPIRING, MAX_BODY, decode, expiry, throttle
 from agory.sessions import same_origin
-from agory.streams import Frame, MarketCursor, business_channel, market_update
+from agory.streams import PAGE, Frame, MarketCursor, business_channel, market_update
 from agory.swap_account import ACCOUNT, account_data, position_row
-from agory.trading import TRADE, account_row, fill_event, order_event, trade_request
+from agory.trading import TRADE, account_row, order_event, trade_request
 
 
 if TYPE_CHECKING:
@@ -47,54 +47,57 @@ def invalid() -> ExchangeError:
 
 def _validate(arg: dict[str, str]) -> None:
     channel = arg.get('channel')
+    if channel == 'fills':
+        # The simulator exposes Lv1 accounts only. No credential can opt into VIP4.
+        raise ExchangeError('64003', 'Trading fee tier does not meet the channel requirement')
     if channel == 'account':
         if set(arg) - {'channel', 'ccy'}:
             raise invalid()
     elif channel == 'balance_and_position':
         if set(arg) != {'channel'}:
             raise invalid()
-    elif channel in ('orders', 'fills', 'positions'):
+    elif channel in ('orders', 'positions'):
+        if not arg.get('instType'):
+            raise ExchangeError('60027', 'Parameter instType cannot be empty')
         types = ('ANY', 'SWAP') if channel == 'positions' else ('ANY', 'SPOT', 'SWAP')
         if (
             set(arg) - {'channel', 'instType', 'instId', 'instFamily'}
-            or arg.get('instType', 'ANY') not in types
+            or arg['instType'] not in types
         ):
-            raise invalid()
+            raise ExchangeError('60018', 'Invalid channel or parameters')
     else:
-        raise invalid()
+        raise ExchangeError('60018', 'Invalid channel or parameters')
 
 
-def changes(ex: Exchange, owner: str, arg: dict[str, str], since: int) -> list[Frame]:
-    """Never expose another user's events, including intermediate fills of a sweep."""
-    channel = arg['channel']
+def order_changes(
+    ex: Exchange, owner: str, arg: dict[str, str], since: int
+) -> tuple[list[Frame], int]:
+    """Deliver only this owner's updates, including intermediate fills of a sweep."""
+    end = ex.store.sequence
     if since < 0:
-        return []
+        return [], end
+    # _record_fill writes Order followed by Fill. Join before limiting the page
+    # so a fill on the boundary stays attached to the right order revision.
     rows = ex.store.db.execute(
-        "SELECT seq,kind,payload FROM events WHERE seq>? AND owner=? AND kind IN ('Order','Fill') ORDER BY seq LIMIT 2001",
-        (since, owner),
+        """SELECT o.seq,o.payload, f.payload AS execution
+           FROM events o LEFT JOIN events f
+           ON f.seq=o.seq+1 AND f.kind='Fill' AND f.owner=o.owner
+           WHERE o.seq>? AND o.owner=? AND o.kind='Order' ORDER BY o.seq LIMIT ?""",
+        (since, owner, PAGE),
     ).fetchall()
-    if len(rows) > 2000:
-        raise ExchangeError('60014', 'Resubscribe and reconcile order history')
-    fills = {r['seq']: Fill(**json.loads(r['payload'])) for r in rows if r['kind'] == 'Fill'}
     frames: list[Frame] = []
-    for item in rows:
-        if (item['kind'] == 'Order') != (channel == 'orders'):
+    for event in rows:
+        order = Order(**json.loads(event['payload']))
+        if arg['instType'] not in ('ANY', inst_type(order.symbol)):
             continue
-        seq = item['seq']
-        if channel == 'orders':
-            order = Order(**json.loads(item['payload']))
-            # _record_fill writes an order followed immediately by the associated fill.
-            fill = fills.get(seq + 1)
-            row = order_event(order, fill if fill and fill.order_id == order.id else None)
-        else:
-            row = fill_event(ex, fills[seq])
-        if arg.get('instType', 'ANY') not in ('ANY', inst_type(row['instId'])):
+        if 'instFamily' in arg and order.symbol != arg['instFamily'] + '-SWAP':
             continue
-        if 'instFamily' in arg and row['instId'] != arg['instFamily'] + '-SWAP':
+        if arg.get('instId', order.symbol) != order.symbol:
             continue
-        if arg.get('instId', row['instId']) == row['instId']:
-            frames.append({'arg': arg, 'data': [row]})
-    return frames
+        fill = Fill(**json.loads(event['execution'])) if event['execution'] else None
+        row = order_event(order, fill if fill and fill.order_id == order.id else None)
+        frames.append({'arg': dict(arg, uid=owner), 'data': [row]})
+    return frames, rows[-1]['seq'] if len(rows) == PAGE else end
 
 
 @dataclass(slots=True)
@@ -204,7 +207,6 @@ class Subscription:
                 or channel
                 in (
                     'orders',
-                    'fills',
                     'books',
                     'books5',
                     'bbo-tbt',
@@ -220,8 +222,8 @@ class Subscription:
             return []
         if not owner:
             frames = market_update(ex, self.arg, self.cursor)
-        elif channel in ('orders', 'fills'):
-            frames = changes(ex, owner, self.arg, self.seen)
+        elif channel == 'orders':
+            frames, seq = order_changes(ex, owner, self.arg, self.seen)
         else:
             frames = self.portfolio.read(ex, owner, self.arg, since=self.seen)
         self.seen = (
@@ -298,10 +300,17 @@ class Socket:
                 if op == 'unsubscribe':
                     pending.pop(key, None)
                     continue
+                channel = arg.get('channel', '')
+                if 'uly' in arg:
+                    raise ExchangeError('64000', 'Use instFamily instead of uly')
                 if self.actor:
                     _validate(arg)
-                elif business_channel(arg.get('channel', '')) != (self.stream == 'business'):
-                    raise ExchangeError('60018', 'Wrong URL or channel')
+                elif self.stream == 'business' and not business_channel(channel):
+                    raise ExchangeError('64002', 'Channel not available on the business URL')
+                elif self.stream == 'public' and business_channel(channel):
+                    if channel == 'trades-all':
+                        raise ExchangeError('60018', 'Wrong URL or channel')
+                    raise ExchangeError('64001', 'Candles use the business URL')
                 sub = Subscription(arg)
                 pending[key] = sub
                 if len(pending) > 32:

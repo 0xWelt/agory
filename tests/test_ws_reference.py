@@ -21,10 +21,7 @@ _EXTRA = {
 }
 
 
-@pytest.mark.parametrize('subscription', [k for k in WS if ' channel ' in k])
-def test_channel(subscription: str) -> None:
-    path, _, name = subscription.split()
-    case = WS[subscription]
+def _argument(name: str) -> dict[str, str]:
     arg = {'channel': name}
     if name in ('instruments', 'liquidation-orders', 'orders', 'positions'):
         arg['instType'] = 'SWAP' if name in ('liquidation-orders', 'positions') else 'SPOT'
@@ -34,6 +31,14 @@ def test_channel(subscription: str) -> None:
             if name in ('mark-price', 'open-interest', 'funding-rate', 'mark-price-candle1m')
             else SPOT
         )
+    return arg
+
+
+@pytest.mark.parametrize('subscription', [k for k in WS if ' channel ' in k])
+def test_channel(subscription: str) -> None:
+    path, _, name = subscription.split()
+    case = WS[subscription]
+    arg = _argument(name)
     assert required(case['params']) <= arg.keys() <= fields(case['params']).keys()
     app = create_app()
     with TestClient(app) as web, web.websocket_connect(path) as ws:
@@ -50,6 +55,12 @@ def test_channel(subscription: str) -> None:
             login(ws, app.state.identity.new_key('a', 'wire', trade=True), ex.store.clock())
         ws.send_json({'op': 'subscribe', 'args': [arg]})
         ack = ws.receive_json()
+        if name == 'fills':
+            # These local Lv1 accounts have no VIP4 entitlement.
+            assert ack['event'] == 'error'
+            assert ack['code'] == '64003'
+            assert ack['connId']
+            return
         assert ack['event'] == 'subscribe'
         assert ack['arg'] == arg
         assert ack['connId']
@@ -59,7 +70,7 @@ def test_channel(subscription: str) -> None:
             ex.add_spot('LTC-USDT')
         if name in ('trades', 'trades-all'):
             spot(ex)
-        if name in ('orders', 'fills'):
+        if name == 'orders':
             ex.place_order('a', SPOT, side='sell', price='100', size='1')
             ex.place_order('buyer', SPOT, side='buy', price='100', size='1')
         if name == 'liquidation-orders':
@@ -69,6 +80,8 @@ def test_channel(subscription: str) -> None:
         frame = ws.receive_json()
         assert frame['arg']['channel'] == name
         assert frame['data']
+        if name == 'orders':
+            assert frame['arg'] == dict(arg, uid='a')
         if name == 'instruments':
             assert [d['instId'] for d in frame['data']] == ['LTC-USDT']
         for row in frame['data']:

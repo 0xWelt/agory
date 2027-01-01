@@ -407,22 +407,6 @@ def fill_row(ex: Exchange, fill: Fill) -> Row:
     return row
 
 
-def fill_event(ex: Exchange, fill: Fill) -> Row:
-    order = ex.get_order(fill.owner, fill.order_id, symbol=fill.symbol)
-    return {
-        'instId': fill.symbol,
-        'fillSz': fmt(fill.size),
-        'fillPx': fmt(fill.price),
-        'side': fill.side,
-        'ts': str(fill.time),
-        'ordId': order.id,
-        'clOrdId': order.client_id,
-        'tradeId': fill.trade_id,
-        'execType': 'M' if fill.maker else 'T',
-        'count': '1',
-    }
-
-
 def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
     ex.account(owner)
     now = str(ex.store.clock())

@@ -176,7 +176,9 @@ def test_business_paths_and_invalid_channels():
         mark = {'channel': 'mark-price-candle1m', 'instId': SYM}
         index = {'channel': 'index-candle1m', 'instId': SPOT}
         feed.send_json({'op': 'subscribe', 'args': [mark]})
-        assert feed.receive_json()['code'] == '60018'
+        assert feed.receive_json()['code'] == '64001'
+        bars.send_json({'op': 'subscribe', 'args': [MARK]})
+        assert bars.receive_json()['code'] == '64002'
         for arg in (index, mark, {'channel': 'trades-all', 'instId': SPOT}):
             subscribe(bars, arg)
         spot(ex)
