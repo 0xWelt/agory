@@ -124,7 +124,7 @@ class Portfolio:
             dict(
                 old,
                 pos='0',
-                availPos='0',
+                availPos='',
                 avgPx='',
                 margin='',
                 imr='',

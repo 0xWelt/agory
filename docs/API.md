@@ -90,21 +90,23 @@ Private REST requests always require signatures and private WebSockets require a
 | `GET /api/v5/trade/orders-history-archive` | Terminal order history |
 | `GET /api/v5/trade/fills` | Owner's executions with maker/taker flag, fee and PnL |
 | `GET /api/v5/trade/fills-history` | Historical executions |
-| `GET /api/v5/account/config` | Account ID and position mode |
-| `GET /api/v5/account/instruments` | Locally listed instruments |
-| `GET /api/v5/account/balance` | Balances, equity, available funds, holds and PnL. Optional comma-separated `ccy` |
+| `GET /api/v5/account/config` | Account ID, position mode and `acctStpMode` |
+| `GET /api/v5/account/instruments` | Local listings with permitted spot quote currencies |
+| `GET /api/v5/account/balance` | Nonzero balances, equity, available funds, holds and PnL. Optional comma-separated `ccy` |
 | `GET /api/v5/account/bills` | Issuance, reservations, releases, settlement and funding entries |
 | `GET /api/v5/account/bills-archive` | Historical ledger entries |
-| `GET /api/v5/account/trade-fee` | Per-instrument fee rates |
-| `GET /api/v5/account/max-size` | Estimated maximum opening size, optionally at a supplied price |
-| `GET /api/v5/account/max-avail-size` | Spendable quote and sellable base for spot, estimated contracts for swaps |
-| `GET /api/v5/account/positions` | Open legs, remaining closable size, mark, collateral, PnL and estimated liquidation level |
+| `GET /api/v5/account/trade-fee` | Fee groups by `instType`. Optionally select `instId` for spot, `instFamily` for swaps, or `groupId` alone within a type |
+| `GET /api/v5/account/max-size` | Up to five instruments. Spot `maxBuy` in base and `maxSell` in quote. Swap sizes in contracts |
+| `GET /api/v5/account/max-avail-size` | Spendable quote and sellable base for spot, available USDT collateral for swaps |
+| `GET /api/v5/account/positions` | Open legs, mark, collateral, PnL and estimated liquidation level. The terminal derives closable size from positions and pending orders |
 | `GET /api/v5/account/positions-history` | Closures grouped by position ID |
 | `GET /api/v5/account/account-position-risk` | Account balances and positions from one snapshot |
 | `GET /api/v5/account/leverage-info` | Leverage by instrument and margin mode |
 | `POST /api/v5/account/set-position-mode` | `net_mode` or `long_short_mode` when the account has no orders or positions |
 | `POST /api/v5/account/set-leverage` | Integer `lever` from 1 to 100. Cancel affected orders before changing it |
 | `POST /api/v5/account/position/margin-balance` | `add` or `reduce` isolated collateral with a positive `amt` |
+
+Prices and fees come from the simulator. Spot size estimates use the last trade when `px` is absent. Before the first trade supply an explicit price for a single instrument. Swap estimates use the internal mark in place of live price limits. The first ordinary spot fee schedules use groups 12–14, zero-fee spot uses 11, and ordinary swaps use 4–5. These are local assignments within the [instrument group definitions](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments). Additional schedules have no group and can be queried by pair or family. Agory does not estimate USD account equity or simulate VIP tiers.
 
 Use `after` for older records and `before` for newer records. Order history uses `ordId`, fills and bills use `billId`, and position history uses `uTime`. Private pages default to 100 records. Position history keeps tied timestamps on one page. Read later pages via REST when the terminal shows only the latest batch.
 

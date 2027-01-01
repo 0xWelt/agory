@@ -175,8 +175,15 @@ def _snapshot(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[F
         path = MARKET + ('ticker' if channel == 'tickers' else channel)
     else:
         path = '/api/v5/public/' + channel
-    params = {**arg, 'instType': 'SWAP'} if channel in ('mark-price', 'open-interest') else arg
+    params = {k: v for k, v in arg.items() if k != 'channel'}
+    if channel in ('mark-price', 'open-interest'):
+        params['instType'] = 'SWAP'
     rows = public_data(ex, path, params)
+    if channel == 'instruments':
+        for row in rows:
+            if isinstance(row, dict):
+                row.pop('maxLmtAmt', None)
+                row.pop('maxMktAmt', None)
     if not rows and channel in ('mark-price', 'open-interest'):
         raise ExchangeError('60012', 'Expected a swap instrument')
     comparable = [

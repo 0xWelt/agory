@@ -1,4 +1,4 @@
-import { product } from './market';
+import { api, product, type Row } from './market';
 export const kinds: Record<string, string> = {
   limit: '限价',
   market: '市价',
@@ -76,4 +76,58 @@ export function swapOrder(
     sz,
     ...(ordType === 'market' ? {} : { px }),
   };
+}
+
+export type TradeFees = {
+  feeGroup?: { groupId: string; maker: string; taker: string }[];
+  makerU?: string;
+  takerU?: string;
+};
+export function swapFee(fees: TradeFees | undefined, groupId: string) {
+  if (!fees) return undefined;
+  const rate = fees.feeGroup?.find((row) => row.groupId === groupId);
+  const maker = rate?.maker ?? fees.makerU;
+  const taker = rate?.taker ?? fees.takerU;
+  if (!maker || !taker) return undefined;
+  return (+maker < +taker ? maker : taker).replace(/^-/, '');
+}
+
+export async function pendingOrders(path: string, load: (path: string) => Promise<Row[]> = api) {
+  const rows: Row[] = [];
+  const seen = new Set<string>();
+  let target = path;
+  for (;;) {
+    const page = await load(target);
+    for (const order of page) {
+      if (!order.ordId || seen.has(order.ordId)) throw Error('未能核对未成交委托，请刷新。');
+      seen.add(order.ordId);
+      rows.push(order);
+    }
+    if (page.length < 100) return rows;
+    target = path + '&after=' + encodeURIComponent(page[page.length - 1].ordId);
+  }
+}
+
+export function closable(position: Row, side: string, orders: Row[]) {
+  // Use exact fixed-point lots. A partially filled close reserves only its remainder.
+  const scale = 100000000n;
+  const units = (s: string) => {
+    const [amount, denominator] = fraction(s);
+    return (amount * scale) / denominator;
+  };
+  let free = units(position.pos.replace(/^-/, ''));
+  for (const o of orders) {
+    if (
+      o.instId === position.instId &&
+      o.tdMode === position.mgnMode &&
+      o.posSide === position.posSide &&
+      o.side === side
+    )
+      free -= units(o.sz) - units(o.accFillSz);
+  }
+  if (free <= 0n) return '0';
+  const tail = String(free % scale)
+    .padStart(8, '0')
+    .replace(/0+$/, '');
+  return String(free / scale) + (tail ? '.' + tail : '');
 }

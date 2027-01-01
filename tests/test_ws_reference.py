@@ -12,7 +12,6 @@ from tests.test_ws import login
 
 _EXTRA = {
     'W03': 'count seqId',
-    'W08': 'maxLmtAmt maxMktAmt',
     'W10': 'valid',
     'W11': 'valid',
     'W12': 'valid',

@@ -3,7 +3,7 @@ import { expect, test } from 'vite-plus/test';
 import { Terminal } from './App';
 import { Positions } from './Swap';
 import { channels } from './market';
-import { aligned, direction, size, swapOrder } from './orders';
+import { aligned, direction, size, swapOrder, swapFee, closable, pendingOrders } from './orders';
 import { usable } from './useSwap';
 
 const id = 'BTC-USDT-SWAP';
@@ -123,4 +123,42 @@ test('full-balance sizing includes the fee on leveraged notional', () => {
   expect(size('100.2', '100', '0.000001', 100, '1', '0.002')).toBe('1');
   expect(size('20.2', '100', '0.000001', 100, '5', '0.002')).toBe('1');
   expect(size('108.8', '300', '0.000001', 100, '1', '0.002')).toBe('0.361942');
+});
+
+test('fee estimates select the instrument group and USDT swap fallback', () => {
+  const fees = {
+    feeGroup: [
+      { groupId: '4', maker: '0', taker: '0' },
+      { groupId: '5', maker: '-0.0002', taker: '-0.0008' },
+    ],
+  };
+  expect(swapFee(fees, '5')).toBe('0.0008');
+  expect(swapFee(fees, '4')).toBe('0');
+  expect(swapFee(fees, 'other')).toBeUndefined();
+  expect(swapFee({ makerU: '-0.0003', takerU: '-0.001' }, '')).toBe('0.001');
+});
+
+test('closable size accounts for all pages and only the unfilled part of this leg', async () => {
+  const pos = { instId: id, mgnMode: 'isolated', posSide: 'net', pos: '-3.00000001' };
+  const order = {
+    instId: id,
+    tdMode: 'isolated',
+    posSide: 'net',
+    side: 'buy',
+    sz: '2',
+    accFillSz: '1.5',
+  };
+  const rows = await pendingOrders('orders?instType=SWAP', async (path) =>
+    path.endsWith('after=101')
+      ? [{ ...order, ordId: '100' }]
+      : Array.from({ length: 100 }, (_, i) => ({
+          ...order,
+          ordId: String(200 - i),
+          tdMode: 'cross',
+        })),
+  );
+  expect(rows).toHaveLength(101);
+  expect(closable(pos, 'buy', rows)).toBe('2.50000001');
+  expect(closable(pos, 'sell', rows)).toBe('3.00000001');
+  expect(closable({ ...pos, pos: '0.1' }, 'buy', rows)).toBe('0');
 });

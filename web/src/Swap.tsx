@@ -1,7 +1,18 @@
 import { useState } from 'react';
 import { closeRequest, reconcileClose, type CloseRequest } from './close';
 import { api, message, number, useSnapshot, type Row } from './market';
-import { aligned, direction, kinds, positive, size, swapOrder } from './orders';
+import {
+  aligned,
+  closable,
+  pendingOrders,
+  direction,
+  kinds,
+  positive,
+  size,
+  swapOrder,
+  swapFee,
+  type TradeFees,
+} from './orders';
 import type { Props } from './Trading';
 import type { SwapState } from './useSwap';
 
@@ -81,14 +92,11 @@ export function SwapTicket({
   const hedged = s.mode === 'long_short_mode';
   const { side, posSide } = direction(hedged, buy, closing);
   const id = m.instId;
-  const fees = useSnapshot<Row>(
-    'account/trade-fee?instType=SWAP&instId=' + encodeURIComponent(id),
+  const fees = useSnapshot<TradeFees>(
+    'account/trade-fee?instType=SWAP&instFamily=' + encodeURIComponent(m.instFamily),
     0,
   );
-  const rate = fees.data?.[0];
-  const fee = rate
-    ? (+rate.maker < +rate.taker ? rate.maker : rate.taker).replace(/^-/, '')
-    : undefined;
+  const fee = swapFee(fees.data?.[0], m.groupId);
   const lev = useSnapshot<Row>(
     'account/leverage-info?instId=' + encodeURIComponent(id) + '&mgnMode=' + tdMode,
     epoch,
@@ -98,7 +106,14 @@ export function SwapTicket({
     lev.data?.find((r) => !r.posSide || r.posSide === 'net')?.lever;
   const position = s.positions?.find((r) => r.mgnMode === tdMode && r.posSide === posSide);
   const canClose = position && (hedged || (buy ? +position.pos < 0 : +position.pos > 0));
-  const available = canClose ? (position.availPos || position.pos).replace(/^-/, '') : '0';
+  const holds = useSnapshot<Row>(
+    closing && canClose
+      ? 'trade/orders-pending?instType=SWAP&instId=' + encodeURIComponent(id)
+      : '',
+    epoch,
+    pendingOrders,
+  );
+  const available = canClose ? (holds.data ? closable(position, side, holds.data) : '') : '0';
   const usdt = balances?.find((b) => b.ccy === 'USDT');
   const free = usdt?.availEq || usdt?.availBal || (balances ? '0' : '');
   const market = kind === 'market',
@@ -307,7 +322,9 @@ export function SwapTicket({
         <div className="row">
           <small>{closing ? '可平数量' : '预估初始保证金'}</small>
           {closing
-            ? available + ' 张'
+            ? available
+              ? available + ' 张'
+              : holds.error || '核对中…'
             : validQty && validPrice && ref && lever
               ? number((openingQty * +ref * +(m.ctVal || 1)) / +lever) + ' USDT'
               : '—'}
@@ -331,7 +348,7 @@ export function SwapTicket({
             ? '价格须为 ' + m.tickSz + ' 的整数倍'
             : qty && !validQty
               ? '请检查最小张数和数量步长'
-              : closing && +qty > +available
+              : closing && available && +qty > +available
                 ? '超过可平数量'
                 : command.notice}
         </div>
