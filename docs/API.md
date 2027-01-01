@@ -6,7 +6,7 @@ Reference checked on 2027-01-01. The [contract tests](../tests/test_contract.py)
 
 ## Connect an agent
 
-Start the [local server](../README.md#run-from-source). Create an account in the administration page, assign virtual assets, then sign in **as that account** and open **API 密钥**. Use read access for data clients and trading access for orders and position settings. The secret and passphrase are shown once. Administration uses the browser session.
+Start the [local server](../README.md#run-from-pypi). Create an account in the administration page, assign virtual assets, then sign in **as that account** and open **API 密钥**. Use read access for data clients and trading access for orders and position settings. The secret and passphrase are shown once. Administration uses the browser session.
 
 [LocalClient](../examples/local_client.py) signs requests with the Python standard library. Set `AGORY_API_KEY`, `AGORY_SECRET_KEY` and `AGORY_PASSPHRASE` from this account’s Agory key. Run `uv run --frozen python examples/local_client.py` for a read-only balance query. It connects to `127.0.0.1` on port 8000 unless `AGORY_PORT` is set.
 

@@ -8,6 +8,7 @@
   <a href="https://github.com/0xWelt/agory/stargazers"><img src="https://img.shields.io/github/stars/0xWelt/agory?style=flat&amp;color=53e5c1" alt="GitHub Stars" /></a>
   <a href="https://github.com/0xWelt/agory/actions/workflows/lint.yml"><img src="https://github.com/0xWelt/agory/actions/workflows/lint.yml/badge.svg?branch=main" alt="Lint" /></a>
   <a href="https://github.com/0xWelt/agory/actions/workflows/ci.yml"><img src="https://github.com/0xWelt/agory/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://pypi.org/project/agory/"><img src="https://img.shields.io/pypi/v/agory" alt="PyPI" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.14-3776ab" alt="Python 3.14" /></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-94abff" alt="React 19" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" /></a>
@@ -19,9 +20,19 @@ Agory 是一个可自托管的开源虚拟交易所。人和 AI Agent 通过网�
 
 [接口清单](API.md) · [双账户示例](../examples/two_agents.py) · [部署与恢复](operations.md)
 
+## 从 PyPI 启动
+
+Agory 从 0.2.0 起内置网页交易台。在你想存放市场数据的目录中，用 [uv](https://docs.astral.sh/uv/) 运行以下命令。
+
+```sh
+uvx --python 3.14 agory@latest serve --db market.sqlite3
+```
+
+打开[交易台](http://127.0.0.1:8000)，创建首个管理员 `alice`。下次在同一目录运行相同命令即可恢复市场。
+
 ## 从源码启动
 
-交易功能使用仓库源码。PyPI 上的 0.1.1 是早期连接预览版。
+也可以使用 Docker Compose 构建镜像并初始化独立的市场。
 
 ```sh
 git clone https://github.com/0xWelt/agory.git
@@ -32,6 +43,8 @@ docker compose up -d --wait
 ```
 
 按提示输入本地管理员密码，用 `alice` 登录[交易台](http://127.0.0.1:8000)。同一数据卷只需要初始化一次，以后运行 `docker compose up -d --wait` 即可。
+
+## 完成第一笔交易
 
 1. 在[管理页](http://127.0.0.1:8000/admin)创建 `bob`，给 `alice` 分配 10 BTC，给 `bob` 分配 1,000 USDT。
 2. 在**现货**页用 `alice` 以 100 挂卖 10 BTC。切换到 `bob`，以 101 买入 4 BTC。系统按卖单价格 100 撮合，实际花费 400 USDT。切回 `alice`，可撤销剩余 6 BTC。
