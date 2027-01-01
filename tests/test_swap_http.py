@@ -117,7 +117,7 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     assert b.post(place, dict(LONG, px='105', sz='1', reduceOnly=True))['code'] == '0'
     close = {'instId': SYM, 'mgnMode': 'isolated', 'autoCxl': True}
     receipt = a.post(TRADE + 'close-position', close)['data']
-    assert receipt[0]['state'] == 'filled'
+    assert receipt == [{'instId': SYM, 'posSide': 'net', 'clOrdId': '', 'tag': ''}]
     assert a.post(TRADE + 'close-position', close)['code'] == '51023'
     assert not a.get(positions)['data']
     assert not b.get(positions)['data']
@@ -239,3 +239,49 @@ def test_invalid_swap_settings(path: str, body: object) -> None:
         with pytest.raises(ExchangeError):
             trade_request(ex, 'a', path, body)
         assert ex.store.sequence == before
+
+
+@pytest.mark.parametrize(('liquidity', 'left'), [('0', '3'), ('1', '2'), ('3', '0')])
+def test_close_ack_is_independent_of_fills(liquidity: str, left: str) -> None:
+    app = create_app()
+    with TestClient(app) as web:
+        ex = app.state.exchange
+        for user in ('a', 'b', 'buyer', 'seller'):
+            ex.create_account(user)
+            ex.credit(user, 'USDT', '10000')
+        ex.credit('seller', 'BTC', '5')
+        spot(ex)
+        trade(ex, size='3')
+        if liquidity != '0':
+            ex.place_order(
+                'b', SYM, side='buy', mode='isolated', size=liquidity, price='101', reduce_only=True
+            )
+        a = Agent(web, app.state.identity.new_key('a', 'close', trade=True))
+        body = {
+            'instId': SYM,
+            'clOrdId': 'close1',
+            'tag': 'exit',
+            'mgnMode': 'isolated',
+            'autoCxl': False,
+        }
+        close = TRADE + 'close-position'
+        for bad in (
+            dict(body, autoCxl='true'),
+            dict(body, mgnMode='bad'),
+            dict(body, posSide='long'),
+        ):
+            assert a.post(close, bad)['code'] == '51000'
+        result = a.post(close, body)
+        expected = {'instId': SYM, 'clOrdId': 'close1', 'tag': 'exit', 'posSide': 'net'}
+        assert result == {'code': '0', 'msg': '', 'data': [expected]}
+        # Reconcile after a lost acknowledgment using the original client ID.
+        order = a.get(TRADE + 'order?instId=' + SYM + '&clOrdId=close1')['data'][0]
+        assert order['accFillSz'] == liquidity
+        assert order['state'] == ('filled' if left == '0' else 'canceled')
+        rows = a.get(TRADE + 'fills?instType=SWAP&instId=' + SYM + '&ordId=' + order['ordId'])[
+            'data'
+        ]
+        assert [r['fillSz'] for r in rows] == ([] if liquidity == '0' else [liquidity])
+        positions = a.get(ACCOUNT + 'positions?instType=SWAP&instId=' + SYM)['data']
+        assert [p['pos'] for p in positions] == ([] if left == '0' else [left])
+        check(ex)

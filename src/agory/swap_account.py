@@ -277,9 +277,12 @@ def _settings(ex: Exchange, owner: str, path: str, p: dict[str, str], token: str
     if path == ACCOUNT + 'position/margin-balance':
         return _margin(ex, owner, p, token)
     _fields(p, {'instId', 'posSide', 'mgnMode', 'autoCxl', 'clOrdId', 'tag', 'ccy'})
-    if p.get('autoCxl', 'false') not in ('true', 'false'):
-        raise ExchangeError('51000', 'Invalid autoCxl')
-    receipt = ex.close_position(
+    if not symbol or mode not in ('isolated', 'cross'):
+        raise ExchangeError('51000', 'Expected instId and mgnMode')
+    allowed = ('net',) if ex.position_mode(owner) == 'net_mode' else ('long', 'short')
+    if side not in allowed:
+        raise ExchangeError('51000', 'Invalid posSide')
+    ex.close_position(
         owner,
         symbol,
         mode,
@@ -289,10 +292,12 @@ def _settings(ex: Exchange, owner: str, path: str, p: dict[str, str], token: str
         tag=p.get('tag', ''),
         command_id=token,
     )
-    result = ex.get_order(owner, receipt.order_id)
-    return dict(
-        p, posSide=side, ordId=receipt.order_id, state=result.state, accFillSz=fmt(result.filled)
-    )
+    return {
+        'instId': symbol,
+        'posSide': side,
+        'clOrdId': p.get('clOrdId', ''),
+        'tag': p.get('tag', ''),
+    }
 
 
 def change_account(ex: Exchange, owner: str, path: str, body: object, token: str | None) -> Row:
@@ -301,7 +306,9 @@ def change_account(ex: Exchange, owner: str, path: str, body: object, token: str
     p: dict[str, str] = {}
     for field, raw in body.items():
         value = raw
-        if field == 'autoCxl' and isinstance(value, bool):
+        if field == 'autoCxl':
+            if not isinstance(value, bool):
+                raise ExchangeError('51000', 'Invalid autoCxl')
             value = 'true' if value else 'false'
         if not isinstance(value, str):
             raise ExchangeError('51000', 'Expected string parameter')

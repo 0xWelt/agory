@@ -123,10 +123,8 @@ def _field(field: str, *, body: bool = False) -> Schema:
         info['description'] = _DESCRIPTIONS[field]
     if field in _ENUMS and (body or field != 'ordType'):
         info['enum'] = _ENUMS[field]
-    if field in ('cxlOnFail', 'reduceOnly'):
+    if field in ('autoCxl', 'cxlOnFail', 'reduceOnly'):
         info = {'type': 'boolean'}
-    elif field == 'autoCxl':
-        info = {'oneOf': [{'type': 'boolean'}, {'type': 'string', 'enum': ['true', 'false']}]}
     elif body and field == 'type':
         info['enum'] = ['add', 'reduce']
     elif not body and field == 'sz':
@@ -290,7 +288,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'max-avail-size': 'instId availBuy availSell ccy',
         'config': 'uid mainUid acctLv posMode stpMode',
         'margin-balance': 'instId posSide amt type leverage ccy',
-        'close-position': 'instId mgnMode posSide clOrdId tag ordId state accFillSz',
+        'close-position': 'instId posSide clOrdId tag',
     }
     row = _object(names[name])
     if name in ('mark-price', 'funding-rate', 'index-tickers'):
