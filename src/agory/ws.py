@@ -13,6 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from agory.book import Order
 from agory.cash_stream import cash_updates
+from agory.codec import decoder
 from agory.limits import Limits, Rule, Window
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
@@ -89,14 +90,14 @@ def order_changes(
     ).fetchall()
     frames: list[Frame] = []
     for event in rows:
-        order = Order(**json.loads(event['payload']))
+        order = decoder(Order).decode(event['payload'])
         if arg['instType'] not in ('ANY', inst_type(order.symbol)):
             continue
         if 'instFamily' in arg and order.symbol != arg['instFamily'] + '-SWAP':
             continue
         if arg.get('instId', order.symbol) != order.symbol:
             continue
-        fill = Fill(**json.loads(event['execution'])) if event['execution'] else None
+        fill = decoder(Fill).decode(event['execution']) if event['execution'] else None
         row = order_event(order, fill if fill and fill.order_id == order.id else None)
         frames.append({'arg': dict(arg, uid=owner), 'data': [row]})
     return frames, rows[-1]['seq'] if len(rows) == PAGE else end

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from agory import rollups
 from agory.book import Order, OrderBook
+from agory.codec import decoder
 from agory.models import ExchangeError, Receipt, Trade
 from agory.swap_prices import PricePoint
 
@@ -197,7 +198,7 @@ class Journal:
             sql += ' AND symbol=?'
             params.append(symbol)
         for row in self.db.execute(sql + ' ORDER BY seq', params):
-            yield model(**json.loads(row[0]))
+            yield decoder(model).decode(row[0])
 
     def execute(
         self,
@@ -275,7 +276,7 @@ class Journal:
                 'SELECT payload FROM latest JOIN events USING(seq) WHERE latest.kind=? AND latest.key=?',
                 (model.__name__, key),
             ).fetchone()
-            return model(**json.loads(row[0])) if row else None
+            return decoder(model).decode(row[0]) if row else None
 
     def client_order(self, owner: str, client_id: str, symbol: str = '') -> Order | None:
         """Find the newest current revision, including completed orders after ID reuse."""
@@ -288,7 +289,7 @@ class Journal:
             ORDER BY e.seq DESC LIMIT 1"""
         with self.lock:
             row = self.db.execute(sql, (owner, client_id, symbol, symbol)).fetchone()
-            return Order(**json.loads(row[0])) if row else None
+            return decoder(Order).decode(row[0]) if row else None
 
     def records[T](
         self,
@@ -317,9 +318,10 @@ class Journal:
         if before is not None:
             sql += ' AND l.seq<?'
             args.append(before)
+        decode = decoder(model).decode
         with self.lock:
             return [
-                model(**json.loads(row[0]))
+                decode(row[0])
                 for row in self.db.execute(sql + ' ORDER BY l.seq DESC LIMIT ?', (*args, limit))
             ]
 
@@ -353,7 +355,7 @@ class Journal:
             with self.lock:
                 page = self.db.execute(sql, params).fetchall()
             for row in page:
-                yield model(**json.loads(row['payload']))
+                yield decoder(model).decode(row['payload'])
             if len(page) < 100:
                 break
             if ascending:
@@ -391,7 +393,7 @@ class Journal:
             params = (model.__name__, owner, trade_id)
         with self.lock:
             row = self.db.execute(sql, params).fetchone()
-        return model(**json.loads(row[0])) if row else None
+        return decoder(model).decode(row[0]) if row else None
 
     def samples[T](
         self, model: type[T], symbol: str, *, after: int = 2**63 - 1, before: int = 0
@@ -405,7 +407,7 @@ class Journal:
             with self.lock:
                 page = self.db.execute(sql, (model.__name__, symbol, top, before)).fetchall()
             for row in page:
-                yield model(**json.loads(row['payload']))
+                yield decoder(model).decode(row['payload'])
             if len(page) < 128:
                 break
             top = page[-1]['seq']

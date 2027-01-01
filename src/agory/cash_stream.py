@@ -1,9 +1,9 @@
 """Event-driven cash and position updates for the balance_and_position channel."""
 
-import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from agory.codec import decoder
 from agory.models import Balance, Bill, Fill, fmt
 from agory.streams import PAGE, Frame
 from agory.swap import CCY, Position
@@ -71,7 +71,7 @@ def _snapshot(ex: Exchange, owner: str, now: int) -> list[Frame]:
             (owner,),
         )
         for row in rows:
-            bill = Bill(**json.loads(row[0]))
+            bill = decoder(Bill).decode(row[0])
             if bill.currency in pending and bill.available_change + bill.frozen_change:
                 cash.append(_cash(bill.currency, pending.pop(bill.currency), bill.time))
                 if not pending:
@@ -130,18 +130,17 @@ def cash_updates(ex: Exchange, owner: str, since: int) -> tuple[list[Frame], int
     change = _Change()
     for seq, kind, payload in rows:
         fill = None
-        value = json.loads(payload)
         if kind == 'Bill':
-            if not change.post(Bill(**value)):
+            if not change.post(decoder(Bill).decode(payload)):
                 continue
         elif kind == 'Position':
             if not change.event:
                 continue
-            change.position = Position(**value)
+            change.position = decoder(Position).decode(payload)
             if change.event in ('filled', 'liquidation'):
                 continue
         else:
-            fill = Fill(**value)
+            fill = decoder(Fill).decode(payload)
         frames.append(change.finish(ex, owner, now, seq, fill))
         if len(frames) == PAGE:
             return frames, seq

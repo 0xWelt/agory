@@ -6,6 +6,7 @@ from itertools import groupby
 from typing import TYPE_CHECKING, NamedTuple
 
 from agory.bars import SHORT, interval
+from agory.codec import decoder
 from agory.models import Trade, multiply
 from agory.swap_prices import PricePoint
 
@@ -67,7 +68,7 @@ def append(db: sqlite3.Connection, seq: int, symbol: str, point: Sample) -> None
     ).fetchone()
     new = Summary.sample(seq, point)
     if row:
-        old = Summary(*json.loads(row[1]))
+        old = decoder(Summary).decode(row[1])
         if old.time // MINUTE == point.time // MINUTE:
             # Python JSON integers preserve exact values beyond SQLite's int64.
             db.execute(
@@ -92,7 +93,7 @@ def replay(db: sqlite3.Connection) -> None:
         'SELECT seq,kind,symbol,payload ' + _UNPROJECTED + ' ORDER BY seq'
     ):
         model = Trade if kind == 'Trade' else PricePoint
-        append(db, seq, symbol, model(**json.loads(payload)))
+        append(db, seq, symbol, decoder(model).decode(payload))
 
 
 def minutes(store: Journal, model: type[Sample], symbol: str, since: int = 0) -> Iterator[Summary]:
@@ -103,7 +104,7 @@ def minutes(store: Journal, model: type[Sample], symbol: str, since: int = 0) ->
         with store.lock:
             page = store.db.execute(sql, (model.__name__, symbol, since, top)).fetchall()
         for row in page:
-            yield Summary(*json.loads(row[1]))
+            yield decoder(Summary).decode(row[1])
         if len(page) < 128:
             break
         top = page[-1][0]
