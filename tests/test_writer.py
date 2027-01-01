@@ -117,7 +117,7 @@ def test_http_ws_and_risk_share_the_server_writer(monkeypatch: pytest.MonkeyPatc
             assert ws.receive_json()['code'] == '0'
         assert not ex.orders()
         assert {writer for writer, _ in submitted} == {app.state.writer}
-        assert {'step', 'execute_http', '_process'} <= {name for _, name in submitted}
+        assert {'step', '_write', '_process'} <= {name for _, name in submitted}
 
 
 def test_queued_order_rechecks_deadline_and_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -135,7 +135,7 @@ def test_queued_order_rechecks_deadline_and_credentials(monkeypatch: pytest.Monk
 
         async def delay(fn: Callable[..., Any], *args, **kwargs) -> Any:
             nonlocal now
-            if getattr(fn, '__name__', '') == 'execute_http':
+            if getattr(fn, '__name__', '') == '_write':
                 now += 100
                 if now > cutoff:
                     app.state.identity.revoke('owner', key['apiKey'])

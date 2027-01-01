@@ -64,6 +64,7 @@ class Journal:
         self._listeners: dict[str, set[Callable[[], None]]] = {}
         self._first_signal: int | None = None
         self.writing = False
+        self._grouped = False
         self.clock = clock
         if read_only:
             uri = Path(path).resolve().as_uri() + '?mode=ro'
@@ -115,8 +116,52 @@ class Journal:
         return [wake for row in rows for wake in self._listeners.get(row[0], ())]
 
     @contextmanager
+    def order_group(self) -> Generator[None]:
+        """Share one durable commit among consecutive single-order commands."""
+        with self.lock:
+            if self.db.in_transaction:
+                raise RuntimeError('Nested command')
+            try:
+                with self.transaction(write=True):
+                    self._grouped = True
+                    try:
+                        yield
+                    finally:
+                        self._grouped = False
+                    if not self.db.in_transaction:
+                        raise RuntimeError('Order group rolled back')
+            except BaseException:
+                # Earlier orders in the group may have advanced the cache to
+                # revisions that will be reused after a failed outer commit.
+                self._books.clear()
+                raise
+
+    @contextmanager
+    def _group_command(self) -> Generator[None]:
+        if not self.db.in_transaction:
+            raise RuntimeError('Order group rolled back')
+        self.db.execute('SAVEPOINT command')
+        self._grouped = False
+        try:
+            yield
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute('ROLLBACK TO command')
+            raise
+        finally:
+            self._grouped = True
+            # The next command can apply order deltas from preceding commands.
+            self._changed_books.clear()
+            if self.db.in_transaction:
+                self.db.execute('RELEASE command')
+
+    @contextmanager
     def transaction(self, *, write: bool = False) -> Generator[None]:
         with self.lock:
+            if write and self._grouped:
+                with self._group_command():
+                    yield
+                return
             if self.db.in_transaction:
                 if write:
                     raise RuntimeError('Nested command')

@@ -21,7 +21,7 @@ from agory.portfolio import Portfolio
 from agory.private import EXPIRING, MAX_BODY, expiry, parse_body
 from agory.sessions import same_origin
 from agory.streams import PAGE, Frame, MarketCursor, business_channel, market_update
-from agory.trading import TRADE, order_event, trade_request
+from agory.trading import SINGLE_ORDERS, TRADE, order_event, trade_request
 
 
 if TYPE_CHECKING:
@@ -366,15 +366,19 @@ class Socket:
             )
         except ExchangeError as exc:
             reply = {'code': exc.code, 'msg': str(exc), 'data': []}
-        return dict(
-            reply, op=op, inTime=str(now * 1000), outTime=str(self.auth.store.clock() * 1000)
-        )
+        return dict(reply, op=op, inTime=str(now * 1000))
 
     async def handle(self, raw: bytes) -> list[Frame]:
         message = parse_body(raw) if len(raw) <= 4096 else await run_in_threadpool(parse_body, raw)
         op = message.get('op') if isinstance(message, dict) else None
         if self.stream == 'private' and isinstance(op, str) and op in OPS:
-            return await self.service.state.writer.submit(self._process, message)
+            writer = self.service.state.writer
+            send = writer.order if OPS[op] in SINGLE_ORDERS else writer.submit
+            frames = await send(self._process, message)
+            for frame in frames:
+                if 'inTime' in frame:
+                    frame['outTime'] = str(self.auth.store.clock() * 1000)
+            return frames
         return await run_in_threadpool(self._process, message)
 
     def _process(self, message: object) -> list[Frame]:
