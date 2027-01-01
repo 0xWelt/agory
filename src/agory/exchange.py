@@ -53,14 +53,7 @@ class Exchange(swap.SwapLedger):
         if order_id:
             order = self.store.get(Order, order_id)
         elif client_id:
-            order = next(
-                (
-                    o
-                    for o in self.orders(owner, symbol or None, active=None)
-                    if o.client_id == client_id
-                ),
-                None,
-            )
+            order = self.store.client_order(owner, client_id, symbol)
         if not order or order.owner != owner or (symbol and order.symbol != symbol):
             raise ExchangeError('51603', 'Order does not exist')
         return order
@@ -377,8 +370,12 @@ class Exchange(swap.SwapLedger):
         def place() -> str:
             self.account(owner)
             market = self.instrument(symbol)
-            if client_id and any(o.client_id == client_id for o in self.orders(owner)):
-                raise ExchangeError('51016', 'Client ID already in use')
+            if client_id:
+                # Reuse is allowed only once the previous order is terminal.
+                # Check across products under the same lock as the placement.
+                previous = self.store.client_order(owner, client_id)
+                if previous and previous.active:
+                    raise ExchangeError('51016', 'Client ID already in use')
             seq = self.store.sequence + 1
             now = self.store.clock()
             order = Order(

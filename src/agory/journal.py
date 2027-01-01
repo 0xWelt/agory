@@ -10,6 +10,7 @@ from dataclasses import asdict, is_dataclass
 from typing import TYPE_CHECKING, Any
 
 from agory import rollups
+from agory.book import Order
 from agory.models import ExchangeError, Receipt, Trade
 from agory.swap_prices import PricePoint
 
@@ -35,6 +36,8 @@ CREATE INDEX IF NOT EXISTS by_market ON latest(kind,symbol,active,seq);
 CREATE INDEX IF NOT EXISTS account_page ON latest(kind,owner,active,CAST(key AS INTEGER))
     WHERE owner<>'';
 DROP INDEX IF EXISTS owner_page;
+CREATE INDEX IF NOT EXISTS client_order ON events(owner,json_extract(payload,'$.client_id'),seq DESC)
+    WHERE kind='Order' AND json_extract(payload,'$.client_id')<>'';
 CREATE INDEX IF NOT EXISTS fill_order ON events(owner,json_extract(payload,'$.order_id'),seq) WHERE kind='Fill';
 CREATE INDEX IF NOT EXISTS trade_link ON events(kind,owner,json_extract(payload,'$.trade_id'),seq) WHERE kind IN ('Fill','PositionClose');
 CREATE TABLE IF NOT EXISTS receipts(
@@ -194,6 +197,19 @@ class Journal:
                 (model.__name__, key),
             ).fetchone()
             return model(**json.loads(row[0])) if row else None
+
+    def client_order(self, owner: str, client_id: str, symbol: str = '') -> Order | None:
+        """Find the newest current revision, including completed orders after ID reuse."""
+        sql = """SELECT e.payload FROM events e
+            JOIN latest l ON l.kind=e.kind AND l.key=e.key AND l.seq=e.seq
+            WHERE e.kind='Order' AND e.owner=?
+              AND json_extract(e.payload,'$.client_id')<>''
+              AND json_extract(e.payload,'$.client_id')=?
+              AND (?='' OR e.symbol=?)
+            ORDER BY e.seq DESC LIMIT 1"""
+        with self.lock:
+            row = self.db.execute(sql, (owner, client_id, symbol, symbol)).fetchone()
+            return Order(**json.loads(row[0])) if row else None
 
     def records[T](
         self,
