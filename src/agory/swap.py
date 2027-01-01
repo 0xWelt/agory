@@ -1,5 +1,6 @@
 """Linear USDT perpetuals. One contract represents one unit of the base asset."""
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -300,11 +301,15 @@ class SwapLedger(Ledger):
         return market
 
     def swap_status(self, symbol: str) -> Status:
+        return self._status_at(symbol, None)
+
+    def _status_at(self, symbol: str, now: int | None) -> Status:
         schedule = self.store.get(Funding, symbol)
         if not schedule:
             raise ExchangeError('51001', 'Unknown swap')
         source = self.store.get(IndexTrade, symbol.removesuffix('-SWAP'))
-        now = self.store.clock()
+        if now is None:
+            now = self.store.clock()
         valid = bool(source and 0 <= now - source.time <= MAX_AGE)
         price = source.price if source and valid else 0
         mark, rate, basis = prices(self, symbol, price, now, schedule.interest)
@@ -398,30 +403,40 @@ class SwapLedger(Ledger):
 
     def positions(self, owner: str, symbol: str | None = None) -> list[Position]:
         with self.store.transaction():
-            positions = []
-            for p in self.store.records(Position, owner=owner, active=True):
-                mark = self.swap_status(p.symbol).mark_price
-                positions.append(
-                    replace(
-                        p,
-                        mark_price=mark,
-                        upl=unrealized(p, mark) if mark else 0,
-                        mmr=ceil_div(mark * abs(p.size) * MAINTENANCE, UNIT**2),
-                    )
-                )
-            cross = [p for p in positions if p.mode == 'cross']
+            rows = self.store.records(Position, owner=owner, active=True)
+            return self._value_positions(owner, rows, {}, symbol)
+
+    def _value_positions(
+        self,
+        owner: str,
+        rows: list[Position],
+        marks: dict[str, tuple[int, int]],
+        symbol: str | None = None,
+    ) -> list[Position]:
+        """Share a mark only within an unchanged snapshot and clock millisecond."""
+        positions = []
+        for p in rows:
+            now = self.store.clock()
+            cached = marks.get(p.symbol)
+            if not cached or cached[0] != now:
+                cached = (now, self._status_at(p.symbol, now).mark_price)
+                marks[p.symbol] = cached
+            mark = cached[1]
+            upl = unrealized(p, mark) if mark else 0
+            mmr = ceil_div(mark * abs(p.size) * MAINTENANCE, UNIT**2)
+            ratio = (p.margin + upl) * UNIT // mmr if mmr else 0
+            positions.append(replace(p, mark_price=mark, upl=upl, mmr=mmr, margin_ratio=ratio))
+        cross = [p for p in positions if p.mode == 'cross']
+        shared = 0
+        if cross and all(p.mark_price for p in cross):
             equity = self.balance(owner, CCY).available + sum(p.margin + p.upl for p in cross)
             maintenance = sum(p.mmr for p in cross)
-            valid = all(p.mark_price for p in cross)
-            result = []
-            for p in positions:
-                if symbol and p.symbol != symbol:
-                    continue
-                ratio = (p.margin + p.upl) * UNIT // p.mmr if p.mmr else 0
-                if p.mode == 'cross':
-                    ratio = equity * UNIT // maintenance if valid and maintenance else 0
-                result.append(replace(p, margin_ratio=ratio))
-            return result
+            shared = equity * UNIT // maintenance if maintenance else 0
+        return [
+            replace(p, margin_ratio=shared) if p.mode == 'cross' else p
+            for p in positions
+            if not symbol or p.symbol == symbol
+        ]
 
 
 def unrealized(p: Position, mark: int) -> int:
@@ -851,14 +866,33 @@ def tick(ex: Exchange) -> Receipt:
         for market in ex.store.records(Instrument):
             if market.swap:
                 fund(ex, ex.swap_status(market.symbol), now)
-        owners = sorted({p.owner for p in ex.store.records(Position, active=True)})
-        for owner in owners:
-            positions = ex.positions(owner)
+        grouped: defaultdict[str, list[Position]] = defaultdict(list)
+        for row in ex.store.records(Position, active=True):
+            grouped[row.owner].append(row)
+        if not grouped:
+            return ''
+        dry = {
+            row[0]
+            for row in ex.store.db.execute(
+                "SELECT key FROM latest WHERE kind='DryBook' AND active=1"
+            )
+        }
+        marks: dict[str, tuple[int, int]] = {}
+        changed = False
+        for owner in sorted(grouped):
+            positions = (
+                ex.positions(owner)
+                if changed
+                else ex._value_positions(owner, grouped[owner], marks)
+            )
             valid = all(p.mark_price for p in positions if p.mode == 'cross')
             for p in positions:
                 if p.mark_price and (p.mode == 'isolated' or valid) and p.margin_ratio < UNIT:
                     liquidate(ex, p, now)
-                elif p.margin_ratio >= UNIT:
+                    # A sweep can change the balance, positions or orders of a later
+                    # owner. Re-read every remaining portfolio after the first attempt.
+                    changed = True
+                elif p.margin_ratio >= UNIT and (changed or p.key in dry):
                     clear_dry_book(ex, p)
         return ''
 
