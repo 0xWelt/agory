@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
+import { api, ApiError, message, snapshotReader } from './market';
+import { activate, disconnect } from './signing';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', globalThis);
+});
+afterEach(() => {
+  disconnect();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+test('a throttled fee snapshot recovers even without another stream message', async () => {
+  const path = 'account/trade-fee?instType=SWAP';
+  const rows = [{ groupId: '4' }];
+  const publish = vi.fn();
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError('50011', 'limit'))
+    .mockResolvedValue(rows);
+  const reader = snapshotReader(path, read, publish);
+  reader.refresh();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(publish.mock.calls[0][0].error).toContain('自动刷新');
+  for (let n = 0; n < 50; n++) reader.refresh();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenLastCalledWith({ path, data: rows });
+  reader.stop();
+});
+
+test('concurrent updates coalesce and obsolete retries never use the next session', async () => {
+  const path = 'account/config';
+  const read = vi.fn().mockResolvedValueOnce([]).mockRejectedValue(new ApiError('50011', 'limit'));
+  const publish = vi.fn();
+  const reader = snapshotReader(path, read, publish);
+  for (let n = 0; n < 12; n++) reader.refresh();
+  await vi.advanceTimersByTimeAsync(449);
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(read).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(4199);
+  expect(read).toHaveBeenCalledTimes(3);
+  reader.stop();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test('old results and permanent errors cannot trigger new requests', async () => {
+  const publish = vi.fn();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce([{ pos: '1' }])
+    .mockRejectedValue(new ApiError('51001', 'unknown'));
+  const old = snapshotReader('account/positions', read, publish);
+  old.refresh();
+  old.stop();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(publish).not.toHaveBeenCalled();
+  const current = snapshotReader('market/ticker', read, publish);
+  current.refresh();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(publish).toHaveBeenCalledExactlyOnceWith({ path: 'market/ticker', error: 'unknown' });
+  expect(read).toHaveBeenCalledTimes(2);
+  current.stop();
+});
+
+test.each(['50011', '50061'])('a rejected order is never retried on %s', async (code) => {
+  await activate({ apiKey: 'demo', passphrase: 'word', secretKey: 'fixture' });
+  const send = vi.fn(async () => Response.json({ code, msg: 'limit', data: [] }));
+  vi.stubGlobal('fetch', send);
+  await expect(api('trade/order', { instId: 'BTC-USDT' })).rejects.toMatchObject({ code });
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(message(new ApiError(code, 'limit'))).toContain('上限');
+});
