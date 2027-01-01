@@ -15,11 +15,11 @@ from agory.book import Order
 from agory.cash_stream import cash_updates
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
+from agory.portfolio import Portfolio
 from agory.private import EXPIRING, MAX_BODY, decode, expiry, throttle
 from agory.sessions import same_origin
 from agory.streams import PAGE, Frame, MarketCursor, business_channel, market_update
-from agory.swap_account import ACCOUNT, account_data, position_row
-from agory.trading import TRADE, account_row, order_event, trade_request
+from agory.trading import TRADE, order_event, trade_request
 
 
 if TYPE_CHECKING:
@@ -52,7 +52,7 @@ def _validate(arg: dict[str, str]) -> None:
         # The simulator exposes Lv1 accounts only. No credential can opt into VIP4.
         raise ExchangeError('64003', 'Trading fee tier does not meet the channel requirement')
     if channel == 'account':
-        if set(arg) - {'channel', 'ccy'}:
+        if set(arg) - {'channel', 'ccy', 'extraParams'}:
             raise invalid()
     elif channel == 'balance_and_position':
         if set(arg) != {'channel'}:
@@ -61,10 +61,10 @@ def _validate(arg: dict[str, str]) -> None:
         if not arg.get('instType'):
             raise ExchangeError('60027', 'Parameter instType cannot be empty')
         types = ('ANY', 'SWAP') if channel == 'positions' else ('ANY', 'SPOT', 'SWAP')
-        if (
-            set(arg) - {'channel', 'instType', 'instId', 'instFamily'}
-            or arg['instType'] not in types
-        ):
+        allowed = {'channel', 'instType', 'instId', 'instFamily'}
+        if channel == 'positions':
+            allowed.add('extraParams')
+        if set(arg) - allowed or arg['instType'] not in types:
             raise ExchangeError('60018', 'Invalid channel or parameters')
     else:
         raise ExchangeError('60018', 'Invalid channel or parameters')
@@ -102,71 +102,6 @@ def order_changes(
 
 
 @dataclass(slots=True)
-class Portfolio:
-    """Keep the last projected values so a time-driven mark expiry also publishes."""
-
-    balances: list[Frame] = field(default_factory=list)
-    positions: dict[str, Frame] = field(default_factory=dict)
-
-    def read(self, ex: Exchange, owner: str, arg: dict[str, str], *, since: int) -> list[Frame]:
-        initial = since < 0
-        channel = arg['channel']
-        if channel == 'account':
-            account = account_row(ex, owner, arg.get('ccy', ''))
-            balances = [{k: v for k, v in b.items() if k != 'uTime'} for b in account['details']]
-            touched = initial or balances != self.balances
-            self.balances = balances
-            return [{'arg': arg, 'data': [account]}] if touched else []
-
-        positions = ex.positions(owner)
-        now = str(ex.store.clock())
-        current = {
-            p.id: position_row(ex, p, positions)
-            for p in positions
-            if arg.get('instId', p.symbol) == p.symbol
-            and arg.get('instFamily', p.symbol.removesuffix('-SWAP'))
-            == p.symbol.removesuffix('-SWAP')
-        }
-        changes = [row for k, row in current.items() if self.positions.get(k) != row]
-        # Emit an explicit zero even if a leg closed and reopened before this read.
-        closed = [
-            dict(
-                old,
-                pos='0',
-                availPos='',
-                tradeId=ex.store.position_trade(
-                    owner, old['instId'], old['mgnMode'], old['posSide']
-                ),
-                avgPx='',
-                margin='',
-                imr='',
-                mmr='',
-                mgnRatio='',
-                liqPx='',
-                upl='0',
-                uplRatio='',
-                uTime=now,
-            )
-            for k, old in self.positions.items()
-            if k not in current
-        ]
-        for row in closed:
-            history = account_data(
-                ex, owner, ACCOUNT + 'positions-history', {'posId': row['posId']}
-            )
-            if history:
-                row.update(
-                    {k: history[0][k] for k in ('pnl', 'fee', 'fundingFee', 'realizedPnl', 'uTime')}
-                )
-        self.positions = current
-        updates = closed + changes
-        event = 'snapshot' if initial else 'update'
-        if not initial and not updates:
-            return []
-        return [{'arg': arg, 'eventType': event, 'curPage': 1, 'lastPage': True, 'data': updates}]
-
-
-@dataclass(slots=True)
 class Subscription:
     arg: dict[str, str]
     cursor: MarketCursor = field(default_factory=MarketCursor)
@@ -179,6 +114,8 @@ class Subscription:
         ms = ex.store.clock()
         now = ms // 1000
         channel = self.arg['channel']
+        if owner and channel in ('account', 'positions'):
+            return self.portfolio.read(ex, owner, self.arg)
         if not owner and not self.cursor.ready(channel, ms):
             return []
         if (
@@ -207,10 +144,8 @@ class Subscription:
             frames = market_update(ex, self.arg, self.cursor)
         elif channel == 'balance_and_position':
             frames, seq = cash_updates(ex, owner, self.seen)
-        elif channel == 'orders':
-            frames, seq = order_changes(ex, owner, self.arg, self.seen)
         else:
-            frames = self.portfolio.read(ex, owner, self.arg, since=self.seen)
+            frames, seq = order_changes(ex, owner, self.arg, self.seen)
         self.seen = (
             self.cursor.sequence
             if channel in ('trades', 'trades-all', 'liquidation-orders')
@@ -280,8 +215,9 @@ class Socket:
                     isinstance(v, str) and v for v in arg.values()
                 ):
                     raise invalid()
-                key = json.dumps(arg, sort_keys=True)
-                frames.append({'event': op, 'arg': arg, 'connId': self.id})
+                topic = {k: v for k, v in arg.items() if k != 'extraParams'}
+                key = json.dumps(topic, sort_keys=True)
+                frames.append({'event': op, 'arg': topic, 'connId': self.id})
                 if op == 'unsubscribe':
                     pending.pop(key, None)
                     continue
