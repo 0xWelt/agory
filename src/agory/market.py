@@ -1,13 +1,14 @@
 """OKX public snapshots derived solely from the local exchange journal."""
 
-from itertools import groupby, takewhile
+from itertools import groupby
 from typing import TYPE_CHECKING
 from zlib import crc32
 
-from agory.bars import DAY, OFFSET, interval, number, recent_start
+from agory.bars import DAY, interval, number, recent_start
 from agory.history import months_ago
 from agory.models import ExchangeError, Instrument, Trade, fmt, multiply
 from agory.swap_market import SWAP_PATHS, swap_data
+from agory.ticker import Ticker
 
 
 if TYPE_CHECKING:
@@ -122,36 +123,11 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
 
 
 def _ticker(ex: Exchange, symbol: str, now: int) -> dict[str, object]:
-    trades = ex.trades(symbol, limit=1)
-    recent = list(takewhile(lambda t: t.time >= now - DAY, ex.store.samples(Trade, symbol)))
-    book = ex.order_book(symbol, 1)
-
-    def opening(start: int) -> str:
-        return next((fmt(t.price) for t in reversed(recent) if t.time >= start), '')
-
-    result: dict[str, object] = {
-        'instType': inst_type(symbol),
-        'instId': symbol,
-        'ts': str(now),
-        'last': fmt(trades[0].price) if trades else '',
-        'lastSz': fmt(trades[0].size) if trades else '',
-        'open24h': opening(now - DAY),
-        'high24h': fmt(max(t.price for t in recent)) if recent else '',
-        'low24h': fmt(min(t.price for t in recent)) if recent else '',
-        'vol24h': fmt(sum(t.size for t in recent)),
-        'volCcy24h': fmt(
-            sum(
-                t.size if inst_type(symbol) == 'SWAP' else multiply(t.price, t.size) for t in recent
-            )
-        ),
-        'sodUtc0': opening(now - now % DAY),
-        'sodUtc8': opening(now - (now + OFFSET) % DAY),
-    }
-    for side in ('ask', 'bid'):
-        levels = book[side + 's']
-        result[side + 'Px'] = fmt(levels[0][0]) if levels else ''
-        result[side + 'Sz'] = fmt(levels[0][1]) if levels else ''
-    return result
+    with ex.store.transaction():
+        # A rolled-back savepoint can reuse a sequence number. Never publish
+        # values derived from an in-flight command into the shared view.
+        view = Ticker() if ex.store.writing else ex.tickers[symbol]
+        return view.read(ex, symbol, inst_type(symbol), now)
 
 
 def _trades(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -> list[Row]:
