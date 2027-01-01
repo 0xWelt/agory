@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, number, message, product, useSnapshot, type Row } from './market';
+import { api, number, message, product, useSnapshot, type Epoch, type Row } from './market';
 import { aligned, billLabel, kinds, payload, positive, size } from './orders';
 
 export type Props = {
@@ -305,7 +305,7 @@ export function Activity({
   error,
 }: {
   instrument: Row;
-  epoch: number;
+  epoch: Epoch;
   balances?: Row[];
   refresh: () => void;
   error?: string;
@@ -318,7 +318,7 @@ export function Activity({
     path
       ? path + (path.startsWith('trade/') ? '?instType=' + (swap ? 'SWAP' : product.instType) : '')
       : '',
-    epoch,
+    path === 'account/bills' ? epoch('account', 'orders', 'positions') : epoch('orders'),
   );
   const data = path ? history.data : balances;
   const keys = (swap ? fields.replace('instId side', 'instId posSide side') : fields).split(' ');

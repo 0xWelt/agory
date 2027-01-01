@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { authHeaders, disconnect, loginFrame } from './signing';
 
 export type Row = Record<string, string>;
@@ -196,7 +196,7 @@ function connectionDelay() {
 export function subscribe(
   kind: 'public' | 'private',
   id: string,
-  refresh: () => void,
+  refresh: (channel?: string) => void,
   status: (s: string) => void,
   swap = false,
 ) {
@@ -258,7 +258,11 @@ export function subscribe(
           }
           delay = 1000;
           if (!rejected) status('实时');
-          if (event.data || event.event === 'subscribe') refresh();
+          if (event.event === 'subscribe') refresh();
+          else if (event.data) {
+            // Missing or unknown metadata falls back to a full reconciliation.
+            refresh(args.find((arg) => arg.channel === event.arg?.channel)?.channel);
+          }
         } catch {
           status('消息异常');
         }
@@ -297,30 +301,71 @@ export function subscribe(
     socket?.close();
   };
 }
+type Channel =
+  | 'books'
+  | 'trades'
+  | 'tickers'
+  | 'mark-price'
+  | 'index-tickers'
+  | 'funding-rate'
+  | 'orders'
+  | 'positions'
+  | 'account';
+export type Epoch = (...channels: Channel[]) => number;
+
+type Versions = ReadonlyMap<string, number>;
+
+// Retain every channel in a burst. Reconnecting, refocusing and periodic checks
+// still invalidate every reader when a narrow refresh is already queued.
+export function batchChanges(publish: (channels: Set<string>) => void) {
+  let dirty = new Set<string>();
+  let timer: number | undefined;
+  function schedule(channel = '*') {
+    dirty.add(channel);
+    if (timer !== undefined) return;
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      const batch = dirty;
+      dirty = new Set();
+      publish(batch);
+    }, 400);
+  }
+  return { schedule, stop: () => window.clearTimeout(timer) };
+}
+
+export function advance(current: Versions, changed: Set<string>): Versions {
+  const next = new Map(current);
+  for (const channel of changed) next.set(channel, (next.get(channel) ?? 0) + 1);
+  return next;
+}
+
+export function epochOf(current: Versions): Epoch {
+  return (...channels) =>
+    channels.reduce((n, channel) => n + (current.get(channel) ?? 0), current.get('*') ?? 0);
+}
+
 export function useStream(kind: 'public' | 'private', id: string, swap = false) {
   const [status, set] = useState('连接中');
-  const [epoch, bump] = useState(0);
+  const [versions, bump] = useReducer(advance, new Map<string, number>());
   useEffect(() => {
     if (!id) return;
-    let pending = 0;
-    const refresh = () => {
-      if (!pending)
-        pending = window.setTimeout(() => {
-          pending = 0;
-          bump((n) => n + 1);
-        }, 400);
-    };
-    const stop = subscribe(kind, id, refresh, set, swap);
-    const fallback = window.setInterval(refresh, 15000);
-    window.addEventListener('focus', refresh);
+    const batch = batchChanges(bump);
+    const full = () => batch.schedule();
+    const stop = subscribe(kind, id, batch.schedule, set, swap);
+    const fallback = window.setInterval(full, 15000);
+    window.addEventListener('focus', full);
     return () => {
       stop();
-      window.clearTimeout(pending);
+      batch.stop();
       window.clearInterval(fallback);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', full);
     };
   }, [kind, id, swap]);
-  return { status: id ? status : '未连接', epoch, refresh: () => bump((n) => n + 1) };
+  return {
+    status: id ? status : '未连接',
+    epoch: epochOf(versions),
+    refresh: () => bump(new Set(['*'])),
+  };
 }
 export function cumulative(rows: Level[]) {
   let sum = 0;

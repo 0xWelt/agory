@@ -66,12 +66,15 @@ export function Terminal({
   const market = useStream('public', id, swap),
     account = useStream('private', user, swap);
   const state = useSwap(swap ? id : '', market.epoch, account.epoch);
-  const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch);
+  const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch('tickers'));
   const books = useSnapshot<{ asks: Level[]; bids: Level[] }>(
     'market/books' + query + '&sz=50',
-    market.epoch,
+    market.epoch('books'),
   );
-  const balance = useSnapshot<{ details: Row[] }>('account/balance', account.epoch);
+  const balance = useSnapshot<{ details: Row[] }>(
+    'account/balance',
+    account.epoch('account', 'orders', 'positions'),
+  );
   const [price, setPrice] = useState(''),
     [qty, setQty] = useState(''),
     [kind, setKind] = useState('limit');
@@ -128,10 +131,10 @@ export function Terminal({
       {(ticker.error || balance.error) && <p role="alert">{ticker.error || balance.error}</p>}
       {swap && <SwapQuotes state={state} spot={() => spot?.()} />}
       <div className="cols">
-        <Chart id={id} epoch={market.epoch} book={book} />
+        <Chart id={id} epoch={market.epoch('trades')} book={book} />
         <OrderBook
           id={id}
-          epoch={market.epoch}
+          epoch={market.epoch('trades')}
           book={book}
           last={t.last}
           error={books.error}
@@ -146,7 +149,7 @@ export function Terminal({
         {swap ? (
           <SwapTicket
             state={state}
-            epoch={account.epoch}
+            epoch={account.epoch('positions', 'orders')}
             {...{ instrument: m, qty, setQty, balances, refresh, price, setPrice, kind, setKind }}
           />
         ) : (
@@ -155,7 +158,14 @@ export function Terminal({
           />
         )}
       </div>
-      {swap && <Positions id={id} state={state} epoch={account.epoch} refresh={refresh} />}
+      {swap && (
+        <Positions
+          id={id}
+          state={state}
+          epoch={account.epoch('positions', 'orders')}
+          refresh={refresh}
+        />
+      )}
       <Activity
         instrument={m}
         epoch={account.epoch}
