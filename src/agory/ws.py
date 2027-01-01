@@ -16,7 +16,7 @@ from agory.cash_stream import cash_updates
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
 from agory.portfolio import Portfolio
-from agory.private import EXPIRING, MAX_BODY, decode, expiry, throttle
+from agory.private import EXPIRING, MAX_BODY, decode, expiry
 from agory.sessions import same_origin
 from agory.streams import PAGE, Frame, MarketCursor, business_channel, market_update
 from agory.trading import TRADE, order_event, trade_request
@@ -282,7 +282,13 @@ class Socket:
                 raise ExchangeError('60013', 'Invalid args')
             if path in EXPIRING:
                 expiry(deadline, now)
-            throttle(self.service, self.actor.owner, True, now)
+            self.service.state.limits.admit(
+                self.auth.ex,
+                'POST ' + path,
+                self.actor.owner,
+                args if batch else args[0],
+                websocket=True,
+            )
             reply = trade_request(
                 self.auth.ex, self.actor.owner, path, args if batch else args[0], websocket=True
             )

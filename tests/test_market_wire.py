@@ -17,7 +17,10 @@ P = '/api/v5/public/'
 
 
 def test_public_schema_is_operation_specific() -> None:
-    with TestClient(create_app()) as web:
+    app = create_app()
+    clock = Clock()
+    with TestClient(app) as web:
+        app.state.limits.clock = clock
         for target in (
             M + 'tickers?instType=SPOT&instId=BTC-USDT',
             M + 'tickers?instType=SWAP&uly=BTC-USDT',
@@ -30,7 +33,12 @@ def test_public_schema_is_operation_specific() -> None:
             res = web.get(target)
             assert res.status_code == 400, target
             assert res.json()['code'] == '51000'
-        assert web.get('/api/v5/system/status?state=scheduled').json()['data'] == []
+        clock.time += 5000
+        assert web.get('/api/v5/system/status?state=scheduled').json() == {
+            'code': '0',
+            'msg': '',
+            'data': [],
+        }
         row = web.get(M + 'books-full?instId=BTC-USDT').json()['data'][0]
         assert set(row) == {'asks', 'bids', 'ts'}
 

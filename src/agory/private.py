@@ -1,7 +1,6 @@
 """OKX-style private HTTP routes. Authenticate the unmodified request bytes."""
 
 import json
-from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request  # noqa: TC002 - FastAPI resolves request annotations at runtime
@@ -45,16 +44,6 @@ def caller(request: Request, auth: Identity, body: bytes) -> Principal:
     return auth.signed_request(request.headers, request.method, target, body)
 
 
-def throttle(service: FastAPI, owner: str, write: bool, now: int) -> None:
-    # Called under the journal lock. REST and WS trading consume the same quota.
-    times: deque[int] = service.state.windows.setdefault((owner, write), deque())
-    while times and times[0] <= now - 2000:
-        times.popleft()
-    if len(times) >= (60 if write else 120):
-        raise ExchangeError('50011', 'Rate limit exceeded')
-    times.append(now)
-
-
 def expiry(deadline: object, now: int) -> None:
     if deadline is None:
         return
@@ -77,7 +66,6 @@ def execute_http(request: Request, body: bytes) -> JSONResponse:
     with auth.store.lock:
         now = auth.store.clock()
         actor = caller(request, auth, body)
-        throttle(request.app, actor.owner, write, now)
         if write:
             if not actor.trade:
                 raise ExchangeError('50120', 'Trading permission required')
@@ -85,7 +73,9 @@ def execute_http(request: Request, body: bytes) -> JSONResponse:
                 expiry(request.headers.get('expTime'), now)
             if request.url.query:
                 raise ExchangeError('51000', 'Use a JSON body for trading instructions')
-            result = trade_request(ex, actor.owner, path, decode(body))
+            payload = decode(body)
+            request.app.state.limits.admit(ex, 'POST ' + path, actor.owner, payload)
+            result = trade_request(ex, actor.owner, path, payload)
             if path in ORDER_POST:
                 result['inTime'] = str(now * 1000)
                 result['outTime'] = str(auth.store.clock() * 1000)
@@ -93,6 +83,7 @@ def execute_http(request: Request, body: bytes) -> JSONResponse:
             with auth.store.transaction():
                 if len(request.query_params.multi_items()) != len(request.query_params):
                     raise ExchangeError('51000', 'Duplicate query parameter')
+                request.app.state.limits.admit(ex, 'GET ' + path, actor.owner, request.query_params)
                 result = {
                     'code': '0',
                     'msg': '',
@@ -111,7 +102,6 @@ async def private(request: Request) -> JSONResponse:
 
 
 def install(service: FastAPI) -> None:
-    service.state.windows = {}
     for method, paths in [('GET', PRIVATE_GET), ('POST', PRIVATE_POST)]:
         for path in paths:
             service.add_api_route(
