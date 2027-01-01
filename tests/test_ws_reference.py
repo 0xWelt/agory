@@ -24,8 +24,6 @@ _EXTRA = {
         'posData.imr posData.lever posData.liqPx posData.margin posData.markPx '
         'posData.mgnRatio posData.mmr posData.pnl posData.realizedPnl posData.upl posData.uplRatio'
     ),
-    'W16': 'cancelSourceReason instIdCode',
-    'W17': 'billId fee feeCcy fillFee fillFeeCcy fillPnl fillTime instType posSide tag tdMode',
 }
 
 

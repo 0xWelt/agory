@@ -23,7 +23,7 @@ _HEADER_AUTH = ('OK-ACCESS-KEY', 'OK-ACCESS-TIMESTAMP', 'OK-ACCESS-SIGN', 'OK-AC
 _FAMILY = 'instType instId instFamily uly'
 _LIST = '!instType instId instFamily uly'
 _BARS = '!instId bar after before limit'
-_PAGE = _FAMILY + ' instIdCode after before limit begin end'
+_PAGE = _FAMILY + ' after before limit begin end'
 _QUERIES = {
     'time': '',
     'status': '',
@@ -46,10 +46,10 @@ _QUERIES = {
     'positions': 'instType instId posId',
     'positions-history': 'instType instId posId mgnMode type after before limit',
     'leverage-info': '!instId !mgnMode',
-    'trade-fee': _LIST + ' instIdCode',
-    'max-size': 'instId instIdCode !tdMode px ccy leverage',
-    'max-avail-size': 'instId instIdCode !tdMode px ccy leverage',
-    'order': 'instId instIdCode ordId clOrdId',
+    'trade-fee': _LIST,
+    'max-size': '!instId !tdMode px ccy leverage',
+    'max-avail-size': '!instId !tdMode px ccy leverage',
+    'order': '!instId ordId clOrdId',
     'orders-pending': _PAGE + ' ordType state',
     'orders-history': _PAGE + ' ordType state',
     'orders-history-archive': _PAGE + ' ordType state',
@@ -61,7 +61,6 @@ _QUERIES = {
 
 _DESCRIPTIONS = {
     'instId': 'Local instrument, e.g. BTC-USDT or BTC-USDT-SWAP.',
-    'instIdCode': 'Numeric identifier returned by the local instruments endpoint.',
     'instFamily': 'Underlying spot pair, e.g. BTC-USDT.',
     'before': 'Exclusive cursor for newer rows.',
     'after': 'Exclusive cursor for older rows.',
@@ -124,12 +123,12 @@ def _field(field: str, *, body: bool = False) -> Schema:
         info['description'] = _DESCRIPTIONS[field]
     if field in _ENUMS and (body or field != 'ordType'):
         info['enum'] = _ENUMS[field]
-    if field in ('autoCxl', 'cxlOnFail', 'reduceOnly'):
+    if field in ('cxlOnFail', 'reduceOnly'):
+        info = {'type': 'boolean'}
+    elif field == 'autoCxl':
         info = {'oneOf': [{'type': 'boolean'}, {'type': 'string', 'enum': ['true', 'false']}]}
     elif body and field == 'type':
         info['enum'] = ['add', 'reduce']
-    elif body and field == 'instIdCode':
-        info = {'oneOf': [info, {'type': 'integer'}]}
     elif not body and field == 'sz':
         info['description'] = 'Number of price levels on each side.'
     return info
@@ -150,9 +149,10 @@ def _instructions(path: str) -> Schema:
         item['required'] = required.split()
     else:
         fields = {'order': PLACE, 'amend-order': AMEND, 'cancel-order': IDENTITY}[action]
-        rules = [_choices('instId', 'instIdCode')]
+        item['required'] = ['instId']
+        rules = []
         if action == 'order':
-            item['required'] = ['tdMode', 'ordType', 'side', 'sz']
+            item['required'] = ['instId', 'tdMode', 'ordType', 'side', 'sz']
             rules.append(
                 {
                     'if': {'properties': {'ordType': {'const': 'market'}}},
@@ -201,7 +201,7 @@ def _components() -> dict[str, Schema]:
     position = _object(
         'instType instId posId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee realizedPnl cTime uTime'
     )
-    execution = 'tradeId fillPx fillSz fillTime execType fillPnl fillFee fillFeeCcy'
+    execution = 'tradeId fillPx fillSz fillTime'
     return {
         'Instrument': _object(
             'instId instType baseCcy quoteCcy uly instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever',
@@ -212,14 +212,16 @@ def _components() -> dict[str, Schema]:
             'instId instType last lastSz open24h high24h low24h vol24h volCcy24h sodUtc0 sodUtc8 askPx askSz bidPx bidSz ts'
         ),
         'PublicTrade': _object('instId tradeId px sz side ts source'),
-        'OrderReceipt': _object('ordId clOrdId sCode sMsg ts tag reqId'),
+        'PlaceReceipt': _object('ordId clOrdId ts sCode sMsg tag subCode'),
+        'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
+        'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
         'Order': _object(
-            'instId instType ordId clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy fee feeCcy pnl reqId amendResult posSide ccy lever category reduceOnly cancelSourceReason '
+            'instId instType ordId clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
             + execution,
-            instIdCode=integer,
+            attachAlgoOrds=_array({'type': 'object'}),
         ),
         'Fill': _object(
-            'instType instId ordId clOrdId tag side billId fee feeCcy ts posSide tdMode '
+            'instType instId ordId clOrdId tag side billId fee feeCcy ts posSide execType fillPnl '
             + execution
         ),
         'Bill': _object(
@@ -242,7 +244,12 @@ def _response_item(path: str, *, write: bool) -> Schema:
         size = 6 if 'index-' in name or 'mark-price-' in name else 9
         return {**_array({'type': 'string'}), 'minItems': size, 'maxItems': size}
     if write and path.startswith(TRADE) and path != CLOSE:
-        return _reference('OrderReceipt')
+        receipt = {
+            'order': 'PlaceReceipt',
+            'amend-order': 'AmendReceipt',
+            'cancel-order': 'CancelReceipt',
+        }[name.replace('batch-orders', 'order')]
+        return _reference(receipt)
     refs = {
         'instruments': 'Instrument',
         'ticker': 'Ticker',
@@ -334,13 +341,11 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
                 if param['name'] == 'instType':
                     param['schema']['enum'] = ['SWAP']
         if name.startswith('max-'):
-            operation['description'] += (
-                ' Supply instId or instIdCode. Leverage and ccy are swap parameters.'
-            )
+            operation['description'] += ' Supply instId. Leverage and ccy are swap parameters.'
         if name == 'index-tickers':
             operation['description'] = 'Supply instId or quoteCcy.'
         elif name == 'order':
-            operation['description'] += ' Supply instId or instIdCode, plus ordId or clOrdId.'
+            operation['description'] += ' Supply instId, plus ordId or clOrdId.'
     schema = _object(
         'code msg inTime outTime' if path in ORDER_POST else 'code msg',
         data=_array(_response_item(path, write=write)),

@@ -136,7 +136,7 @@ class Ledger:
             if updated.frozen < 0 or (
                 updated.available < 0 and m.owner not in (ISSUER, CLEARING, INSURANCE)
             ):
-                raise ExchangeError('51008', 'Insufficient balance')
+                raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
             self.store.put(f'{m.owner}:{m.currency}', updated, owner=m.owner)
             bill = Bill(
                 str(self.store.sequence + 1),

@@ -3,7 +3,6 @@ import json
 import pytest
 
 from agory import Exchange, ExchangeError
-from agory.market import inst_id_code
 from agory.trading import PRIVATE_GET, PRIVATE_POST, private_data, trade_request
 
 from tests.test_spot import PAIR, setup
@@ -35,10 +34,10 @@ def test_order_lifecycle_and_ownership():
         ref = {'instId': PAIR, 'ordId': oid}
         with pytest.raises(ExchangeError, match='does not exist'):
             private_data(ex, 'B', T + 'order', ref)
-        assert trade_request(ex, 'B', T + 'cancel-order', ref)['data'][0]['sCode'] == '51603'
+        assert trade_request(ex, 'B', T + 'cancel-order', ref)['data'][0]['sCode'] == '51400'
         assert private_data(ex, 'B', T + 'orders-pending', {}) == []
         buy = {
-            'instIdCode': inst_id_code(PAIR),
+            'instId': PAIR,
             'tdMode': 'cash',
             'side': 'buy',
             'ordType': 'market',
@@ -54,7 +53,7 @@ def test_order_lifecycle_and_ownership():
         assert row['sz'] == '3'
         assert row['accFillSz'] == '2'
         assert row['avgPx'] == row['fillPx'] == '100'
-        assert row['reqId'] == 'change'
+        assert 'reqId' not in row
         assert row['state'] == 'partially_filled'
         assert row['fee'] == '-0.1'
         assert private_data(ex, 'A', T + 'orders-pending', {'instType': 'SPOT'}) == [row]
@@ -88,7 +87,7 @@ def test_batch_replay_and_partial_failure():
             ex,
             'A',
             T + 'amend-batch-orders',
-            [dict(REF, newPx='99'), dict(REF, newSz='20', cxlOnFail=False)],
+            [dict(REF, newPx='99'), dict(REF, clOrdId='missing', newSz='20', cxlOnFail=False)],
         )
         assert result['code'] == '2'
         assert private_data(ex, 'A', T + 'order', REF)[0]['px'] == '99'
@@ -96,7 +95,11 @@ def test_batch_replay_and_partial_failure():
         assert result['code'] == '2'
         assert not ex.orders('A')
         for bad in ([], [SELL] * 21, SELL):
-            assert trade_request(ex, 'A', T + 'batch-orders', bad)['code'] == '51000'
+            with pytest.raises(ExchangeError) as error:
+                trade_request(ex, 'A', T + 'batch-orders', bad)
+            assert error.value.code == (
+                '51111' if isinstance(bad, list) and len(bad) > 20 else '51000'
+            )
 
 
 def test_reject_unsupported_before_side_effects():

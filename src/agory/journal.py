@@ -99,6 +99,7 @@ class Journal:
             raise ExchangeError('51000', 'Invalid command identifier')
         identity = json.dumps(request, sort_keys=True, separators=(',', ':')) if token else ''
         error = message = order_id = ''
+        sub_code = ''
         with self.transaction(write=True):
             if token:
                 row = self.db.execute(
@@ -117,6 +118,10 @@ class Journal:
             except ExchangeError as exc:
                 self.db.execute('ROLLBACK TO changes')
                 error, message = exc.code, str(exc)
+                # Transport requests do not use durable command tokens. Preserve
+                # their detailed rejection without changing stored receipts.
+                if token is None:
+                    sub_code = exc.sub_code
                 if on_failure is not None:
                     on_failure()
             self.db.execute('RELEASE changes')
@@ -127,7 +132,7 @@ class Journal:
                     (actor, token, identity, first, last, order_id, error, message),
                 )
         if error:
-            raise ExchangeError(error, message)
+            raise ExchangeError(error, message, sub_code=sub_code)
         return Receipt(first, last, order_id)
 
     def put(

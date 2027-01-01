@@ -51,7 +51,7 @@ ORDER_POST = tuple(
     )
 )
 PRIVATE_POST = ORDER_POST + swap_account.WRITE
-SYMBOL = {'instId', 'instIdCode'}
+SYMBOL = {'instId'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
 PLACE = SYMBOL | {
     'tdMode',
@@ -81,50 +81,70 @@ def _fields(p: Mapping[str, object], allowed: set[str]) -> None:
 
 def _symbol(ex: Exchange, p: Mapping[str, str]) -> str:
     symbol = p.get('instId', '')
-    if 'instIdCode' in p:
-        matches = [
-            m.symbol
-            for m in ex.store.records(Instrument)
-            if str(inst_id_code(m.symbol)) == p['instIdCode']
-        ]
-        if len(matches) != 1 or ('instId' in p and matches[0] != symbol):
-            raise _invalid('Unknown, ambiguous or conflicting instrument code')
-        symbol = matches[0]
     if not symbol:
-        raise _invalid('Expected instrument')
+        raise _invalid('Expected instId')
     ex.instrument(symbol)
     return symbol
 
 
-def _lookup(ex: Exchange, owner: str, symbol: str, p: Mapping[str, str]) -> Order:
+def ws_symbol(ex: Exchange, code: object) -> str:
+    """Resolve the integer on a WS order. Never route by the deprecated instId."""
+    if type(code) is not int:
+        raise _invalid('Expected integer instIdCode')
+    matches = [m.symbol for m in ex.store.records(Instrument) if inst_id_code(m.symbol) == code]
+    if len(matches) != 1:
+        raise ExchangeError('51001', 'Unknown or ambiguous instrument code')
+    return matches[0]
+
+
+def _lookup(ex: Exchange, owner: str, symbol: str, p: Mapping[str, str], action: str = '') -> Order:
     oid, client = p.get('ordId', ''), p.get('clOrdId', '')
     if not (oid or client):
-        raise _invalid('Missing order identifier')
-    order = ex.get_order(owner, oid, client_id=client, symbol=symbol)
-    if not client or order.client_id == client:
-        return order
-    raise ExchangeError('51603', 'Order does not exist')
+        raise ExchangeError(
+            '51407' if action == 'cancel-order' else '51003', 'Missing order identifier'
+        )
+    try:
+        return ex.get_order(owner, oid, client_id=client, symbol=symbol)
+    except ExchangeError as exc:
+        if action == 'cancel-order' and exc.code == '51603':
+            raise ExchangeError('51400', 'Order cannot be canceled') from exc
+        raise
 
 
-def _params(item: object, action: str) -> dict[str, str]:
+def _params(ex: Exchange, item: object, action: str, *, websocket: bool) -> dict[str, str]:
     if not isinstance(item, dict):
         raise _invalid('Expected order object')
+    if websocket:
+        item = dict(item)
+        item['instId'] = ws_symbol(ex, item.pop('instIdCode', None))
     _fields(item, {'order': PLACE, 'amend-order': AMEND, 'cancel-order': IDENTITY}[action])
     p = {}
-    for key, raw in item.items():
-        value = raw
-        if key == 'instIdCode' and isinstance(value, int) and not isinstance(value, bool):
-            value = str(value)
-        if key in ('cxlOnFail', 'reduceOnly') and isinstance(value, bool):
-            value = 'true' if value else 'false'
-        if not isinstance(value, str):
+    for key, value in item.items():
+        if key in ('cxlOnFail', 'reduceOnly'):
+            if not isinstance(value, bool):
+                raise _invalid(f'Expected boolean {key}')
+            p[key] = 'true' if value else 'false'
+        elif isinstance(value, str):
+            p[key] = value
+        else:
             raise _invalid('Expected string parameter')
-        p[key] = value
-    if p.get('cxlOnFail', 'false') not in ('true', 'false'):
-        raise _invalid('Invalid cxlOnFail')
-    if p.get('reduceOnly', 'false') not in ('true', 'false'):
-        raise _invalid('Invalid reduceOnly')
     return p
+
+
+def _duplicate_amend(ex: Exchange, owner: str, items: list[object], *, websocket: bool) -> bool:
+    """An order may be referenced by either ID, including across batch rows."""
+    seen = set()
+    for item in items:
+        try:
+            p = _params(ex, item, 'amend-order', websocket=websocket)
+            order = _lookup(ex, owner, _symbol(ex, p), p)
+        except ExchangeError:
+            # Non-duplicate failures are reported per item.
+            continue
+        if order.id in seen:
+            return True
+        seen.add(order.id)
+    return False
 
 
 def _check_mode(symbol: str, p: Mapping[str, str]) -> None:
@@ -141,14 +161,29 @@ def _check_mode(symbol: str, p: Mapping[str, str]) -> None:
         raise _invalid('Expected cash trading mode')
 
 
-def _execute(ex: Exchange, owner: str, action: str, item: object, token: str | None) -> Row:
+def _receipt(ex: Exchange, action: str, item: object) -> Row:
     row: Row = {'ordId': '', 'clOrdId': '', 'sCode': '0', 'sMsg': '', 'ts': str(ex.store.clock())}
+    if action == 'order':
+        row.update(tag='', subCode='')
+    elif action == 'amend-order':
+        row.update(reqId='', subCode='')
     if isinstance(item, dict):
         for key in ('ordId', 'clOrdId', 'tag', 'reqId'):
-            if isinstance(item.get(key), str):
+            if (
+                key in row
+                and isinstance(item.get(key), str)
+                and not (key == 'ordId' and action == 'order')
+            ):
                 row[key] = item[key]
+    return row
+
+
+def _execute(
+    ex: Exchange, owner: str, action: str, item: object, token: str | None, *, websocket: bool
+) -> Row:
+    row = _receipt(ex, action, item)
     try:
-        p = _params(item, action)
+        p = _params(ex, item, action, websocket=websocket)
         symbol = _symbol(ex, p)
         if action == 'order':
             _check_mode(symbol, p)
@@ -170,13 +205,13 @@ def _execute(ex: Exchange, owner: str, action: str, item: object, token: str | N
             )
             row.update(ordId=receipt.order_id, tag=p.get('tag', ''))
         else:
-            order = _lookup(ex, owner, symbol, p)
+            order = _lookup(ex, owner, symbol, p, action)
             row.update(ordId=order.id, clOrdId=order.client_id)
             if action == 'cancel-order':
                 ex.cancel_order(owner, order.id, command_id=token)
             else:
                 if not ('newPx' in p or 'newSz' in p):
-                    raise _invalid('Missing amendment')
+                    raise ExchangeError('51500', 'Missing amendment')
                 row['reqId'] = p.get('reqId', '')
                 ex.amend_order(
                     owner,
@@ -189,19 +224,40 @@ def _execute(ex: Exchange, owner: str, action: str, item: object, token: str | N
                 )
     except ExchangeError as exc:
         row.update(sCode=exc.code, sMsg=str(exc))
+        if exc.code == '51008' and exc.sub_code and action == 'amend-order':
+            row.update(sCode='51502', subCode='1030')
+        elif 'subCode' in row:
+            row.update(subCode=exc.sub_code)
     return row
 
 
 def trade_request(
-    ex: Exchange, owner: str, path: str, body: object, *, command_id: str | None = None
+    ex: Exchange,
+    owner: str,
+    path: str,
+    body: object,
+    *,
+    command_id: str | None = None,
+    websocket: bool = False,
 ) -> Row:
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST:
         raise ExchangeError('50115', 'Unknown trading endpoint')
     batch = 'batch-' in path
     items = body if batch else [body]
-    if not isinstance(items, list) or not 1 <= len(items) <= 20:
-        return {'code': '51000', 'msg': 'Expected 1 to 20 orders', 'data': []}
+    if not isinstance(items, list) or not items:
+        raise _invalid('Expected a non-empty order list')
+    if len(items) > 20:
+        code = {
+            'batch-orders': '51111',
+            'amend-batch-orders': '51501',
+            'cancel-batch-orders': '51406',
+        }[path.removeprefix(TRADE)]
+        raise ExchangeError(code, 'A batch accepts at most 20 orders')
+    if path == TRADE + 'amend-batch-orders' and _duplicate_amend(
+        ex, owner, items, websocket=websocket
+    ):
+        raise ExchangeError('51512', 'Duplicate order in batch amendment')
     if command_id is not None and not 1 <= len(command_id) <= 128:
         return {'code': '51000', 'msg': 'Invalid command identifier', 'data': []}
     if path in swap_account.WRITE:
@@ -217,7 +273,7 @@ def trade_request(
             # Separate single and batch keys, keeping 128-character IDs within journal limits.
             scope = f'batch:{i}' if batch else 'single'
             token = sha256(f'{scope}:{command_id}'.encode()).hexdigest()
-        rows.append(_execute(ex, owner, action, item, token))
+        rows.append(_execute(ex, owner, action, item, token, websocket=websocket))
     failures = sum(row['sCode'] != '0' for row in rows)
     code = '1' if failures == len(rows) else '2' if failures else '0'
     return {
@@ -227,29 +283,34 @@ def trade_request(
     }
 
 
-def _execution(fill: Fill) -> Row:
+def _execution(fill: Fill | None) -> Row:
     return {
-        'tradeId': fill.trade_id,
-        'fillPx': fmt(fill.price),
-        'fillSz': fmt(fill.size),
-        'fillTime': str(fill.time),
-        'execType': 'M' if fill.maker else 'T',
-        'fillPnl': fmt(fill.pnl),
-        'fillFee': fmt(-fill.fee),
-        'fillFeeCcy': fill.fee_ccy,
+        'tradeId': fill.trade_id if fill else '',
+        'fillPx': fmt(fill.price) if fill else '',
+        'fillSz': fmt(fill.size) if fill else '0',
+        'fillTime': str(fill.time) if fill else '',
     }
 
 
-def order_row(ex: Exchange, order: Order) -> Row:
-    latest = ex.store.linked(Fill, order.owner, order_id=order.id) if order.filled else None
-    return _order_details(order, latest)
+def _cancel_source(order: Order) -> str:
+    if order.state != 'canceled':
+        return ''
+    return {
+        'user': '1',
+        'self_trade': '32',
+        'fok': '13',
+        'post_only': '31',
+        'liquidation': '3',
+        'insufficient_margin': '3',
+        'close_position': '17',
+        'unfilled': '14' if order.kind == 'ioc' else '0',
+    }.get(order.reason, '0')
 
 
-def _order_details(order: Order, latest: Fill | None) -> Row:
-    row: Row = {
+def _order_fields(order: Order) -> Row:
+    return {
         'instId': order.symbol,
         'instType': inst_type(order.symbol),
-        'instIdCode': inst_id_code(order.symbol),
         'ordId': order.id,
         'clOrdId': order.client_id,
         'tag': order.tag,
@@ -272,27 +333,38 @@ def _order_details(order: Order, latest: Fill | None) -> Row:
         'rebate': '0',
         'rebateCcy': '',
         'pnl': fmt(order.pnl),
-        'reqId': order.request_id,
-        'amendResult': order.amend_result,
-        'tradeId': '',
-        'fillPx': '',
-        'fillSz': '0',
-        'fillTime': '',
-        'execType': '',
-        'fillFee': '0',
-        'fillFeeCcy': '',
-        'fillPnl': '0',
         'posSide': order.pos_side if order.mode != 'cash' else '',
         'ccy': CCY if order.mode != 'cash' else '',
         'lever': str(order.leverage) if order.leverage else '',
         'category': 'full_liquidation' if order.liquidation else 'normal',
         'reduceOnly': 'true' if order.reduce_only else 'false',
         'attachAlgoOrds': [],
-        'cancelSourceReason': order.reason,
+        'cancelSource': _cancel_source(order),
     }
-    if latest is not None:
-        row.update(_execution(latest))
-    return row
+
+
+def order_row(ex: Exchange, order: Order) -> Row:
+    """REST reports the last fill even when the order has since been amended."""
+    latest = ex.store.linked(Fill, order.owner, order_id=order.id) if order.filled else None
+    reason = order.reason.replace('_', ' ') if order.state == 'canceled' else ''
+    return dict(_order_fields(order), **_execution(latest), cancelSourceReason=reason)
+
+
+def order_event(order: Order, fill: Fill | None) -> Row:
+    """The WS fill fields describe this update only."""
+    amended = not fill and order.reason in ('', 'amend_failed', 'amend_to_filled')
+    return dict(
+        _order_fields(order),
+        **_execution(fill),
+        reqId=order.request_id if amended else '',
+        amendResult=order.amend_result if amended else '',
+        execType=('M' if fill.maker else 'T') if fill else '',
+        fillFee=fmt(-fill.fee) if fill else '0',
+        fillFeeCcy=fill.fee_ccy if fill else '',
+        fillPnl=fmt(fill.pnl) if fill else '0',
+        code='0',
+        msg='',
+    )
 
 
 def fill_row(ex: Exchange, fill: Fill) -> Row:
@@ -306,12 +378,29 @@ def fill_row(ex: Exchange, fill: Fill) -> Row:
         tag=order.tag,
         side=fill.side,
         billId=fill.id,
+        execType='M' if fill.maker else 'T',
+        fillPnl=fmt(fill.pnl),
         fee=fmt(-fill.fee),
         feeCcy=fill.fee_ccy,
         ts=str(fill.time),
         posSide=order.pos_side if order.mode != 'cash' else '',
-        tdMode=order.mode,
     )
+
+
+def fill_event(ex: Exchange, fill: Fill) -> Row:
+    order = ex.get_order(fill.owner, fill.order_id, symbol=fill.symbol)
+    return {
+        'instId': fill.symbol,
+        'fillSz': fmt(fill.size),
+        'fillPx': fmt(fill.price),
+        'side': fill.side,
+        'ts': str(fill.time),
+        'ordId': order.id,
+        'clOrdId': order.client_id,
+        'tradeId': fill.trade_id,
+        'execType': 'M' if fill.maker else 'T',
+        'count': '1',
+    }
 
 
 def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
@@ -407,9 +496,7 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
     else:
         filters.update(('state', 'ordType'))
     family = p.get('instFamily', p.get('uly', ''))
-    _fields(
-        p, filters | {'instFamily', 'uly', 'after', 'before', 'limit', 'begin', 'end', 'instIdCode'}
-    )
+    _fields(p, filters | {'instFamily', 'uly', 'after', 'before', 'limit', 'begin', 'end'})
     limit = _number(p, 'limit', 100)
     if not 1 <= limit <= 100:
         raise _invalid('Invalid limit')

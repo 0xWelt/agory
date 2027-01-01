@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agory import Exchange, ExchangeError
+from agory.market import inst_id_code
 from agory.server import create_app
 from agory.streams import MarketCursor, market_update
 from agory.swap import MAX_AGE
@@ -47,7 +48,9 @@ def test_swap_order_and_position_reconnect() -> None:
         subscribe(ws, POS)
         assert ws.receive_json()['data'] == []
         subscribe(ws, {'channel': 'orders', 'instFamily': SPOT, 'instType': 'SWAP'})
-        ws.send_json({'op': 'order', 'id': 'open', 'args': [LONG]})
+        ws.send_json(
+            {'op': 'order', 'id': 'open', 'args': [dict(LONG, instIdCode=inst_id_code(SYM))]}
+        )
         assert ws.receive_json()['code'] == '0'
         assert ws.receive_json()['data'][0]['state'] == 'live'
         ex.place_order('b', SYM, mode='cross', side='sell', price='100', size='2')

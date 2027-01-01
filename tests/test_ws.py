@@ -6,6 +6,7 @@ import pytest
 from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
+from agory.market import inst_id_code
 from agory.server import create_app
 
 from tests.test_identity import ADMIN, LOCAL
@@ -64,7 +65,13 @@ def test_streams_and_ownership() -> None:
         login(ws, key, ex.store.clock())
         ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
         assert ws.receive_json()['event'] == 'subscribe'
-        ws.send_json({'op': 'order', 'id': 'sell1', 'args': [LIMIT]})
+        ws.send_json(
+            {
+                'op': 'order',
+                'id': 'sell1',
+                'args': [dict(LIMIT, instIdCode=inst_id_code('BTC-USDT'))],
+            }
+        )
         receipt = ws.receive_json()
         assert receipt['id'] == 'sell1'
         oid = receipt['data'][0]['ordId']
@@ -87,7 +94,11 @@ def test_streams_and_ownership() -> None:
         quotes.send_json({'op': 'unsubscribe', 'args': [BOOK]})
         assert quotes.receive_json()['event'] == 'unsubscribe'
         ws.send_json(
-            {'op': 'cancel-order', 'args': [{'instId': 'BTC-USDT', 'ordId': oid}], 'id': 'c'}
+            {
+                'op': 'cancel-order',
+                'args': [{'instIdCode': inst_id_code('BTC-USDT'), 'ordId': oid}],
+                'id': 'c',
+            }
         )
         assert ws.receive_json()['data'][0]['sCode'] == '0'
         assert ws.receive_json()['data'][0]['state'] == 'canceled'
@@ -170,7 +181,7 @@ def test_market_sweep_has_one_terminal_event_and_two_fills() -> None:
                 'id': 'q',
                 'args': [
                     {
-                        'instId': 'BTC-USDT',
+                        'instIdCode': inst_id_code('BTC-USDT'),
                         'tdMode': 'cash',
                         'side': 'buy',
                         'ordType': 'market',

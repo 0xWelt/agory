@@ -18,7 +18,7 @@ from agory.private import EXPIRING, MAX_BODY, decode, expiry, throttle
 from agory.sessions import same_origin
 from agory.streams import Frame, MarketCursor, business_channel, market_update
 from agory.swap_account import ACCOUNT, account_data, position_row
-from agory.trading import ORDER_POST, TRADE, _order_details, account_row, fill_row, trade_request
+from agory.trading import ORDER_POST, TRADE, account_row, fill_event, order_event, trade_request
 
 
 if TYPE_CHECKING:
@@ -77,9 +77,9 @@ def changes(ex: Exchange, owner: str, arg: dict[str, str], since: int) -> list[F
             order = Order(**json.loads(item['payload']))
             # _record_fill writes an order followed immediately by the associated fill.
             fill = fills.get(seq + 1)
-            row = _order_details(order, fill if fill and fill.order_id == order.id else None)
+            row = order_event(order, fill if fill and fill.order_id == order.id else None)
         else:
-            row = fill_row(ex, fills[seq])
+            row = fill_event(ex, fills[seq])
         if arg.get('instType', 'ANY') not in ('ANY', inst_type(row['instId'])):
             continue
         if 'instFamily' in arg and row['instId'] != arg['instFamily'] + '-SWAP':
@@ -310,7 +310,9 @@ class Socket:
         batch = 'batch-' in op
         if not batch and len(args) != 1:
             raise invalid()
-        reply = trade_request(self.auth.ex, self.actor.owner, path, args if batch else args[0])
+        reply = trade_request(
+            self.auth.ex, self.actor.owner, path, args if batch else args[0], websocket=True
+        )
         return [
             dict(reply, op=op, inTime=str(now * 1000), outTime=str(self.auth.store.clock() * 1000))
         ]
