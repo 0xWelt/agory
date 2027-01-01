@@ -146,11 +146,14 @@ def test_public_liquidation_has_no_owner_or_private_order_id():
         spot(ex, '80')
         ex.tick()
         (event,) = sub.read(ex, '')[0]['data']
-        assert set(event) == {'instType', 'instId', 'uly', 'instFamily', 'details'}
+        assert set(event) == {'instType', 'instId', 'uly', 'details'}
         (detail,) = event['details']
         assert detail['side'] == 'sell'
         assert detail['sz'] == '1'
-        assert detail['fillPx'] == '80'
+        assert detail['bkPx'] == '80'
+        assert detail['posSide'] == 'net'
+        assert detail['ccy'] == ''
+        assert 'fillPx' not in detail
         assert not {'ordId', 'uid', 'owner'} & detail.keys()
         assert sub.read(ex, '') == []
         assert not Subscription(sub.arg).read(ex, '')
