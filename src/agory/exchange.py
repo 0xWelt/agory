@@ -235,7 +235,9 @@ class Exchange(swap.SwapLedger):
             else:
                 return
             finally:
-                self.store.db.execute('RELEASE sweep')
+                # An automatic SQLite rollback has already removed all savepoints.
+                if self.store.db.in_transaction:
+                    self.store.db.execute('RELEASE sweep')
 
     def _record_fill(
         self, previous: Order, paid: Order, trade: Trade, *, maker: bool, partial: bool = False

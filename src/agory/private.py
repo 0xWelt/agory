@@ -8,7 +8,15 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from agory.models import ExchangeError
-from agory.trading import ORDER_POST, PRIVATE_GET, PRIVATE_POST, TRADE, private_data, trade_request
+from agory.trading import (
+    ORDER_POST,
+    PRIVATE_GET,
+    PRIVATE_POST,
+    SINGLE_ORDERS,
+    TRADE,
+    private_data,
+    trade_request,
+)
 
 
 if TYPE_CHECKING:
@@ -106,14 +114,11 @@ def _write(request: Request, auth: Identity, body: bytes) -> dict[str, Any]:
         result = trade_request(auth.ex, actor.owner, path, payload)
         if path in ORDER_POST:
             result['inTime'] = str(now * 1000)
-            result['outTime'] = str(auth.store.clock() * 1000)
         return result
 
 
-def execute_http(request: Request, body: bytes) -> JSONResponse:
-    auth: Identity = request.app.state.identity
-    handler = _write if request.method == 'POST' else _query
-    result = handler(request, auth, body)
+def query_http(request: Request, body: bytes) -> JSONResponse:
+    result = _query(request, request.app.state.identity, body)
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
 
@@ -124,8 +129,14 @@ async def private(request: Request) -> JSONResponse:
             raise ExchangeError('51000', 'Request is too large')
         raw.extend(chunk)
     if request.method == 'POST':
-        return await request.app.state.writer.submit(execute_http, request, bytes(raw))
-    return await run_in_threadpool(execute_http, request, bytes(raw))
+        writer = request.app.state.writer
+        send = writer.order if request.url.path in SINGLE_ORDERS else writer.submit
+        auth: Identity = request.app.state.identity
+        result = await send(_write, request, auth, bytes(raw))
+        if 'inTime' in result:
+            result['outTime'] = str(auth.store.clock() * 1000)
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+    return await run_in_threadpool(query_http, request, bytes(raw))
 
 
 def install(service: FastAPI) -> None:

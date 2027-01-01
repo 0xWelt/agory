@@ -132,7 +132,7 @@ def _reader(ex: Exchange, readers: ExitStack) -> Exchange:
 def create_app(path: str | Path = ':memory:') -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
-        with Exchange.open(path) as ex, ExitStack() as readers, CommandWriter() as writer:
+        with Exchange.open(path) as ex, ExitStack() as resources:
             if not ex.store.records(Instrument):
                 ex.add_spot('BTC-USDT')
             spot = ex.store.get(Instrument, 'BTC-USDT')
@@ -142,8 +142,8 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             application.state.identity = Identity(ex)
             application.state.login_times = deque()
             application.state.limits = Limits()
-            application.state.market_reader = _reader(ex, readers)
-            application.state.account_reader = _reader(ex, readers)
+            application.state.market_reader = _reader(ex, resources)
+            application.state.account_reader = _reader(ex, resources)
 
             # Public HTTP quotas are by IP. REST and WS trading continue
             # to share the original admission windows on the writer.
@@ -151,6 +151,8 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
                 return application.state.limits.clock()
 
             application.state.market_limits = Limits(clock=admission_clock)
+            store = ex.store if application.state.market_reader is not ex else None
+            writer = resources.enter_context(CommandWriter(journal=store))
             driver = RiskDriver(ex)
             application.state.writer = writer
             await writer.submit(driver.step)

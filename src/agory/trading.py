@@ -41,16 +41,9 @@ PRIVATE_GET = (
         for n in ('balance', 'bills', 'trade-fee', 'max-size', 'max-avail-size', 'config')
     )
 )
-ORDER_POST = tuple(
-    TRADE + n
-    for n in (
-        'order',
-        'cancel-order',
-        'amend-order',
-        'batch-orders',
-        'cancel-batch-orders',
-        'amend-batch-orders',
-    )
+SINGLE_ORDERS = tuple(TRADE + n for n in ('order', 'cancel-order', 'amend-order'))
+ORDER_POST = SINGLE_ORDERS + tuple(
+    TRADE + n for n in ('batch-orders', 'cancel-batch-orders', 'amend-batch-orders')
 )
 PRIVATE_POST = ORDER_POST + swap_account.WRITE
 SYMBOL = {'instId'}
