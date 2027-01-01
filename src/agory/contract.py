@@ -52,6 +52,8 @@ _DESCRIPTIONS = {
     'lever': 'Integer string from 1 to 100.',
     'amt': 'Positive amount in simulated USDT.',
     'tgtCcy': 'Spot market order sizing only.',
+    'banAmend': 'Spot market orders only. Set true to reject insufficient funds. Defaults to false.',
+    'tradeQuoteCcy': 'For spot orders use the listed quote currency.',
     'expTime': 'Order deadline as a Unix timestamp in milliseconds.',
 }
 
@@ -100,8 +102,8 @@ def _field(field: str, *, body: bool = False) -> Schema:
         info['description'] = _DESCRIPTIONS[field]
     if field in _ENUMS and (body or field != 'ordType'):
         info['enum'] = _ENUMS[field]
-    if field in ('autoCxl', 'cxlOnFail', 'reduceOnly'):
-        info = {'type': 'boolean'}
+    if field in ('autoCxl', 'cxlOnFail', 'reduceOnly', 'banAmend'):
+        info['type'] = 'boolean'
     elif body and field == 'type':
         info['enum'] = ['add', 'reduce']
     elif not body and field == 'sz':
@@ -197,7 +199,7 @@ def _components() -> dict[str, Schema]:
         'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
         'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
         'Order': _object(
-            'instId instType ordId clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
+            'instId instType ordId clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy tradeQuoteCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
             + execution,
             attachAlgoOrds=_array({'type': 'object'}),
         ),

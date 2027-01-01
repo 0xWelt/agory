@@ -62,6 +62,8 @@ PLACE = SYMBOL | {
     'sz',
     'px',
     'tgtCcy',
+    'banAmend',
+    'tradeQuoteCcy',
     'clOrdId',
     'tag',
     'stpMode',
@@ -122,7 +124,7 @@ def _params(ex: Exchange, item: object, action: str, *, websocket: bool) -> dict
     _fields(item, {'order': PLACE, 'amend-order': AMEND, 'cancel-order': IDENTITY}[action])
     p = {}
     for key, value in item.items():
-        if key in ('cxlOnFail', 'reduceOnly'):
+        if key in ('cxlOnFail', 'reduceOnly', 'banAmend'):
             if not isinstance(value, bool):
                 raise _invalid(f'Expected boolean {key}')
             p[key] = 'true' if value else 'false'
@@ -154,13 +156,17 @@ def _check_mode(symbol: str, p: Mapping[str, str]) -> None:
         if (
             p.get('tdMode') not in ('cross', 'isolated')
             or p.get('ccy', CCY) != CCY
-            or 'tgtCcy' in p
+            or {'tgtCcy', 'tradeQuoteCcy', 'banAmend'} & p.keys()
         ):
             raise _invalid('Expected a USDT swap in cross or isolated mode')
         if p.get('posSide', 'net') != 'net' and p.get('reduceOnly') == 'true':
             raise _invalid('Use side and posSide for hedge orders')
     elif p.get('tdMode') != 'cash' or {'ccy', 'posSide', 'reduceOnly'} & p.keys():
         raise _invalid('Expected cash trading mode')
+    elif 'banAmend' in p and p.get('ordType') != 'market':
+        raise _invalid('banAmend is only applicable to SPOT market orders')
+    elif 'tradeQuoteCcy' in p and p['tradeQuoteCcy'] != symbol.partition('-')[2]:
+        raise _invalid('Expected the listed quote currency')
 
 
 def _receipt(ex: Exchange, action: str, item: object) -> Row:
@@ -203,6 +209,7 @@ def _execute(
                 mode=p['tdMode'],
                 pos_side=p.get('posSide', 'net'),
                 reduce_only=p.get('reduceOnly') == 'true',
+                ban_amend=p.get('banAmend') == 'true',
                 command_id=token,
             )
             row.update(ordId=receipt.order_id, tag=p.get('tag', ''))
@@ -337,6 +344,7 @@ def _order_fields(order: Order) -> Row:
         'pnl': fmt(order.pnl),
         'posSide': order.pos_side if order.mode != 'cash' else '',
         'ccy': CCY if order.mode != 'cash' else '',
+        **({'tradeQuoteCcy': order.symbol.partition('-')[2]} if order.mode == 'cash' else {}),
         'lever': str(order.leverage) if order.leverage else '',
         'category': 'full_liquidation' if order.liquidation else 'normal',
         'reduceOnly': 'true' if order.reduce_only else 'false',
