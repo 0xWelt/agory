@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from typing import TYPE_CHECKING, Self
 
+from agory.depth import DepthView
 from agory.journal import Journal, milliseconds
 from agory.models import Account, Balance, Bill, ExchangeError, Instrument, Movement, Receipt, fixed
 from agory.ticker import Day, Ticker
@@ -28,6 +29,7 @@ def asset_code(code: str) -> str:
 class Ledger:
     def __init__(self, path: str | Path = ':memory:', *, clock: Callable[[], int] = milliseconds):
         self.store = Journal(path, clock)
+        self.depths: defaultdict[tuple[str, int], DepthView] = defaultdict(DepthView)
         self.tickers: defaultdict[str, Ticker] = defaultdict(Ticker)
         self.indices: defaultdict[str, Day] = defaultdict(Day)
 

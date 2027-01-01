@@ -19,4 +19,6 @@ Use `uv run --frozen python -m benchmarks.orders` for lookups by order ID and cl
 
 Run `uv run --frozen python -m benchmarks.risk` for complete risk passes over 100 accounts with two perpetual positions each. Isolated and cross margin use separate databases. Both include a fresh and an expired reference case without a funding settlement or a liquidation.
 
+Run `uv run --frozen python -m benchmarks.depth` for a 400-level book on each side and 40 independent subscribers. The initial snapshots are a single observation. Later rounds check sequence continuity under unrelated writes and single-level updates. Timing ends before JSON encoding or network I/O.
+
 Report vulnerabilities [privately](SECURITY.md).

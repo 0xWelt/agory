@@ -1,9 +1,11 @@
 """Channel-specific public snapshots, deltas and per-match identities."""
 
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
 
-from agory import Exchange
+from agory import Exchange, depth
 from agory.market import public_data
 from agory.server import create_app
 from agory.ws import Subscription
@@ -11,6 +13,62 @@ from agory.ws import Subscription
 from tests.test_spot import PAIR, setup
 from tests.test_streams import subscription
 from tests.test_swap import Clock
+
+
+def test_share_data_without_sharing_sequence_or_mutable_messages():
+    clock = Clock()
+    with Exchange(clock=clock) as ex:
+        setup(ex)
+        for i in range(400):
+            ex.place_order('A', PAIR, side='sell', size='0.01', price=str(10 + i))
+        first, second = (Subscription(subscription('books')) for _ in range(2))
+        with patch.object(depth, '_encode', wraps=depth._encode) as encode:
+            snapshot = first.read(ex, '')[0]['data'][0]
+            original = snapshot['seqId']
+            snapshot['asks'][0][0] = 'edited'
+            # A new subscriber starts at the current sequence even when the
+            # changed order was below the depth visible to existing readers.
+            ex.place_order('A', PAIR, side='sell', size='0.01', price='500')
+            clock.time += 100
+            assert not first.read(ex, '')
+            other = second.read(ex, '')[0]['data'][0]
+            assert other['seqId'] > original
+            assert other['asks'][0][0] == '10'
+            assert encode.call_count == 1
+            ex.place_order('B', PAIR, side='buy', size='0.01', price='10')
+            clock.time += 100
+            a = first.read(ex, '')[0]['data'][0]
+            a['asks'][0][1] = 'edited'
+            b = second.read(ex, '')[0]['data'][0]
+            assert a['prevSeqId'] == original
+            assert b['prevSeqId'] == other['seqId']
+            assert a['seqId'] == b['seqId']
+            assert b['asks'] == [['10', '0', '0', '0'], ['500', '0.01', '0', '1']]
+            assert encode.call_count == 2
+
+
+def test_delayed_reader_gets_its_own_delta_and_rejoins():
+    clock = Clock()
+    with Exchange(clock=clock) as ex:
+        setup(ex)
+        fast, slow = (Subscription(subscription('books')) for _ in range(2))
+        assert fast.read(ex, '') == slow.read(ex, '')
+        old = slow.cursor.sequence
+        ex.place_order('A', PAIR, side='sell', size='1', price='15')
+        clock.time += 100
+        assert fast.read(ex, '')[0]['data'][0]['asks'] == [['15', '1', '0', '1']]
+        ex.place_order('B', PAIR, side='buy', size='2', price='10')
+        clock.time += 100
+        update = fast.read(ex, '')[0]['data'][0]
+        assert update['asks'] == []
+        lagged = slow.read(ex, '')[0]['data'][0]
+        assert lagged['prevSeqId'] == old
+        assert lagged['seqId'] == update['seqId']
+        assert lagged['asks'] == [['15', '1', '0', '1']]
+        assert lagged['bids'] == [['10', '2', '0', '1']]
+        ex.place_order('A', PAIR, side='sell', size='1', price='10')
+        clock.time += 100
+        assert slow.read(ex, '') == fast.read(ex, '')
 
 
 def test_book_chain_survives_gaps_idle_and_reset() -> None:
