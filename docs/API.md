@@ -147,7 +147,9 @@ The local transport accepts private request bodies and socket frames up to 128 K
 
 ## WebSocket
 
-Use the same host as REST. Send JSON text frames and the literal text `ping` for a `pong`. Subscribe to at most 32 channels per connection.
+Use the same host as REST. Send JSON text frames and the literal text `ping` for a `pong`. Send the heartbeat before 30 seconds of inactivity. [Connections](https://www.okx.com/docs-v5/en/#overview-websocket-connect) are limited to three openings per IP per second across all WS URLs. Each connection shares 480 login, subscribe and unsubscribe requests per hour. Over-limit control requests return `60014`. The [subscription arguments](https://www.okx.com/docs-v5/en/#overview-websocket-subscribe) must fit in 64 KiB.
+
+For each [private channel](https://www.okx.com/docs-v5/en/#overview-websocket-connection-count-limit), an account can have up to 30 subscribed connections. Multiple filters on one connection count once. After the subscription acknowledgment, check `channel-conn-count` or `channel-conn-count-error`. A failed channel does not stop trading operations or other subscriptions. Disconnecting or removing the last filter releases the slot.
 
 | Socket | Channels or operations |
 | --- | --- |

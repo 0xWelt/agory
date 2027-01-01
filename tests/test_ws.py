@@ -20,6 +20,18 @@ BOOK = {'channel': 'books', 'instId': 'BTC-USDT'}
 ORDERS = {'channel': 'orders', 'instType': 'SPOT'}
 
 
+def subscribed(ws: Any, count: int = 1) -> dict[str, Any]:
+    ack = ws.receive_json()
+    assert ack['event'] == 'subscribe'
+    assert ws.receive_json() == {
+        'event': 'channel-conn-count',
+        'channel': ack['arg']['channel'],
+        'connCount': str(count),
+        'connId': ack['connId'],
+    }
+    return ack
+
+
 def login(ws: Any, key: dict[str, str], ts: int) -> None:
     stamp = str(ts // 1000)
     sign = base64.b64encode(
@@ -64,7 +76,7 @@ def test_streams_and_ownership() -> None:
         assert ws.receive_json()['code'] == '60011'
         login(ws, key, ex.store.clock())
         ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
-        assert ws.receive_json()['event'] == 'subscribe'
+        subscribed(ws)
         ws.send_json(
             {
                 'op': 'order',
@@ -124,7 +136,7 @@ def test_temporary_signed_account_and_invalid_messages() -> None:
             temp = web.post('/api/keys', json={'trade': False}).json()['data'][0]
             login(ws, temp, ex.store.clock())
             ws.send_json({'op': 'subscribe', 'args': [{'channel': 'account'}]})
-            assert ws.receive_json()['event'] == 'subscribe'
+            subscribed(ws)
             assert ws.receive_json()['data'][0]['details'] == []
             ex.credit('admin', 'BTC', '2')
             assert ws.receive_json()['data'][0]['details'][0]['availBal'] == '2'
@@ -171,7 +183,7 @@ def test_market_sweep_has_one_terminal_event_and_two_fills() -> None:
         key = app.state.identity.new_key('b', 'test', trade=True)
         login(ws, key, ex.store.clock())
         ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
-        assert ws.receive_json()['event'] == 'subscribe'
+        subscribed(ws)
         ws.send_json(
             {
                 'op': 'order',

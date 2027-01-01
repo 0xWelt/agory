@@ -10,7 +10,7 @@ from agory.server import create_app
 from agory.ws import Subscription
 
 from tests.test_swap import SYM, Clock, setup, spot, trade
-from tests.test_ws import PRIVATE, login
+from tests.test_ws import PRIVATE, login, subscribed
 
 
 ACCOUNT = {'channel': 'account'}
@@ -160,7 +160,7 @@ def test_configuration_only_affects_subscription_and_is_not_echoed() -> None:
             assert ws.receive_json()['code'] == '60013'
         arg = dict(ACCOUNT, ccy='BTC')
         ws.send_json({'op': 'subscribe', 'args': [with_interval(arg, '0')]})
-        assert ws.receive_json()['arg'] == arg
+        assert subscribed(ws)['arg'] == arg
         first = ws.receive_json()
         assert first['arg'] == dict(ACCOUNT, uid='user')
         assert first['data'][0]['details'][0]['ccy'] == 'BTC'

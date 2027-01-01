@@ -7,7 +7,7 @@ from agory.server import create_app
 
 from tests.test_identity import ADMIN, KEYS, LOCAL, SESSION
 from tests.test_private_http import BAL, LIMIT, ORDER, signed
-from tests.test_ws import ORDERS, PRIVATE, login
+from tests.test_ws import ORDERS, PRIVATE, login, subscribed
 
 
 def test_no_cookie_shortcut() -> None:
@@ -72,7 +72,7 @@ def test_socket_errors_and_repeat_login() -> None:
         ws.send_json({'op': 'login', 'args': [args]})
         assert ws.receive_json()['code'] == '60031'
         ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
-        assert ws.receive_json()['event'] == 'subscribe'
+        subscribed(ws)
 
 
 def test_temporary_key_lifetime() -> None:
@@ -91,7 +91,7 @@ def test_temporary_key_lifetime() -> None:
         with web.websocket_connect(PRIVATE) as ws:
             login(ws, temp, app.state.exchange.store.clock())
             ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
-            assert ws.receive_json()['event'] == 'subscribe'
+            subscribed(ws)
             web.delete(SESSION)
             assert ws.receive_json()['code'] == '60032'
         assert web.get(BAL, headers=signed(temp, 'GET', BAL)).json()['code'] == '50119'

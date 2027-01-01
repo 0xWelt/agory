@@ -53,6 +53,13 @@ def test_channel(subscription: str) -> None:
         assert ack['event'] == 'subscribe'
         assert ack['arg'] == arg
         assert ack['connId']
+        if path == '/ws/v5/private':
+            assert ws.receive_json() == {
+                'event': 'channel-conn-count',
+                'channel': name,
+                'connCount': '1',
+                'connId': ack['connId'],
+            }
         if name == 'instruments':
             ws.send_text('ping')
             assert ws.receive_text() == 'pong'

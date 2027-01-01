@@ -8,7 +8,7 @@ from agory.server import create_app
 from agory.ws import Subscription
 
 from tests.test_spot import PAIR, setup
-from tests.test_ws import ORDERS, PRIVATE, login
+from tests.test_ws import ORDERS, PRIVATE, login, subscribed
 
 
 @pytest.mark.parametrize(
@@ -44,7 +44,7 @@ def test_disallowed_subscription_never_receives_private_events(
         ws.send_text('ping')
         assert ws.receive_text() == 'pong'
         ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
-        ack = ws.receive_json()
+        ack = subscribed(ws)
         assert ack['arg'] == ORDERS
         ws.send_text('ping')
         assert ws.receive_text() == 'pong'
