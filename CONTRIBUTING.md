@@ -13,4 +13,6 @@ Start with the [local setup](README.md#local-development). Install the shared ho
 
 Run `uv run --frozen python -m benchmarks.market --trades 3000 --readers 20 --rounds 21` from the checkout. Use the same driver, Python, storage and load on both revisions. A temporary SQLite exchange receives one synthetic trade per second on a simulated clock. Timings cover all subscription reads for a step, excluding writes, setup, two warmups per scenario and network transport. JSON includes raw samples, median and nearest-rank p95 in milliseconds. Use `python -m cProfile` through uv for a separate diagnostic run, never for comparison timings.
 
+Use `uv run --frozen python -m benchmarks.history` for writes with an attached swap, the first ticker after reopening, and trade, index and mark price candles. The write distribution covers the final 500 fills at most. The first ticker is one observation per database.
+
 Report vulnerabilities [privately](SECURITY.md).

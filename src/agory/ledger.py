@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Self
 
 from agory.journal import Journal, milliseconds
 from agory.models import Account, Balance, Bill, ExchangeError, Instrument, Movement, Receipt, fixed
-from agory.ticker import Ticker
+from agory.ticker import Day, Ticker
 
 
 if TYPE_CHECKING:
@@ -29,6 +29,7 @@ class Ledger:
     def __init__(self, path: str | Path = ':memory:', *, clock: Callable[[], int] = milliseconds):
         self.store = Journal(path, clock)
         self.tickers: defaultdict[str, Ticker] = defaultdict(Ticker)
+        self.indices: defaultdict[str, Day] = defaultdict(Day)
 
     @classmethod
     def open(cls, path: str | Path) -> Self:

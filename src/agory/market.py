@@ -1,12 +1,12 @@
 """OKX public snapshots derived solely from the local exchange journal."""
 
-from itertools import groupby
 from typing import TYPE_CHECKING
 from zlib import crc32
 
 from agory.bars import DAY, interval, number, recent_start
 from agory.history import months_ago
-from agory.models import ExchangeError, Instrument, Trade, fmt, multiply
+from agory.models import ExchangeError, Instrument, Trade, fmt
+from agory.rollups import candles
 from agory.swap_market import SWAP_PATHS, swap_data
 from agory.ticker import Ticker
 
@@ -177,9 +177,6 @@ def trade_candles(
     before = number(p, 'before', -DAY * 100)
     rows: list[Row] = []
 
-    def bucket(t: Trade) -> tuple[int, int]:
-        return interval(t.time, bar)
-
     if not history:
         before = max(before, recent_start(now, bar) - 1)
         last = ex.trades(symbol, limit=1)
@@ -190,23 +187,17 @@ def trade_candles(
                 return rows
     elif bar == '1s':
         before = max(before, months_ago(now) - 1)
-    for (start, end), group in groupby(ex.store.samples(Trade, symbol), bucket):
-        if start <= before:
-            break
-        if start >= after:
-            continue
-        trades = list(group)
-        prices = [t.price for t in trades]
-        quote = fmt(sum(multiply(t.price, t.size) for t in trades))
+    for start, end, candle in candles(ex.store, Trade, symbol, bar, before, after):
+        volume, quote = fmt(candle.volume), fmt(candle.quote)
         rows.append(
             [
                 str(start),
-                fmt(prices[-1]),
-                fmt(max(prices)),
-                fmt(min(prices)),
-                fmt(prices[0]),
-                fmt(sum(t.size for t in trades)),
-                fmt(sum(t.size for t in trades)) if inst_type(symbol) == 'SWAP' else quote,
+                fmt(candle.opening),
+                fmt(candle.high),
+                fmt(candle.low),
+                fmt(candle.close),
+                volume,
+                volume if inst_type(symbol) == 'SWAP' else quote,
                 quote,
                 '1' if end <= now else '0',
             ]

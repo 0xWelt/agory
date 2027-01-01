@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agory import Exchange, ExchangeError
+from agory import Exchange, ExchangeError, rollups
 from agory.bars import DAY, OFFSET
 from agory.market import public_data
 from agory.models import Trade, fixed
@@ -38,7 +38,7 @@ def test_ticker_fanout():
             return [frame['data'][0] for sub in subs for frame in sub.read(ex, '')]
 
         with (
-            patch.object(ex.store, 'samples', wraps=ex.store.samples) as scans,
+            patch.object(rollups, 'minutes', wraps=rollups.minutes) as scans,
             patch.object(ex, 'order_book', wraps=ex.order_book) as depth,
         ):
             initial = read()
