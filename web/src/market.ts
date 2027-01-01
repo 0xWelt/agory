@@ -134,6 +134,16 @@ export function useSnapshot<T>(
   return state.path === path ? state : { path };
 }
 
+// Switching products can recreate both public and private sockets at once.
+const openings: number[] = [];
+function connectionDelay() {
+  const now = performance.now();
+  while (openings.length && now - openings[0] >= 1025) openings.shift();
+  if (openings.length >= 3) return Math.ceil(1025 - (now - openings[0]));
+  openings.push(now);
+  return 0;
+}
+
 export function subscribe(
   kind: 'public' | 'private',
   id: string,
@@ -142,12 +152,18 @@ export function subscribe(
   swap = false,
 ) {
   let closed = false,
-    socket: WebSocket,
+    socket: WebSocket | undefined,
     retry: number,
     heartbeat: number,
     delay = 1000;
   function connect() {
+    if (closed) return;
     status('连接中');
+    const wait = connectionDelay();
+    if (wait) {
+      retry = window.setTimeout(connect, wait);
+      return;
+    }
     const ws = new WebSocket(
       (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/v5/' + kind,
     );
@@ -172,6 +188,12 @@ export function subscribe(
         if (data === 'pong') return;
         try {
           const event = JSON.parse(data);
+          if (event.event === 'channel-conn-count-error') {
+            rejected = true;
+            status('连接数已达上限');
+            return;
+          }
+          if (event.event === 'channel-conn-count') return;
           if (event.event === 'error') {
             if (kind === 'private' && event.code === '60032') location.reload();
             rejected = true;
@@ -218,7 +240,7 @@ export function subscribe(
     closed = true;
     window.clearTimeout(retry);
     window.clearInterval(heartbeat);
-    socket.close();
+    socket?.close();
   };
 }
 export function useStream(kind: 'public' | 'private', id: string, swap = false) {

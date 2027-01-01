@@ -138,6 +138,27 @@ class Limits:
         self.clock = clock
         self.windows: dict[Key, Window] = {}
         self.cleanup = 0
+        self.channels: dict[tuple[str, str], set[str]] = {}
+
+    def connect(self, ip: str) -> None:
+        self.consume([(self._window(('ws', ip, ''), Rule(3, ms=1000)), 1, '60014')])
+
+    def subscription(self, owner: str, connection: str, channel: str) -> tuple[int, bool]:
+        current = self.channels.get((owner, channel), set())
+        count = len(current) + int(connection not in current)
+        return min(count, 30), count <= 30
+
+    def replace_channels(
+        self, owner: str, connection: str, before: set[str], after: set[str]
+    ) -> None:
+        # One connection may have several filters for a single channel.
+        for name in before - after:
+            key = owner, name
+            self.channels[key].discard(connection)
+            if not self.channels[key]:
+                del self.channels[key]
+        for name in after - before:
+            self.channels.setdefault((owner, name), set()).add(connection)
 
     def _window(self, key: Key, rule: Rule) -> Window:
         if key not in self.windows:

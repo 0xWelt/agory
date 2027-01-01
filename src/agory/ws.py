@@ -13,6 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from agory.book import Order
 from agory.cash_stream import cash_updates
+from agory.limits import Limits, Rule, Window
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
 from agory.portfolio import Portfolio
@@ -163,6 +164,11 @@ class Socket:
         self.actor: Principal | None = None
         self.id = secrets.token_hex(8)
         self.subs: dict[str, Subscription] = {}
+        self.limits: Limits = self.service.state.limits
+        self.control = Window(Rule(480, ms=3600000))
+        with self.auth.store.lock:
+            self.limits.connect(ws.client.host if ws.client else '')
+        self.last_sent = self.limits.clock()
 
     def refresh(self) -> None:
         if not self.actor:
@@ -203,12 +209,44 @@ class Socket:
             raise ExchangeError(codes.get(exc.code, '60009'), str(exc)) from exc
         return {'event': 'login', 'code': '0', 'msg': '', 'connId': self.id}
 
+    def prepare(self, arg: dict[str, str]) -> tuple[Subscription, list[Frame]]:
+        channel = arg.get('channel', '')
+        if 'uly' in arg:
+            raise ExchangeError('64000', 'Use instFamily instead of uly')
+        if self.actor:
+            _validate(arg)
+        elif self.stream == 'business' and not business_channel(channel):
+            raise ExchangeError('64002', 'Channel not available on the business URL')
+        elif self.stream == 'public' and business_channel(channel):
+            if channel == 'trades-all':
+                raise ExchangeError('60018', 'Wrong URL or channel')
+            raise ExchangeError('64001', 'Candles use the business URL')
+        sub = Subscription(arg)
+        try:
+            return sub, sub.read(self.auth.ex, self.actor.owner if self.actor else '')
+        except ExchangeError as exc:
+            if not self.actor:
+                raise ExchangeError('60018', 'Wrong URL, channel or parameters') from exc
+            raise
+
+    def replace(self, pending: dict[str, Subscription]) -> None:
+        if self.actor:
+            before = {sub.arg['channel'] for sub in self.subs.values()}
+            after = {sub.arg['channel'] for sub in pending.values()}
+            self.limits.replace_channels(self.actor.owner, self.id, before, after)
+        self.subs = pending
+
+    def disconnect(self) -> None:
+        with self.auth.store.lock:
+            self.replace({})
+
     def subscribe(self, op: str, args: list[dict[str, str]]) -> list[Frame]:
         if self.stream == 'private' and not self.actor:
             raise ExchangeError('60011', 'Login required')
+        if len(json.dumps(args, ensure_ascii=True, separators=(',', ':')).encode()) > 65536:
+            raise invalid()
         frames: list[Frame] = []
-        ex = self.auth.ex
-        with ex.store.transaction():
+        with self.auth.store.transaction():
             pending = self.subs.copy()
             for arg in args:
                 if not isinstance(arg, dict) or not all(
@@ -221,28 +259,27 @@ class Socket:
                 if op == 'unsubscribe':
                     pending.pop(key, None)
                     continue
-                channel = arg.get('channel', '')
-                if 'uly' in arg:
-                    raise ExchangeError('64000', 'Use instFamily instead of uly')
+                if key in pending and pending[key].arg == arg:
+                    continue
+                sub, initial = self.prepare(arg)
                 if self.actor:
-                    _validate(arg)
-                elif self.stream == 'business' and not business_channel(channel):
-                    raise ExchangeError('64002', 'Channel not available on the business URL')
-                elif self.stream == 'public' and business_channel(channel):
-                    if channel == 'trades-all':
-                        raise ExchangeError('60018', 'Wrong URL or channel')
-                    raise ExchangeError('64001', 'Candles use the business URL')
-                sub = Subscription(arg)
+                    channel = arg['channel']
+                    count, accepted = self.limits.subscription(self.actor.owner, self.id, channel)
+                    frames.append(
+                        {
+                            'event': 'channel-conn-count'
+                            if accepted
+                            else 'channel-conn-count-error',
+                            'channel': channel,
+                            'connCount': str(count),
+                            'connId': self.id,
+                        }
+                    )
+                    if not accepted:
+                        continue
                 pending[key] = sub
-                if len(pending) > 32:
-                    raise invalid()
-                try:
-                    frames.extend(sub.read(ex, self.actor.owner if self.actor else ''))
-                except ExchangeError as exc:
-                    if not self.actor:
-                        raise ExchangeError('60018', 'Wrong URL, channel or parameters') from exc
-                    raise
-            self.subs = pending
+                frames.extend(initial)
+            self.replace(pending)
         return frames
 
     def request(self, message: dict[str, Any]) -> list[Frame]:
@@ -258,7 +295,8 @@ class Socket:
             return [self.trade(op, args, message.get('expTime'))]
         if op not in ('login', 'subscribe', 'unsubscribe'):
             raise ExchangeError('60019', 'Invalid op')
-        if not isinstance(args, list) or not 1 <= len(args) <= 32:
+        self.limits.consume([(self.control, 1, '60014')])
+        if not isinstance(args, list) or not args:
             raise invalid()
         if op == 'login':
             return [self.login(args)]
@@ -318,7 +356,10 @@ class Socket:
                 frames = [{'event': 'error', 'code': exc.code, 'msg': str(exc), 'connId': self.id}]
             if request_id:
                 for frame in frames:
-                    if 'event' in frame or 'op' in frame:
+                    if (
+                        frame.get('event') in ('subscribe', 'unsubscribe', 'error', 'login')
+                        or 'op' in frame
+                    ):
                         frame['id'] = request_id
             return frames
 
@@ -358,6 +399,31 @@ async def incoming_frames(
         await asyncio.gather(pending, return_exceptions=True)
 
 
+async def _dispatch(websocket: WebSocket, socket: Socket) -> None:
+    async with aclosing(incoming_frames(websocket, socket.poll_interval)) as incoming_stream:
+        async for incoming in incoming_stream:
+            if socket.limits.clock() - socket.last_sent >= 30000:
+                await websocket.close(code=1000)
+                return
+            frames = []
+            if incoming is not None:
+                raw = incoming.get('bytes') or (incoming.get('text') or '').encode()
+                if len(raw) > MAX_BODY:
+                    await websocket.close(code=1009)
+                    return
+                if raw == b'ping':
+                    await websocket.send_text('pong')
+                    socket.last_sent = socket.limits.clock()
+                else:
+                    frames = await run_in_threadpool(socket.handle, raw)
+            if socket.subs:
+                frames.extend(await run_in_threadpool(socket.updates))
+            async with asyncio.timeout(5):
+                for frame in frames:
+                    await websocket.send_json(frame)
+                    socket.last_sent = socket.limits.clock()
+
+
 async def endpoint(websocket: WebSocket) -> None:
     stream = websocket.url.path.rsplit('/', 1)[-1]
     try:
@@ -368,23 +434,7 @@ async def endpoint(websocket: WebSocket) -> None:
         return
     await websocket.accept()
     try:
-        async with aclosing(incoming_frames(websocket, socket.poll_interval)) as incoming_stream:
-            async for incoming in incoming_stream:
-                frames = []
-                if incoming is not None:
-                    raw = incoming.get('bytes') or (incoming.get('text') or '').encode()
-                    if len(raw) > MAX_BODY:
-                        await websocket.close(code=1009)
-                        return
-                    if raw == b'ping':
-                        await websocket.send_text('pong')
-                    else:
-                        frames = await run_in_threadpool(socket.handle, raw)
-                if socket.subs:
-                    frames.extend(await run_in_threadpool(socket.updates))
-                async with asyncio.timeout(5):
-                    for frame in frames:
-                        await websocket.send_json(frame)
+        await _dispatch(websocket, socket)
     except WebSocketDisconnect:
         return
     except ExchangeError as exc:
@@ -392,6 +442,8 @@ async def endpoint(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
     except TimeoutError:
         await websocket.close(code=1013)
+    finally:
+        socket.disconnect()
 
 
 def install(service: FastAPI) -> None:

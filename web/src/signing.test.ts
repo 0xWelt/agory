@@ -62,7 +62,8 @@ test('every private socket signs in and waits for success before subscribing', a
   }
   vi.stubGlobal('WebSocket', Socket);
   const refresh = vi.fn();
-  const stop = subscribe('private', 'alice', refresh, vi.fn());
+  const status = vi.fn();
+  const stop = subscribe('private', 'alice', refresh, status);
   try {
     for (let i = 0; i < 2; i++) {
       const socket = sockets[i];
@@ -78,6 +79,15 @@ test('every private socket signs in and waits for success before subscribing', a
       expect(socket.send).toHaveBeenCalledTimes(1);
       socket.onmessage({ data: '{"event":"login","code":"0"}' });
       expect(JSON.parse(socket.send.mock.calls[1][0]).op).toBe('subscribe');
+      socket.onmessage({ data: '{"event":"subscribe"}' });
+      socket.onmessage({
+        data: '{"event":"channel-conn-count-error","channel":"orders","connCount":"30"}',
+      });
+      socket.onmessage({
+        data: '{"event":"channel-conn-count","channel":"account","connCount":"1"}',
+      });
+      socket.onmessage({ data: '{"data":[]}' });
+      expect(status).toHaveBeenLastCalledWith('连接数已达上限');
       if (!i) {
         vi.useFakeTimers();
         socket.onclose();

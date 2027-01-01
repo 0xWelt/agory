@@ -13,7 +13,7 @@ from agory.trading import private_data, trade_request
 from tests.okx import REST, WS, check_row, fields
 from tests.test_private_http import LIMIT, ORDER, TRADE, signed
 from tests.test_spot import PAIR, setup
-from tests.test_ws import ORDERS, PRIVATE, login
+from tests.test_ws import ORDERS, PRIVATE, login, subscribed
 
 
 @pytest.mark.parametrize('size', ['3', '4'])
@@ -86,7 +86,7 @@ def test_rest_and_ws_exchange_one_order() -> None:
         key = app.state.identity.new_key('maker', 'entry', trade=True)
         login(ws, key, ex.store.clock())
         ws.send_json({'op': 'subscribe', 'args': [ORDERS]})
-        assert ws.receive_json()['event'] == 'subscribe'
+        subscribed(ws)
         code = web.get('/api/v5/public/instruments?instType=SPOT').json()['data'][0]['instIdCode']
         coded: dict[str, Any] = {k: v for k, v in LIMIT.items() if k != 'instId'}
         coded['instIdCode'] = code

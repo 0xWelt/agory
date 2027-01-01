@@ -15,16 +15,19 @@ from agory.ws import Subscription
 
 from tests.test_swap import SPOT, SYM, Clock, setup, spot, trade
 from tests.test_swap_http import LONG
-from tests.test_ws import BUSINESS, PRIVATE, PUBLIC, login
+from tests.test_ws import BUSINESS, PRIVATE, PUBLIC, login, subscribed
 
 
 POS = {'channel': 'positions', 'instType': 'SWAP'}
 MARK = {'channel': 'mark-price', 'instId': SYM}
 
 
-def subscribe(ws: Any, arg: dict[str, str]) -> None:
+def subscribe(ws: Any, arg: dict[str, str], count: int = 1) -> None:
     ws.send_json({'op': 'subscribe', 'args': [arg]})
-    assert ws.receive_json()['event'] == 'subscribe'
+    if arg['channel'] in ('orders', 'positions'):
+        subscribed(ws, count)
+    else:
+        assert ws.receive_json()['event'] == 'subscribe'
 
 
 def test_swap_order_and_position_reconnect() -> None:
@@ -66,7 +69,7 @@ def test_swap_order_and_position_reconnect() -> None:
         assert [row] == private_data(ex, 'a', ACCOUNT + 'positions', {})
         with web.websocket_connect(PRIVATE) as again:
             login(again, key, ex.store.clock())
-            subscribe(again, POS)
+            subscribe(again, POS, 2)
             stable = again.receive_json()
             assert stable['eventType'] == 'snapshot'
             assert stable['data'] == [row]

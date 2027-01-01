@@ -72,6 +72,16 @@ test('reconnect subscribes again and requests a fresh snapshot', () => {
   expect(refresh).toHaveBeenCalledTimes(3);
   stop();
   expect(sockets[1].close).toHaveBeenCalled();
+
+  vi.advanceTimersByTime(1100);
+  const stops = Array.from({ length: 5 }, () => subscribe('public', 'BTC-USDT', refresh, vi.fn()));
+  expect(sockets).toHaveLength(5);
+  stops[3]();
+  vi.advanceTimersByTime(999);
+  expect(sockets).toHaveLength(5);
+  vi.advanceTimersByTime(101);
+  expect(sockets).toHaveLength(6);
+  stops.forEach((stopSocket) => stopSocket());
 });
 
 test('account history uses v5 subtypes, independent of journal notes', () => {
