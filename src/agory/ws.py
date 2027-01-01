@@ -12,6 +12,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
 from agory.book import Order
+from agory.cash_stream import cash_updates
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
 from agory.private import EXPIRING, MAX_BODY, decode, expiry, throttle
@@ -110,14 +111,11 @@ class Portfolio:
     def read(self, ex: Exchange, owner: str, arg: dict[str, str], *, since: int) -> list[Frame]:
         initial = since < 0
         channel = arg['channel']
-        account: Frame = {}
-        balances = []
-        if channel != 'positions':
+        if channel == 'account':
             account = account_row(ex, owner, arg.get('ccy', ''))
             balances = [{k: v for k, v in b.items() if k != 'uTime'} for b in account['details']]
-        touched = initial or balances != self.balances
-        self.balances = balances
-        if channel == 'account':
+            touched = initial or balances != self.balances
+            self.balances = balances
             return [{'arg': arg, 'data': [account]}] if touched else []
 
         positions = ex.positions(owner)
@@ -163,25 +161,9 @@ class Portfolio:
         self.positions = current
         updates = closed + changes
         event = 'snapshot' if initial else 'update'
-        if channel == 'positions':
-            if not initial and not updates:
-                return []
-            return [
-                {'arg': arg, 'eventType': event, 'curPage': 1, 'lastPage': True, 'data': updates}
-            ]
-        fills = ex.store.records(Fill, owner=owner, since=since, limit=2001) if not initial else []
-        if len(fills) > 2000:
-            raise ExchangeError('60014', 'Resubscribe and reconcile fills')
-        if not touched and not updates and not fills:
+        if not initial and not updates:
             return []
-        row = {
-            'pTime': now,
-            'eventType': event,
-            'balData': account['details'] if touched else [],
-            'posData': updates,
-            'trades': [{'instId': f.symbol, 'tradeId': f.trade_id} for f in reversed(fills)],
-        }
-        return [{'arg': arg, 'data': [row]}]
+        return [{'arg': arg, 'eventType': event, 'curPage': 1, 'lastPage': True, 'data': updates}]
 
 
 @dataclass(slots=True)
@@ -207,6 +189,7 @@ class Subscription:
                 or channel
                 in (
                     'orders',
+                    'balance_and_position',
                     'books',
                     'books5',
                     'bbo-tbt',
@@ -222,6 +205,8 @@ class Subscription:
             return []
         if not owner:
             frames = market_update(ex, self.arg, self.cursor)
+        elif channel == 'balance_and_position':
+            frames, seq = cash_updates(ex, owner, self.seen)
         elif channel == 'orders':
             frames, seq = order_changes(ex, owner, self.arg, self.seen)
         else:

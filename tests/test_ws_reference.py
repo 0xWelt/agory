@@ -10,17 +10,6 @@ from tests.test_swap import SPOT, SYM, spot, trade
 from tests.test_ws import login
 
 
-_EXTRA = {
-    'W19': (
-        'balData.availBal balData.availEq balData.eq balData.eqUsd balData.frozenBal '
-        'balData.imr balData.isoEq balData.liab balData.mmr balData.ordFrozen balData.upl '
-        'posData.availPos posData.cTime posData.fee posData.fundingFee posData.idxPx '
-        'posData.imr posData.lever posData.liqPx posData.margin posData.markPx '
-        'posData.mgnRatio posData.mmr posData.pnl posData.realizedPnl posData.upl posData.uplRatio'
-    ),
-}
-
-
 def _argument(name: str) -> dict[str, str]:
     arg = {'channel': name}
     if name in ('instruments', 'liquidation-orders', 'orders', 'positions'):
@@ -91,7 +80,7 @@ def test_channel(subscription: str) -> None:
                 assert row[-1] in ('0', '1')
             else:
                 extra = check_row(case, row)
-                assert extra == set(_EXTRA.get(case['id'], '').split()), sorted(extra)
+                assert not extra, (case['id'], sorted(extra))
 
 
 def test_ws_actions() -> None:

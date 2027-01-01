@@ -239,17 +239,19 @@ class Journal:
             else:
                 top = int(page[-1]['key'])
 
-    def position_trade(self, owner: str, symbol: str, mode: str, side: str) -> str:
+    def position_trade(
+        self, owner: str, symbol: str, mode: str, side: str, *, through: int = 2**63 - 1
+    ) -> str:
         """Find the last fill for one position, including pre-upgrade journals."""
         sql = """SELECT json_extract(f.payload, '$.trade_id')
             FROM latest l JOIN events f ON f.seq=l.seq
             JOIN latest o ON o.kind='Order' AND o.key=json_extract(f.payload, '$.order_id')
             JOIN events e ON e.seq=o.seq
-            WHERE l.kind='Fill' AND l.owner=? AND l.symbol=?
+            WHERE l.kind='Fill' AND l.owner=? AND l.symbol=? AND l.seq<=?
             AND json_extract(e.payload, '$.mode')=? AND json_extract(e.payload, '$.pos_side')=?
             ORDER BY l.seq DESC LIMIT 1"""
         with self.lock:
-            row = self.db.execute(sql, (owner, symbol, mode, side)).fetchone()
+            row = self.db.execute(sql, (owner, symbol, through, mode, side)).fetchone()
         return row[0] if row else ''
 
     def linked[T](
