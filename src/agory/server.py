@@ -19,10 +19,13 @@ from agory.market import PUBLIC_PATHS, public_data
 from agory.models import Instrument
 from agory.risk import RiskDriver
 from agory.sessions import router
+from agory.trading import PRIVATE_GET, PRIVATE_POST
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 def response(data: object, *, code: str = '0', msg: str = '') -> JSONResponse:
@@ -57,6 +60,27 @@ async def reject(_request: Request, exc: Exception) -> JSONResponse:
     elif exc.code in ('51000', '51406', '51501', '59105'):
         result.status_code = 400
     return result
+
+
+def check_methods(app: ASGIApp) -> ASGIApp:
+    # Check before routing. A root static mount can turn a wrong method into a file
+    # lookup, and the framework can otherwise route HEAD to a signed GET handler.
+    methods: dict[str, list[str]] = {path: ['GET'] for path in (*PUBLIC_PATHS, *PRIVATE_GET)}
+    for path in PRIVATE_POST:
+        methods.setdefault(path, []).append('POST')
+
+    async def dispatch(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'http':
+            allowed = methods.get(scope['path'])
+            if allowed and scope['method'] not in allowed:
+                result = response([], code='50115', msg='Invalid request method.')
+                result.status_code = 405
+                result.headers['Allow'] = ', '.join(allowed)
+                await result(scope, receive, send)
+                return
+        await app(scope, receive, send)
+
+    return dispatch
 
 
 async def invalid(_request: Request, _exc: Exception) -> JSONResponse:
@@ -112,6 +136,7 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
 
     service = AgoryAPI(title='Agory', version=__version__, lifespan=lifespan)
     service.add_exception_handler(ExchangeError, reject)
+    service.add_middleware(check_methods)
     service.add_exception_handler(RequestValidationError, invalid)
     service.include_router(router)
     private.install(service)
