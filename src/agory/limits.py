@@ -1,0 +1,186 @@
+"""Local sliding windows for the supported OKX Global v5 SPOT and SWAP operations."""
+
+import time
+from collections import Counter, deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from agory.models import ExchangeError, Instrument
+from agory.trading import ws_symbol
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from agory.exchange import Exchange
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    limit: int
+    field: str = ''
+    ms: int = 2000
+
+
+# Each key includes its HTTP method. A query and a placement share a path,
+# but must never share a window. The caller supplies the IP or authenticated UID.
+RULES = {
+    'GET /api/v5/market/books': Rule(40),
+    'GET /api/v5/market/books-full': Rule(10),
+    'GET /api/v5/market/candles': Rule(40),
+    'GET /api/v5/market/history-candles': Rule(20),
+    'GET /api/v5/market/history-index-candles': Rule(10),
+    'GET /api/v5/market/history-mark-price-candles': Rule(20),
+    'GET /api/v5/market/history-trades': Rule(20),
+    'GET /api/v5/market/index-candles': Rule(20),
+    'GET /api/v5/market/index-tickers': Rule(20),
+    'GET /api/v5/market/mark-price-candles': Rule(20),
+    'GET /api/v5/market/ticker': Rule(20),
+    'GET /api/v5/market/tickers': Rule(20),
+    'GET /api/v5/market/trades': Rule(100),
+    'GET /api/v5/public/funding-rate': Rule(10, 'instId'),
+    'GET /api/v5/public/funding-rate-history': Rule(10, 'instId'),
+    'GET /api/v5/public/instruments': Rule(20, 'instType'),
+    'GET /api/v5/public/mark-price': Rule(10, 'instId'),
+    'GET /api/v5/public/open-interest': Rule(20, 'instId'),
+    'GET /api/v5/public/premium-history': Rule(20),
+    'GET /api/v5/public/time': Rule(10),
+    'GET /api/v5/system/status': Rule(1, ms=5000),
+    'GET /api/v5/account/account-position-risk': Rule(10),
+    'GET /api/v5/account/balance': Rule(10),
+    'GET /api/v5/account/bills': Rule(5, ms=1000),
+    'GET /api/v5/account/bills-archive': Rule(5),
+    'GET /api/v5/account/config': Rule(5),
+    'GET /api/v5/account/instruments': Rule(20, 'instType'),
+    'GET /api/v5/account/leverage-info': Rule(20),
+    'GET /api/v5/account/max-avail-size': Rule(20),
+    'GET /api/v5/account/max-size': Rule(20),
+    'GET /api/v5/account/positions': Rule(10),
+    'GET /api/v5/account/positions-history': Rule(10),
+    'GET /api/v5/account/trade-fee': Rule(5),
+    'GET /api/v5/trade/fills': Rule(60),
+    'GET /api/v5/trade/fills-history': Rule(10),
+    'GET /api/v5/trade/order': Rule(60, 'instId'),
+    'GET /api/v5/trade/orders-history': Rule(40),
+    'GET /api/v5/trade/orders-history-archive': Rule(20),
+    'GET /api/v5/trade/orders-pending': Rule(60),
+    'POST /api/v5/account/position/margin-balance': Rule(20),
+    'POST /api/v5/account/set-leverage': Rule(20),
+    'POST /api/v5/account/set-position-mode': Rule(5),
+    'POST /api/v5/trade/close-position': Rule(20, 'instId'),
+    'POST /api/v5/trade/amend-batch-orders': Rule(300, 'instId'),
+    'POST /api/v5/trade/amend-order': Rule(60, 'instId'),
+    'POST /api/v5/trade/batch-orders': Rule(300, 'instId'),
+    'POST /api/v5/trade/cancel-batch-orders': Rule(300, 'instId'),
+    'POST /api/v5/trade/cancel-order': Rule(60, 'instId'),
+    'POST /api/v5/trade/order': Rule(60, 'instId'),
+}
+
+_SINGLE = {
+    'POST /api/v5/trade/batch-orders': 'POST /api/v5/trade/order',
+    'POST /api/v5/trade/amend-batch-orders': 'POST /api/v5/trade/amend-order',
+    'POST /api/v5/trade/cancel-batch-orders': 'POST /api/v5/trade/cancel-order',
+}
+_COMBINED = {'POST /api/v5/trade/order', 'POST /api/v5/trade/amend-order'}
+_ACCOUNT = Rule(1000)
+type Key = tuple[str, str, str]
+
+
+def elapsed() -> int:
+    return time.monotonic_ns() // 1000000
+
+
+@dataclass(slots=True)
+class Window:
+    rule: Rule
+    entries: deque[tuple[int, int]] = field(default_factory=deque)
+    total: int = 0
+
+    def check(self, now: int, amount: int, code: str = '50011') -> None:
+        while self.entries and self.entries[0][0] <= now - self.rule.ms:
+            self.total -= self.entries.popleft()[1]
+        if self.total + amount > self.rule.limit:
+            raise ExchangeError(
+                code,
+                'Order rate limit reached for this account'
+                if code == '50061'
+                else 'Rate limit reached',
+            )
+
+    def add(self, now: int, amount: int) -> None:
+        self.entries.append((now, amount))
+        self.total += amount
+
+
+def _scope(ex: Exchange, rule: Rule, params: object, websocket: bool) -> str:
+    if not rule.field or not isinstance(params, Mapping):
+        return ''
+    if websocket:
+        try:
+            return ws_symbol(ex, params.get('instIdCode'))
+        except ExchangeError:
+            # Preserve per-item validation and never use the legacy instId.
+            return ''
+    value = params.get(rule.field)
+    if not isinstance(value, str):
+        return ''
+    if rule.field == 'instType':
+        return value if value in ('SPOT', 'SWAP') else ''
+    # Unknown symbols cannot create arbitrary persistent keys.
+    return value if value and ex.store.get(Instrument, value) else ''
+
+
+class Limits:
+    """Per-service state. Admission runs under the same lock as the exchange."""
+
+    def __init__(self, clock: Callable[[], int] = elapsed):
+        self.clock = clock
+        self.windows: dict[Key, Window] = {}
+        self.cleanup = 0
+
+    def _window(self, key: Key, rule: Rule) -> Window:
+        if key not in self.windows:
+            self.windows[key] = Window(rule)
+        return self.windows[key]
+
+    def admit(
+        self,
+        ex: Exchange,
+        operation: str,
+        principal: str,
+        params: object,
+        *,
+        websocket: bool = False,
+    ) -> None:
+        items = [params]
+        if operation in _SINGLE:
+            if not isinstance(params, list) or not 1 <= len(params) <= 20:
+                return  # The order validator reports malformed or oversized batches.
+            items = params
+            if len(items) == 1:
+                operation = _SINGLE[operation]
+        rule = RULES[operation]
+        counts = Counter(_scope(ex, rule, item, websocket) for item in items)
+        charges = [
+            (self._window((operation, principal, scope), rule), count, '50011')
+            for scope, count in counts.items()
+        ]
+        if _SINGLE.get(operation, operation) in _COMBINED:
+            charges.append((self._window(('orders', principal, ''), _ACCOUNT), len(items), '50061'))
+        self.consume(charges)
+
+    def consume(self, charges: list[tuple[Window, int, str]]) -> None:
+        # Preflight all instruments and the combined cap before any side effect.
+        now = self.clock()
+        for window, count, code in charges:
+            window.check(now, count, code)
+        for window, count, _ in charges:
+            window.add(now, count)
+        if now >= self.cleanup:
+            self.windows = {
+                k: w
+                for k, w in self.windows.items()
+                if w.entries and w.entries[-1][0] > now - w.rule.ms
+            }
+            self.cleanup = now + 5000

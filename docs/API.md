@@ -134,7 +134,16 @@ Trading errors may arrive with HTTP 200. Inspect `code`, `msg` and each `data[].
 
 Clients upgrading from 0.2.0 must remove the local `Idempotency-Key` header. Each submission is independent. Choose a fresh `clOrdId` for each order and reconcile lost acknowledgments by instrument and client ID before resubmitting. Reconcile every batch item separately. Client IDs need only be unique among active orders. Use `ordId` for unambiguous history. Only placement and amendment, including their batch forms, support a millisecond `expTime` deadline (REST header or WS message field).
 
-The local budget is 120 private reads and 60 writes per account per two seconds. REST and WebSocket trading share the write budget. A private request body or socket frame is limited to 128 KiB.
+## Request limits
+
+Agory uses per-process sliding windows. Public REST counts by client IP. Private operations count by account across all its keys. [Trading quotas](https://www.okx.com/docs-v5/en/#overview-rate-limits-trading-related-apis) are shared between REST and WebSocket. The [operation table](../src/agory/limits.py) specifies the limits for each method and route.
+
+- Balance allows 10 requests per 2 seconds per account. Other queries have their own windows.
+- Placement, amendment and cancellation each allow 60 single orders per 2 seconds per account and instrument. A batch of one consumes the single-order quota. Larger batches consume separate quotas of 300 orders per 2 seconds for each operation and instrument. A rejected quota check does not reserve capacity on another instrument.
+- New orders and amendments also share the [account cap](https://www.okx.com/docs-v5/en/#overview-rate-limits-sub-account-rate-limit) of 1,000 orders per 2 seconds. Cancels and position closes do not consume this cap. The service checks all quotas before processing a batch. After admission, each order can succeed or fail separately.
+- A refused request returns `50011` for the operation or `50061` for the combined cap. These business errors can use HTTP 200. No rejected order is submitted by the limiter. A restart clears the counters.
+
+The local transport accepts private request bodies and socket frames up to 128 KiB.
 
 ## WebSocket
 

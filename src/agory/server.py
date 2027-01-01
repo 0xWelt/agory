@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from agory import Exchange, ExchangeError, __version__, private, ws
 from agory.contract import describe
 from agory.identity import Identity
+from agory.limits import Limits
 from agory.market import PUBLIC_PATHS, public_data
 from agory.models import Instrument
 from agory.risk import RiskDriver
@@ -70,6 +71,8 @@ def public(request: Request) -> JSONResponse:
     with ex.store.transaction():
         if len(request.query_params.multi_items()) != len(request.query_params):
             raise ExchangeError('51000', 'Duplicate query parameter')
+        ip = request.client.host if request.client else ''
+        request.app.state.limits.admit(ex, 'GET ' + request.url.path, ip, request.query_params)
         return response(public_data(ex, request.url.path, request.query_params))
 
 
@@ -94,6 +97,7 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             application.state.exchange = ex
             application.state.identity = Identity(ex)
             application.state.login_times = deque()
+            application.state.limits = Limits()
             driver = RiskDriver(ex)
             await asyncio.to_thread(driver.step)
             stop = asyncio.Event()
