@@ -21,14 +21,27 @@ class Snapshot(NamedTuple):
 def _levels(current: Levels, prior: Levels, *, bids: bool) -> Encoded:
     if not prior:
         return tuple((fmt(px), fmt(size), '0', str(count)) for px, size, count in current)
-    values = {px: (size, count) for px, size, count in current}
-    old = {px: (size, count) for px, size, count in prior}
-    return tuple(
-        (fmt(px), fmt(size), '0', str(count))
-        for px in sorted(values.keys() | old.keys(), reverse=bids)
-        if values.get(px) != old.get(px)
-        for size, count in [values.get(px, (0, 0))]
-    )
+    if current == prior:
+        return ()
+
+    # Both sides already arrive best price first. Walk the old side once,
+    # emitting removals in order, including levels pushed beyond the depth cap.
+    result = []
+    old = iter(prior)
+    before = next(old, None)
+    for row in current:
+        price = row[0]
+        while before is not None and (before[0] > price if bids else before[0] < price):
+            result.append((fmt(before[0]), '0', '0', '0'))
+            before = next(old, None)
+        if row != before:
+            result.append((fmt(price), fmt(row[1]), '0', str(row[2])))
+        if before is not None and before[0] == price:
+            before = next(old, None)
+    while before is not None:
+        result.append((fmt(before[0]), '0', '0', '0'))
+        before = next(old, None)
+    return tuple(result)
 
 
 def _encode(current: Snapshot, prior: Snapshot | None) -> tuple[Encoded, Encoded]:

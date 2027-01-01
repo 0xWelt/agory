@@ -1,5 +1,6 @@
 """Channel-specific public snapshots, deltas and per-match identities."""
 
+from itertools import product
 from unittest.mock import patch
 
 import pytest
@@ -7,12 +8,39 @@ from fastapi.testclient import TestClient
 
 from agory import Exchange, depth
 from agory.market import public_data
+from agory.models import UNIT, fmt
 from agory.server import create_app
 from agory.ws import Subscription
 
 from tests.test_spot import PAIR, setup
 from tests.test_streams import subscription
 from tests.test_swap import Clock
+
+
+@pytest.mark.parametrize('bids', [False, True])
+def test_sorted_deltas_match_a_price_map_for_all_small_book_shapes(bids: bool) -> None:
+    prices = sorted([1, UNIT, UNIT + 1, 10**24 - 1], reverse=bids)
+    for old_mask, new_mask in product(range(16), repeat=2):
+        prior = {p: (UNIT, 1) for i, p in enumerate(prices) if old_mask & (1 << i)}
+        current = {
+            p: (UNIT + (i == 1), 2 if i == 2 else 1)
+            for i, p in enumerate(prices)
+            if new_mask & (1 << i)
+        }
+        expected = tuple(
+            (fmt(price), fmt(size), '0', str(count))
+            for price in prices
+            if prior.get(price) != current.get(price)
+            for size, count in [current.get(price, (0, 0))]
+        )
+        assert (
+            depth._levels(
+                tuple((p, *value) for p, value in current.items()),
+                tuple((p, *value) for p, value in prior.items()),
+                bids=bids,
+            )
+            == expected
+        )
 
 
 def test_share_data_without_sharing_sequence_or_mutable_messages():
