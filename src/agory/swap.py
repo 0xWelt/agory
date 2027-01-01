@@ -370,7 +370,10 @@ class SwapLedger(Ledger):
                 o.mode == mode and o.pos_side in sides
                 for o in self.store.records(Order, owner=owner, symbol=symbol, active=True)
             ):
-                raise ExchangeError('51000', 'Cancel active orders before changing leverage')
+                raise ExchangeError(
+                    '59101' if mode == 'isolated' else '59107',
+                    'Cancel active orders before changing leverage',
+                )
             for side in sides:
                 p = self.store.get(Position, key(owner, symbol, mode, side))
                 if p and p.size and leverage != p.leverage:
@@ -467,7 +470,32 @@ def check_collateral(ex: Ledger, owner: str, funds: int, *, require_mark: bool =
             raise ExchangeError('51008', 'Missing fresh cross mark')
         deficit = collateral_adjustment(cross)
         if deficit and ex.balance(owner, CCY).available + deficit < funds:
-            raise ExchangeError('51008', 'Insufficient cross collateral')
+            raise ExchangeError('51008', 'Insufficient cross collateral', sub_code='1001')
+
+
+def _check_reduction(p: Position, order: Order, others: list[Order]) -> None:
+    close = closing(p, order)
+    required = order.reduce_only or (
+        p.pos_side != 'net' and (p.pos_side == 'short') == order.buying
+    )
+    editing = order.amend_result == '0'
+    if required and not p.size:
+        raise ExchangeError('51521' if editing else '51169', 'No position to reduce')
+    if required and not close:
+        raise ExchangeError(
+            '51522' if editing else '51170', 'Reduce-only order would increase the position'
+        )
+    locked = sum(r.remaining for r in others if closing(p, r))
+    if required and locked + order.remaining > abs(p.size):
+        raise ExchangeError('51171' if editing else '51112', 'Insufficient unreserved position')
+    if close and others and locked + order.remaining > abs(p.size):
+        if any(o.reduce_only and closing(p, o) for o in others):
+            raise ExchangeError(
+                '51171' if editing else '51206', 'Cancel competing orders before reversal'
+            )
+        raise ExchangeError('51112', 'Cancel competing orders before reversal')
+    if locked > abs(p.size):
+        raise ExchangeError('51112', 'Pending reversal')
 
 
 def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Order:
@@ -480,19 +508,10 @@ def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Ord
     others = [
         r for r in active if (r.mode, r.pos_side) == (p.mode, p.pos_side) and r.id != order.id
     ]
+    _check_reduction(p, order, others)
     close = closing(p, order)
     if not status.valid and (not close or order.remaining > abs(p.size)):
         raise ExchangeError('51008', 'A fresh spot index is required to increase exposure')
-    required = order.reduce_only or (
-        p.pos_side != 'net' and (p.pos_side == 'short') == order.buying
-    )
-    locked = sum(r.remaining for r in others if closing(p, r))
-    if required and (not close or locked + order.remaining > abs(p.size)):
-        raise ExchangeError('51169', 'Insufficient unreserved position')
-    if close and others and locked + order.remaining > abs(p.size):
-        raise ExchangeError('51169', 'Cancel competing orders before reversal')
-    if locked > abs(p.size):
-        raise ExchangeError('51169', 'Pending reversal')
     # Only charge executable quantities for IOC/market orders. Sweep each
     # level at its own price, closing the old exposure before opening the rest.
     to_close = abs(p.size) if close else 0
@@ -511,6 +530,8 @@ def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Ord
     funds = ceil_div(value, p.leverage) + fees
     if funds:
         check_collateral(ex, order.owner, funds, require_mark=True)
+        if ex.balance(order.owner, CCY).available < funds:
+            raise ExchangeError('51008', 'Insufficient margin', sub_code='1001')
     ex._post('reserve', order.id, [Movement(p.owner, CCY, -funds, funds)])
     return replace(order, held=funds, leverage=p.leverage)
 

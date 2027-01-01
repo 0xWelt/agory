@@ -132,6 +132,8 @@ Send a unique `clOrdId` with [close-position](https://www.okx.com/docs-v5/en/#or
 
 Trading errors may arrive with HTTP 200. Inspect `code`, `msg` and each `data[].sCode` and `sMsg`. A batch can return `2` for partial success. Each input commits independently. `1` indicates that all order operations failed. Common codes include `51000` for invalid parameters, `51008` for insufficient funds or unavailable collateral, `51603` for unknown orders, and `50011` for rate limits.
 
+For a rejected reduce-only order, distinguish no position (`51169`), an order in the same direction (`51170`) and size above the available amount (`51112`). A market close blocked by pending closing orders returns HTTP 429 with `51115`. Reconcile those orders before deciding whether to use `autoCxl`. A post-only amendment that would cross returns `51511` and leaves the original order live unless `cxlOnFail` is true.
+
 Clients upgrading from 0.2.0 must remove the local `Idempotency-Key` header. Each submission is independent. Choose a fresh `clOrdId` for each order and reconcile lost acknowledgments by instrument and client ID before resubmitting. Reconcile every batch item separately. Client IDs need only be unique among active orders. Use `ordId` for unambiguous history. Only placement and amendment, including their batch forms, support a millisecond `expTime` deadline (REST header or WS message field).
 
 ## Request limits

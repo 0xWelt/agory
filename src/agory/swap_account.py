@@ -273,9 +273,14 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
 
 
 def _lever(raw: str) -> int:
-    if not raw.isascii() or not raw.isdecimal() or len(raw) > 3 or not 1 <= int(raw) <= 100:
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 20:
         raise ExchangeError('51000', 'Expected integer leverage from 1 to 100')
-    return int(raw)
+    value = int(raw)
+    if value < 1:
+        raise ExchangeError('59105', 'Leverage must be at least 1')
+    if value > 100:
+        raise ExchangeError('59102', 'Leverage exceeds the maximum')
+    return value
 
 
 def _margin(ex: Exchange, owner: str, p: dict[str, str], token: str | None) -> Row:
