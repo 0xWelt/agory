@@ -47,6 +47,7 @@ def milliseconds() -> int:
 class Journal:
     def __init__(self, path: str | Path, clock: Callable[[], int] = milliseconds):
         self.lock = threading.RLock()
+        self.writing = False
         self.clock = clock
         if path != ':memory:':
             try:
@@ -70,10 +71,12 @@ class Journal:
                 yield
                 return
             self.db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+            self.writing = write
             try:
                 yield
                 self.db.commit()
             finally:
+                self.writing = False
                 if self.db.in_transaction:
                     self.db.rollback()
 
@@ -85,6 +88,14 @@ class Journal:
     def sequence(self) -> int:
         with self.lock:
             return self.db.execute('SELECT coalesce(max(seq), 0) FROM events').fetchone()[0]
+
+    def trade_sequence(self, symbol: str) -> int:
+        """Last immutable trade in this read snapshot, using the by_market index."""
+        with self.lock:
+            return self.db.execute(
+                "SELECT coalesce(max(seq), 0) FROM latest WHERE kind='Trade' AND symbol=? AND active=1",
+                (symbol,),
+            ).fetchone()[0]
 
     def book_sequence(self, symbol: str) -> int:
         """Same order revision across REST and all subscribers for a market."""

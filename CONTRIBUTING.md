@@ -9,4 +9,8 @@ Start with the [local setup](README.md#local-development). Install the shared ho
 - Commit updated lockfiles. For protocol changes, include offline contract tests.
 - Use a branch and one commit per PR. Use `type(scope): description` for both titles. Rebase onto the latest main before squash merging.
 
+## Reproducing performance measurements
+
+Run `uv run --frozen python -m benchmarks.market --trades 3000 --readers 20 --rounds 21` from the checkout. Use the same driver, Python, storage and load on both revisions. A temporary SQLite exchange receives one synthetic trade per second on a simulated clock. Timings cover all subscription reads for a step, excluding writes, setup, two warmups per scenario and network transport. JSON includes raw samples, median and nearest-rank p95 in milliseconds. Use `python -m cProfile` through uv for a separate diagnostic run, never for comparison timings.
+
 Report vulnerabilities [privately](SECURITY.md).
