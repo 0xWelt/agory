@@ -20,23 +20,11 @@ if TYPE_CHECKING:
 
 # Known 0.2.0 deviations. Exact sets ensure a correction also removes its exception.
 _EXTRA_INPUT = {
-    'R03': 'instFamily uly',
-    'R04': 'instFamily uly',
     'R24': 'instId uly',
     'R29': 'uly',
     'R30': 'uly',
-    'R34': 'uly',
-    'R35': 'uly',
-    'R37': 'uly',
-    'R38': 'uly',
-    'R39': 'begin end uly',
-}
-_MISSING_REQUIRED = {
-    **dict.fromkeys(('R35', 'R37', 'R38'), 'instType'),
 }
 _EXTRA_DATA = {
-    'R03': 'posSide',
-    'R04': 'posSide',
     'R21': 'valid',
     'R26': 'valid',
     'R29': 'valid',
@@ -93,7 +81,7 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         inputs = {p['name'] for p in params}
         mandatory = {p['name'] for p in params if p['required']}
     assert inputs - fields(case['params']).keys() == set(_EXTRA_INPUT.get(key, '').split())
-    assert required(case['params']) - mandatory == set(_MISSING_REQUIRED.get(key, '').split())
+    assert required(case['params']) <= mandatory
     result = api['responses']['200']['content']['application/json']['schema']
     row = result['properties']['data']['items']
     if '$ref' in row:

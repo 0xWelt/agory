@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, number, message, product, useSnapshot, type Row } from './market';
-import { aligned, kinds, payload, positive, size } from './orders';
+import { aligned, billLabel, kinds, payload, positive, size } from './orders';
 
 export type Props = {
   instrument: Row;
@@ -177,7 +177,7 @@ const tabs = [
     'uTime ordId instId side ordType px sz accFillSz avgPx state',
   ],
   ['成交明细', 'trade/fills', 'ts instId side fillPx fillSz fee feeCcy ordId'],
-  ['资金流水', 'account/bills', 'ts ccy type balChg bal instId billId'],
+  ['资金流水', 'account/bills', 'ts ccy type balChg posBalChg bal instId billId'],
   ['资产', '', 'ccy availBal frozenBal cashBal'],
 ];
 const labels: Row = {
@@ -203,6 +203,7 @@ const labels: Row = {
   balChg: '变动',
   bal: '余额',
   billId: '流水号',
+  posBalChg: '仓位余额变动',
   availBal: '可用',
   frozenBal: '冻结',
   cashBal: '总额',
@@ -221,27 +222,7 @@ function cell(r: Row, key: string) {
   if (key === 'posSide') return v === 'net' ? '净仓' : v === 'long' ? '多' : '空';
   if (key === 'side')
     return <span className={v === 'buy' ? 'pos' : 'neg'}>{v === 'buy' ? '买入' : '卖出'}</span>;
-  if (key === 'type')
-    return (
-      (
-        {
-          deposit: '入金',
-          reserve: '委托冻结',
-          release: '解冻',
-          trade: '现货成交',
-          swap_trade: '永续成交',
-          funding: '资金费',
-          adjust_margin: '调整保证金',
-          leverage: '调整杠杆',
-          liquidation: '强平',
-          margin_loss: '保证金扣减',
-          bankruptcy: '保险补偿',
-          transfer: '划转',
-        } as Row
-      )[r.notes] ||
-      r.notes ||
-      v
-    );
+  if (key === 'type') return billLabel(v, r.subType);
   if (key === 'ordType') return kinds[v] || v;
   if (key === 'state') return states[v] || v;
   if (key === 'sz' && r.tgtCcy === 'quote_ccy') return v + ' ' + r.instId.split('-')[1];

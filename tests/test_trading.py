@@ -59,15 +59,17 @@ def test_order_lifecycle_and_ownership():
         assert private_data(ex, 'A', T + 'orders-pending', {'instType': 'SPOT'}) == [row]
         assert trade_request(ex, 'A', T + 'cancel-order', ref)['code'] == '0'
         for name in ('orders-history', 'orders-history-archive'):
-            (canceled,) = private_data(ex, 'A', T + name, {'state': 'canceled'})
+            (canceled,) = private_data(ex, 'A', T + name, {'instType': 'SPOT', 'state': 'canceled'})
             assert canceled['ordId'] == oid
         for name in ('fills', 'fills-history'):
-            (fill,) = private_data(ex, 'B', T + name, {})
+            (fill,) = private_data(ex, 'B', T + name, {'instType': 'SPOT'})
             assert fill['execType'] == 'T'
             assert fill['fee'] == '-0.002'
             assert fill['feeCcy'] == 'BTC'
             assert fill['tradeId'] == row['tradeId']
-            assert private_data(ex, 'A', T + name, {'ordId': fill['ordId']}) == []
+            assert (
+                private_data(ex, 'A', T + name, {'instType': 'SPOT', 'ordId': fill['ordId']}) == []
+            )
         bills = private_data(ex, 'A', A + 'bills', {'type': '2', 'ccy': 'USDT'})
         assert bills[0]['balChg'] == '199.9'
         assert bills[0]['ordId'] == oid

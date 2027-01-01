@@ -188,7 +188,9 @@ def test_funding_bills_account_marks_and_grouped_history():
         for owner, code in [('a', '173'), ('b', '174')]:
             (payment,) = private_data(ex, owner, ACCOUNT + 'bills', dict(PARAMS, type='8'))
             assert payment['subType'] == code
-            assert payment['posSide'] == 'net'
+            assert 'posSide' not in payment
+            assert payment['px'] == '100'
+            assert payment['mgnMode'] == 'cross'
         spot(ex, '90')
 
         def wallet() -> dict[str, str]:

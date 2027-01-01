@@ -5,7 +5,9 @@ from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from agory import swap_account
+from agory.bars import number
 from agory.book import Order
+from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
 from agory.ledger import asset_code
 from agory.market import fee_groups, inst_id_code, inst_type
 from agory.models import UNIT, Balance, Bill, ExchangeError, Fill, Instrument, fixed, fmt, multiply
@@ -13,7 +15,7 @@ from agory.swap import CCY, FundingEntry, PositionClose, free_collateral
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
     from agory.exchange import Exchange
 
@@ -367,10 +369,24 @@ def order_event(order: Order, fill: Fill | None) -> Row:
     )
 
 
+def _subtype(ex: Exchange, order: Order, fill: Fill) -> str:
+    if order.mode == 'cash':
+        return '1' if order.buying else '2'
+    closed = ex.store.linked(PositionClose, fill.owner, trade_id=fill.trade_id)
+    if order.liquidation:
+        if closed and closed.remaining:
+            return '101' if order.buying else '100'
+        return '105' if order.buying else '104'
+    if closed:
+        return '6' if order.buying else '5'
+    return '3' if order.buying else '4'
+
+
 def fill_row(ex: Exchange, fill: Fill) -> Row:
     order = ex.get_order(fill.owner, fill.order_id, symbol=fill.symbol)
-    return dict(
+    row = dict(
         _execution(fill),
+        subType=_subtype(ex, order, fill),
         instType=inst_type(fill.symbol),
         instId=fill.symbol,
         ordId=order.id,
@@ -383,8 +399,12 @@ def fill_row(ex: Exchange, fill: Fill) -> Row:
         fee=fmt(-fill.fee),
         feeCcy=fill.fee_ccy,
         ts=str(fill.time),
-        posSide=order.pos_side if order.mode != 'cash' else '',
+        posSide=order.pos_side,
     )
+    if order.mode == 'cash':
+        m = ex.instrument(fill.symbol)
+        row.update(feeRate=fmt(-(m.maker if fill.maker else m.taker)), tradeQuoteCcy=m.quote)
+    return row
 
 
 def fill_event(ex: Exchange, fill: Fill) -> Row:
@@ -418,127 +438,161 @@ def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
     return {'uTime': now, 'totalEq': '', 'adjEq': '', 'ordFroz': '', 'details': details}
 
 
-def _bill(b: Bill, fill: Fill | None, order: Order | None) -> Row:
-    return {
+def _bill_details(ex: Exchange, b: Bill) -> Row | None:
+    # Holds, releases and loss coverage are ledger movements, not user trades.
+    change = b.available_change + b.frozen_change
+    row: Row = {
         'billId': b.id,
         'ccy': b.currency,
         'ts': str(b.time),
         'bal': fmt(b.available + b.frozen),
-        'balChg': fmt(b.available_change + b.frozen_change),
-        'type': '2' if fill else '1' if not order else '0',
-        'subType': ('1' if fill.side == 'buy' else '2') if fill else '',
-        'instId': order.symbol if order else '',
-        'instType': inst_type(order.symbol) if order else '',
-        'ordId': order.id if order else '',
-        'tradeId': fill.trade_id if fill else '',
-        'px': fmt(fill.price) if fill else '',
-        'sz': fmt(fill.size) if fill else '',
-        'pnl': fmt(fill.pnl) if fill else '',
-        'fee': fmt(-fill.fee) if fill and fill.fee_ccy == b.currency else '0',
-        'notes': b.reason,
+        'balChg': fmt(change),
+        'instId': '',
+        'instType': '',
+        'ordId': '',
+        'clOrdId': '',
+        'tag': '',
+        'mgnMode': '',
+        'px': '',
+        'sz': '',
+        'pnl': '',
+        'fee': '0',
+        'notes': '',
+        'execType': '',
+        'tradeId': '',
+        'fillTime': '',
+        'posBalChg': '',
     }
-
-
-def _bill_details(ex: Exchange, bill: Bill) -> Row:
-    owner = bill.owner
-    fill = (
-        ex.store.linked(Fill, owner, trade_id=bill.reference)
-        if bill.reason in ('trade', 'swap_trade', 'liquidation')
-        else None
-    )
-    order = ex.store.get(Order, fill.order_id if fill else bill.reference)
-    if order and order.owner != owner:
-        order = None
-    row = _bill(bill, fill, order)
-    entry = ex.store.get(FundingEntry, bill.reference) if bill.reason == 'funding' else None
-    if entry and entry.owner == owner:
+    if b.reason in ('deposit', 'transfer'):
+        row.update(type='1', subType='11' if change > 0 else '12', sz=fmt(abs(change)))
+    elif b.reason == 'adjust_margin':
+        _, symbol, mode, _side = b.reference.split(':')
         row.update(
-            instId=entry.symbol,
+            type='6',
+            subType='160' if b.frozen_change > 0 else '161',
             instType='SWAP',
+            instId=symbol,
+            mgnMode=mode,
+            posBalChg=fmt(b.frozen_change),
+        )
+    elif b.reason == 'funding':
+        entry = ex.store.get(FundingEntry, b.reference)
+        if not entry or entry.owner != b.owner:
+            return None
+        row.update(
             type='8',
             subType='173' if entry.amount < 0 else '174',
-            pnl=fmt(entry.amount),
-            posSide=entry.pos_side,
+            instType='SWAP',
+            instId=entry.symbol,
             mgnMode=entry.mode,
-            ordId='',
+            pnl=fmt(entry.amount),
+            px=fmt(entry.mark_price),
             sz=fmt(abs(entry.size)),
         )
-    if order and order.mode != 'cash':
-        row.update(posSide=order.pos_side, mgnMode=order.mode)
-        if fill:
-            if ex.store.linked(PositionClose, owner, trade_id=fill.trade_id):
-                row['subType'] = '6' if order.buying else '5'
-            else:
-                row['subType'] = '3' if order.buying else '4'
-    if bill.reason in ('adjust_margin', 'leverage', 'margin_loss') and ':' in bill.reference:
-        _, symbol, mode, side = bill.reference.split(':')
-        row.update(instId=symbol, instType='SWAP', mgnMode=mode, posSide=side)
-    if bill.reason == 'liquidation':
-        row.update(type='5')
+    elif b.reason in ('trade', 'swap_trade', 'liquidation'):
+        fill = ex.store.linked(Fill, b.owner, trade_id=b.reference)
+        if not fill:
+            return None
+        order = ex.get_order(b.owner, fill.order_id, symbol=fill.symbol)
+        size = fill.size
+        if order.mode == 'cash' and b.currency == ex.instrument(order.symbol).quote:
+            size = multiply(fill.size, fill.price)
+        row.update(
+            type='5' if order.liquidation else '2',
+            subType=_subtype(ex, order, fill),
+            instType=inst_type(order.symbol),
+            instId=order.symbol,
+            ordId=order.id,
+            clOrdId=order.client_id,
+            tag=order.tag,
+            mgnMode=order.mode,
+            tradeId=fill.trade_id,
+            px=fmt(fill.price),
+            sz=fmt(size),
+            pnl=fmt(fill.pnl),
+            fee=fmt(-fill.fee) if b.currency == fill.fee_ccy else '0',
+            fillTime=str(fill.time),
+            execType='M' if fill.maker else 'T',
+        )
+    else:
+        return None
     return row
 
 
-def _number(p: Mapping[str, str], key: str, default: int) -> int:
-    raw = p.get(key, str(default))
-    if not (len(raw) <= 20 and raw.isascii() and raw.isdecimal()):
-        raise _invalid(f'Invalid {key}')
-    return int(raw)
-
-
 def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[Row]:
-    if name == 'bills-archive':
-        name = 'bills'
-    filters = {'instType', 'instId'}
-    if name == 'bills':
-        filters.update(('ccy', 'type', 'subType'))
-    elif name.startswith('fills'):
-        filters.add('ordId')
-    else:
-        filters.update(('state', 'ordType'))
-    family = p.get('instFamily', p.get('uly', ''))
-    _fields(p, filters | {'instFamily', 'uly', 'after', 'before', 'limit', 'begin', 'end'})
-    limit = _number(p, 'limit', 100)
-    if not 1 <= limit <= 100:
-        raise _invalid('Invalid limit')
-    after, before = _number(p, 'after', 10**19), _number(p, 'before', 0)
-    begin, end = _number(p, 'begin', 0), _number(p, 'end', 10**19)
-    symbol = _symbol(ex, p) if SYMBOL & p.keys() else None
-    stamp = 'ts'
-    if name == 'bills':
-        rows = (
-            _bill_details(ex, b) for b in ex.store.by_id(Bill, owner, after=after, before=before)
-        )
-    elif name.startswith('fills'):
-        rows = (
-            fill_row(ex, f)
-            for f in ex.store.by_id(Fill, owner, symbol=symbol, after=after, before=before)
-        )
-    else:
-        stamp = 'cTime'
-        rows = (
-            order_row(ex, o)
-            for o in ex.store.by_id(
+    spec = HISTORY_PARAMS[name]
+    _fields(p, set(spec.removeprefix('!').split()))
+    if spec.startswith('!') and not p.get('instType'):
+        raise _invalid('Expected instType')
+    if 'instId' in p:
+        _symbol(ex, p)
+    limit = number(p, 'limit', 100, 100)
+    after, before = number(p, 'after', 10**19), number(p, 'before', 0)
+    begin, end = number(p, 'begin', 0), number(p, 'end', 10**19)
+    now = ex.store.clock()
+    first = cutoff(name, now)
+    newer = nearest_newer(name, p)
+    filters = {
+        k: set(p[k].split(','))
+        for k in {
+            'instType',
+            'instId',
+            'type',
+            'subType',
+            'ccy',
+            'mgnMode',
+            'category',
+            'ordType',
+            'state',
+            'ordId',
+        }
+        & p.keys()
+    }
+
+    def matches(row: Row) -> bool:
+        if 'instFamily' in p and row['instId'] != p['instFamily'] + '-SWAP':
+            return False
+        if 'ctType' in p and (p['ctType'] != 'linear' or row['instType'] != 'SWAP'):
+            return False
+        return all(row[k] in choices for k, choices in filters.items())
+
+    def eligible() -> Iterator[Row]:
+        if name.startswith('orders-'):
+            for order in ex.store.by_id(
                 Order,
                 owner,
                 active=name == 'orders-pending',
-                symbol=symbol,
+                symbol=p.get('instId'),
                 after=after,
                 before=before,
-            )
-        )
-    return list(
-        islice(
-            (
-                row
-                for row in rows
-                if begin <= int(row[stamp]) <= end
-                and (not symbol or row['instId'] == symbol)
-                and (not family or row['instId'] == family + '-SWAP')
-                and all(row[k] in p[k].split(',') for k in filters & p.keys())
-            ),
-            limit,
-        )
-    )
+                ascending=newer,
+            ):
+                # Window eligibility is completion time. Explicit filters use creation time.
+                if order.updated < first or not begin <= order.created <= end:
+                    continue
+                if (
+                    name == 'orders-history'
+                    and order.state == 'canceled'
+                    and not order.filled
+                    and order.updated < now - 7200000
+                ):
+                    continue
+                yield order_row(ex, order)
+        elif name.startswith('fills'):
+            for fill in ex.store.by_id(
+                Fill, owner, symbol=p.get('instId'), after=after, before=before, ascending=newer
+            ):
+                if max(first, begin) <= fill.time <= end:
+                    yield fill_row(ex, fill)
+        else:
+            for bill in ex.store.by_id(Bill, owner, after=after, before=before, ascending=newer):
+                if max(first, begin) <= bill.time <= end and (item := _bill_details(ex, bill)):
+                    yield item
+
+    page = list(islice(filter(matches, eligible()), limit))
+    if newer:
+        page.reverse()
+    return page
 
 
 def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[Row]:

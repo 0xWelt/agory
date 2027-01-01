@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { size, payload, positive } from './orders';
+import { billLabel, size, payload, positive } from './orders';
 import { activate, disconnect } from './signing';
 import { api, cumulative, subscribe } from './market';
 afterEach(() => {
@@ -72,4 +72,13 @@ test('reconnect subscribes again and requests a fresh snapshot', () => {
   expect(refresh).toHaveBeenCalledTimes(3);
   stop();
   expect(sockets[1].close).toHaveBeenCalled();
+});
+
+test('account history uses v5 subtypes, independent of journal notes', () => {
+  expect(billLabel('2', '1')).toBe('现货买入');
+  expect(billLabel('2', '6')).toBe('平空');
+  expect(billLabel('6', '160')).toBe('增加保证金');
+  expect(billLabel('8', '173')).toBe('资金费支出');
+  expect(billLabel('1', '11')).toBe('转入');
+  expect(billLabel('8', '')).toBe('8');
 });

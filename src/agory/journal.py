@@ -196,6 +196,7 @@ class Journal:
         symbol: str | None = None,
         after: int = 2**63 - 1,
         before: int = 0,
+        ascending: bool = False,
     ) -> Iterator[T]:
         """Page latest rows in immutable numeric ID order, even after an amendment."""
         top = min(after, 2**63 - 1)
@@ -205,7 +206,7 @@ class Journal:
         args: list[Any] = [model.__name__, owner, int(active)]
         if symbol is not None:
             sql += ' AND l.symbol=?'
-        sql += ' ORDER BY CAST(l.key AS INTEGER) DESC LIMIT 100'
+        sql += ' ORDER BY CAST(l.key AS INTEGER) ' + ('ASC' if ascending else 'DESC') + ' LIMIT 100'
         while top > before:
             params = [*args, top, before]
             if symbol is not None:
@@ -216,7 +217,10 @@ class Journal:
                 yield model(**json.loads(row['payload']))
             if len(page) < 100:
                 break
-            top = int(page[-1]['key'])
+            if ascending:
+                before = int(page[-1]['key'])
+            else:
+                top = int(page[-1]['key'])
 
     def linked[T](
         self, model: type[T], owner: str, *, trade_id: str = '', order_id: str = ''
