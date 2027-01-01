@@ -225,11 +225,11 @@ class Exchange(swap.SwapLedger):
             close,
         )
 
-    def _submit(self, market: Instrument, order: Order) -> None:
+    def _submit(self, market: Instrument, order: Order, *, ban_amend: bool = False) -> None:
         # If a resting order lost its collateral, roll back the whole attempted
         # sweep before replanning, including all previous fills. FOK stays atomic.
         while True:
-            prepared, matched = self._prepare(market, order)
+            prepared, matched = self._prepare(market, order, ban_amend=ban_amend)
             self.store.db.execute('SAVEPOINT sweep')
             try:
                 self._execute(market, prepared, matched)
@@ -302,7 +302,7 @@ class Exchange(swap.SwapLedger):
         if matched.cancel_reason and taker.active:
             self._cancel(taker, matched.cancel_reason)
 
-    def _prepare(self, market: Instrument, order: Order) -> tuple[Order, Plan]:
+    def _prepare(self, market: Instrument, order: Order, *, ban_amend: bool) -> tuple[Order, Plan]:
         validate_kind(order)
         market.validate(
             order.price or market.tick,
@@ -315,6 +315,11 @@ class Exchange(swap.SwapLedger):
             capacity = sum(o.remaining for o in book if o.side != order.side)
             order = replace(order, size=capacity)
         matched = plan(order, book, market.lot)
+        if not market.swap and order.kind == 'market' and not ban_amend:
+            funded = spot.fit_market_order(self, market, order, matched)
+            if funded is not order:
+                order = funded
+                matched = plan(order, book, market.lot)
         if order.amend_result and matched.cancel_reason == 'post_only':
             raise ExchangeError('51511', 'Amended post-only order would take liquidity')
         if order.budget:
@@ -343,6 +348,7 @@ class Exchange(swap.SwapLedger):
         mode: str = 'cash',
         pos_side: str = 'net',
         reduce_only: bool = False,
+        ban_amend: bool = False,
     ) -> Receipt:
         if not re.fullmatch('[a-zA-Z0-9]{0,32}', client_id) or not re.fullmatch(
             '[a-zA-Z0-9]{0,16}', tag
@@ -351,6 +357,8 @@ class Exchange(swap.SwapLedger):
         derivative = symbol.endswith('-SWAP') and symbol.count('-') == 2
         if (
             not isinstance(reduce_only, bool)
+            or not isinstance(ban_amend, bool)
+            or (ban_amend and (derivative or kind != 'market'))
             or (derivative and target)
             or (not derivative and (mode != 'cash' or pos_side != 'net' or reduce_only))
         ):
@@ -392,13 +400,14 @@ class Exchange(swap.SwapLedger):
                 pos_side=pos_side,
                 reduce_only=reduce_only,
             )
-            self._submit(market, order)
+            self._submit(market, order, ban_amend=ban_amend)
             return order.id
 
         return self.store.execute(
             owner,
             command_id,
             ['place', symbol, side, quantity, px, kind, target, client_id, stp, tag]
-            + ([mode, pos_side, reduce_only] if derivative else []),
+            + ([mode, pos_side, reduce_only] if derivative else [])
+            + (['banAmend'] if ban_amend else []),
             place,
         )

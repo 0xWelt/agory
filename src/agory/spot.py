@@ -13,6 +13,48 @@ if TYPE_CHECKING:
     from agory.models import Instrument, Trade
 
 
+def fit_market_order(
+    ledger: swap.SwapLedger, market: Instrument, order: Order, matched: Plan
+) -> Order:
+    """Reduce only for a funding shortfall. Lack of liquidity is still a partial execution."""
+    ccy = market.quote if order.buying else market.base
+    funds = (
+        swap.free_collateral(ledger, order.owner)
+        if ccy == swap.CCY
+        else ledger.balance(order.owner, ccy).available
+    )
+    if not funds:
+        if ccy == swap.CCY:
+            swap.check_collateral(ledger, order.owner, 0, require_mark=True)
+        raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
+
+    # An order expressed in the currency being spent can be capped directly.
+    if order.buying and order.budget:
+        return replace(order, budget=funds) if funds < order.budget else order
+    if not order.buying and not order.budget:
+        if funds < market.minimum:
+            raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
+        return replace(order, size=funds - funds % market.lot) if funds < order.size else order
+
+    # For a target in the currency received, walk the actual fills in priority order.
+    # A canceled self-match spends nothing. Stay on the lot grid even at the last level.
+    base = quote = 0
+    for action in matched.actions:
+        if action.cancel_maker:
+            continue
+        price = action.maker.price
+        cost = multiply(price, market.lot) if order.buying else market.lot
+        size = min(action.size, funds // cost * market.lot)
+        base += size
+        quote += multiply(price, size)
+        if size < action.size:
+            if base < market.minimum:
+                raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
+            return replace(order, size=base, budget=0 if order.buying else quote)
+        funds -= cost * (size // market.lot)
+    return order
+
+
 def reserve(ledger: Ledger, market: Instrument, order: Order, plan: Plan) -> Order:
     ccy = market.quote if order.buying else market.base
     if order.kind == 'market':
