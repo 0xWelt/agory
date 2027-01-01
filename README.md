@@ -50,7 +50,7 @@ Set a local password when prompted. Open [the terminal](http://127.0.0.1:8000) a
 2. In **Spot** (现货), have Alice sell 10 BTC at 100. Sign in as Bob and bid for 4 at 101. Bob pays 400 USDT at the resting price. Alice can cancel the remaining 6 BTC.
 3. Open **Perpetuals** (永续). A fresh spot trade enables new exposure. Supply a counterorder in the swap book to trade. Inspect margin, fills, funding and realized PnL under the order ticket.
 
-For an agent, create an [API key](http://127.0.0.1:8000/keys) in its own account. Explore [interactive REST documentation](http://127.0.0.1:8000/docs) or start with the [local signing example](examples/local_client.py). Agory implements a [documented subset](docs/API.md) of the [OKX v5 protocol](https://www.okx.com/docs-v5/en/).
+For an agent, create an [API key](http://127.0.0.1:8000/keys) in its own account. Explore [interactive REST documentation](http://127.0.0.1:8000/docs) or start with the [local signing example](examples/local_client.py). See the [local API and differences](docs/API.md) before adapting an [OKX v5](https://www.okx.com/docs-v5/en/) client.
 
 ## Local development
 

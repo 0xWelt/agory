@@ -1,0 +1,484 @@
+{
+  "source": "https://www.okx.com/docs-v5/en/",
+  "checked": "2027-01-01",
+  "sha256": "4bc99db5e2fd422d6f96034c4c027fc9983bb2d768a56594bf1c71958b341ba4",
+  "rest": {
+    "GET /api/v5/account/account-position-risk": {
+      "id": "R01",
+      "reference": "trading-account-rest-api-get-account-and-position-risk",
+      "params": "instType",
+      "data": "ts adjEq balData:array posData:array",
+      "balData": "ccy eq disEq",
+      "posData": "instType mgnMode posId instId pos baseBal quoteBal posSide posCcy ccy notionalCcy notionalUsd"
+    },
+    "GET /api/v5/account/balance": {
+      "id": "R02",
+      "reference": "trading-account-rest-api-get-balance",
+      "params": "ccy",
+      "data": "uTime totalEq isoEq adjEq availEq ordFroz imr mmr borrowFroz mgnRatio notionalUsd notionalUsdForBorrow notionalUsdForSwap notionalUsdForFutures notionalUsdForOption upl delta deltaLever deltaNeutralStatus details:array",
+      "details": "ccy eq cashBal uTime isoEq availEq disEq fixedBal availBal frozenBal ordFrozen liab upl uplLiab crossLiab rewardBal isoLiab mgnRatio imr mmr interest twap frpType maxLoan eqUsd borrowFroz notionalLever stgyEq isoUpl spotInUseAmt clSpotInUseAmt maxSpotInUse spotIsoBal smtSyncEq spotCopyTradingEq spotBal openAvgPx accAvgPx spotUpl spotUplRatio totalPnl totalPnlRatio colRes colBorrAutoConversion collateralRestrict:boolean collateralEnabled:boolean autoLendStatus autoLendMtAmt autoLendAmt autoStakingStatus"
+    },
+    "GET /api/v5/account/bills": {
+      "id": "R03",
+      "reference": "trading-account-rest-api-get-bills-details-last-7-days",
+      "params": "instType instId ccy mgnMode ctType type subType after before begin end limit",
+      "data": "instType billId type subType ts balChg posBalChg bal posBal sz px ccy pnl fee earnAmt earnApr mgnMode instId ordId execType from to notes interest tag fillTime tradeId clOrdId fillIdxPx fillMarkPx fillPxVol fillPxUsd fillMarkVol fillFwdPx"
+    },
+    "GET /api/v5/account/bills-archive": {
+      "id": "R04",
+      "reference": "trading-account-rest-api-get-bills-details-last-3-months",
+      "params": "instType instId ccy mgnMode ctType type subType after before begin end limit",
+      "data": "instType billId type subType ts balChg posBalChg bal posBal sz px ccy pnl fee earnAmt earnApr mgnMode instId ordId execType from to notes interest tag fillTime tradeId clOrdId fillIdxPx fillMarkPx fillPxVol fillPxUsd fillMarkVol fillFwdPx"
+    },
+    "GET /api/v5/account/config": {
+      "id": "R05",
+      "reference": "trading-account-rest-api-get-account-configuration",
+      "params": "",
+      "data": "uid mainUid acctLv acctStpMode caOrdMode posMode autoLoan:boolean greeksType feeType level levelTmp ctIsoMode mgnIsoMode spotOffsetType stgyType roleType traderInsts:array spotRoleType spotTraderInsts:array opAuth kycLv label ip perm liquidationGear enableSpotBorrow:boolean spotBorrowAutoRepay:boolean type settleCcy settleCcyList"
+    },
+    "GET /api/v5/account/instruments": {
+      "id": "R06",
+      "reference": "trading-account-rest-api-get-instruments",
+      "params": "!instType seriesId instFamily instId",
+      "data": "instType seriesId instId uly groupId instFamily baseCcy quoteCcy settleCcy ctVal ctMult ctValCcy optType stk listTime auctionEndTime contTdSwTime preMktSwTime openType rpi expTime lever tickSz lotSz minSz ctType state ruleType posLmtAmt posLmtPct maxPlatOILmt maxPlatOICoinLmt longPosRemainingQuota shortPosRemainingQuota maxLmtSz maxMktSz maxLmtAmt maxMktAmt maxTwapSz maxIcebergSz maxTriggerSz maxStopSz futureSettlement:boolean tradeQuoteCcyList:array instIdCode:integer instCategory initPxLmtPct floatPxLmtPct maxPxLmtPct upcChg:array",
+      "upcChg": "param newValue effTime"
+    },
+    "GET /api/v5/account/leverage-info": {
+      "id": "R07",
+      "reference": "trading-account-rest-api-get-leverage",
+      "params": "instId ccy !mgnMode",
+      "data": "instId ccy mgnMode posSide lever"
+    },
+    "GET /api/v5/account/max-avail-size": {
+      "id": "R08",
+      "reference": "trading-account-rest-api-get-maximum-available-balance-equity",
+      "params": "!instId ccy !tdMode reduceOnly:boolean px tradeQuoteCcy",
+      "data": "instId availBuy availSell"
+    },
+    "GET /api/v5/account/max-size": {
+      "id": "R09",
+      "reference": "trading-account-rest-api-get-maximum-order-quantity",
+      "params": "!instId !tdMode ccy px leverage tradeQuoteCcy outcome",
+      "data": "instId ccy maxBuy maxSell"
+    },
+    "GET /api/v5/account/positions": {
+      "id": "R10",
+      "reference": "trading-account-rest-api-get-positions",
+      "params": "instType instId posId",
+      "data": "instType mgnMode posId posSide pos hedgedPos baseBal quoteBal baseBorrowed baseInterest quoteBorrowed quoteInterest posCcy availPos avgPx nonSettleAvgPx markPx upl uplRatio uplLastPx uplRatioLastPx instId lever liqPx imr margin mgnRatio mmr liab liabCcy interest tradeId optVal pendingCloseOrdLiabVal notionalUsd adl ccy last idxPx usdPx bePx deltaBS deltaPA gammaBS gammaPA thetaBS thetaPA vegaBS vegaPA spotInUseAmt spotInUseCcy clSpotInUseAmt maxSpotInUseAmt bizRefId bizRefType realizedPnl settledPnl pnl fee fundingFee liqPenalty closeOrderAlgo:array cTime uTime",
+      "closeOrderAlgo": "algoId slTriggerPx slTriggerPxType tpTriggerPx tpTriggerPxType closeFraction"
+    },
+    "GET /api/v5/account/positions-history": {
+      "id": "R11",
+      "reference": "trading-account-rest-api-get-positions-history",
+      "params": "instType instId mgnMode type posId after before limit",
+      "data": "instType instId mgnMode type cTime uTime openAvgPx nonSettleAvgPx closeAvgPx posId openMaxPos closeTotalPos realizedPnl settledPnl pnlRatio fee fundingFee liqPenalty pnl posSide lever direction triggerPx uly ccy"
+    },
+    "GET /api/v5/account/trade-fee": {
+      "id": "R12",
+      "reference": "trading-account-rest-api-get-fee-rates",
+      "params": "!instType instId instFamily groupId",
+      "data": "level feeGroup:array delivery exercise instType ts taker maker takerU makerU takerUSDC makerUSDC ruleType category fiat:array settle",
+      "feeGroup": "taker maker groupId rpiMaker",
+      "fiat": "ccy taker maker"
+    },
+    "GET /api/v5/market/books": {
+      "id": "R13",
+      "reference": "order-book-trading-market-data-get-order-book",
+      "params": "!instId sz",
+      "data": "asks:array bids:array ts seqId:integer"
+    },
+    "GET /api/v5/market/books-full": {
+      "id": "R14",
+      "reference": "order-book-trading-market-data-get-full-order-book",
+      "params": "!instId sz",
+      "data": "asks:array bids:array ts"
+    },
+    "GET /api/v5/market/candles": {
+      "id": "R15",
+      "reference": "order-book-trading-market-data-get-candlesticks",
+      "params": "!instId bar after before limit adjust",
+      "data": "ts o h l c vol volCcy volCcyQuote confirm"
+    },
+    "GET /api/v5/market/history-candles": {
+      "id": "R16",
+      "reference": "order-book-trading-market-data-get-candlesticks-history",
+      "params": "!instId after before bar limit adjust",
+      "data": "ts o h l c vol volCcy volCcyQuote confirm"
+    },
+    "GET /api/v5/market/history-index-candles": {
+      "id": "R17",
+      "reference": "public-data-rest-api-get-index-candlesticks-history",
+      "params": "!instId after before bar limit",
+      "data": "ts o h l c confirm"
+    },
+    "GET /api/v5/market/history-mark-price-candles": {
+      "id": "R18",
+      "reference": "public-data-rest-api-get-mark-price-candlesticks-history",
+      "params": "!instId after before bar limit",
+      "data": "ts o h l c confirm"
+    },
+    "GET /api/v5/market/history-trades": {
+      "id": "R19",
+      "reference": "order-book-trading-market-data-get-trades-history",
+      "params": "!instId type after before limit",
+      "data": "instId tradeId px sz side source ts"
+    },
+    "GET /api/v5/market/index-candles": {
+      "id": "R20",
+      "reference": "public-data-rest-api-get-index-candlesticks",
+      "params": "!instId after before bar limit",
+      "data": "ts o h l c confirm"
+    },
+    "GET /api/v5/market/index-tickers": {
+      "id": "R21",
+      "reference": "public-data-rest-api-get-index-tickers",
+      "params": "quoteCcy instId",
+      "data": "instId idxPx high24h low24h open24h sodUtc0 sodUtc8 ts"
+    },
+    "GET /api/v5/market/mark-price-candles": {
+      "id": "R22",
+      "reference": "public-data-rest-api-get-mark-price-candlesticks",
+      "params": "!instId after before bar limit",
+      "data": "ts o h l c confirm"
+    },
+    "GET /api/v5/market/ticker": {
+      "id": "R23",
+      "reference": "order-book-trading-market-data-get-ticker",
+      "params": "!instId",
+      "data": "instType instId last lastSz askPx askSz bidPx bidSz open24h high24h low24h volCcy24h vol24h sodUtc0 sodUtc8 ts"
+    },
+    "GET /api/v5/market/tickers": {
+      "id": "R24",
+      "reference": "order-book-trading-market-data-get-tickers",
+      "params": "!instType instFamily",
+      "data": "instType instId last lastSz askPx askSz bidPx bidSz open24h high24h low24h volCcy24h vol24h sodUtc0 sodUtc8 ts"
+    },
+    "GET /api/v5/market/trades": {
+      "id": "R25",
+      "reference": "order-book-trading-market-data-get-trades",
+      "params": "!instId limit",
+      "data": "instId tradeId px sz side source ts"
+    },
+    "GET /api/v5/public/funding-rate": {
+      "id": "R26",
+      "reference": "public-data-rest-api-get-funding-rate",
+      "params": "!instId",
+      "data": "instType instId method formulaType fundingRate nextFundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate impactValue settState settFundingRate premium ts"
+    },
+    "GET /api/v5/public/funding-rate-history": {
+      "id": "R27",
+      "reference": "public-data-rest-api-get-funding-rate-history",
+      "params": "!instId before after limit",
+      "data": "instType instId formulaType fundingRate realizedRate fundingTime method"
+    },
+    "GET /api/v5/public/instruments": {
+      "id": "R28",
+      "reference": "public-data-rest-api-get-instruments",
+      "params": "!instType seriesId instFamily instId",
+      "data": "instType seriesId instId uly groupId instFamily category baseCcy quoteCcy settleCcy ctVal ctMult ctValCcy optType stk listTime auctionEndTime contTdSwTime preMktSwTime openType expTime lever tickSz lotSz minSz ctType alias state ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt maxTwapSz maxIcebergSz maxTriggerSz maxStopSz futureSettlement:boolean tradeQuoteCcyList:array instIdCode:integer instCategory initPxLmtPct floatPxLmtPct maxPxLmtPct rpiMinLevel rpiMinPxBand upcChg:array",
+      "upcChg": "param newValue effTime"
+    },
+    "GET /api/v5/public/mark-price": {
+      "id": "R29",
+      "reference": "public-data-rest-api-get-mark-price",
+      "params": "!instType instFamily instId",
+      "data": "instType instId markPx ts"
+    },
+    "GET /api/v5/public/open-interest": {
+      "id": "R30",
+      "reference": "public-data-rest-api-get-open-interest",
+      "params": "!instType instFamily instId",
+      "data": "instType instId oi oiCcy oiUsd ts"
+    },
+    "GET /api/v5/public/premium-history": {
+      "id": "R31",
+      "reference": "public-data-rest-api-get-premium-history",
+      "params": "!instId after before limit",
+      "data": "instId premium ts"
+    },
+    "GET /api/v5/public/time": {
+      "id": "R32",
+      "reference": "public-data-rest-api-get-system-time",
+      "params": "",
+      "data": "ts"
+    },
+    "GET /api/v5/system/status": {
+      "id": "R33",
+      "reference": "status-get-status",
+      "params": "state",
+      "data": "title state begin end preOpenBegin href serviceType system scheDesc maintType env"
+    },
+    "GET /api/v5/trade/fills": {
+      "id": "R34",
+      "reference": "order-book-trading-trade-get-transaction-details-last-3-days",
+      "params": "instType instFamily instId ordId subType after before begin end limit",
+      "data": "instType instId tradeId ordId clOrdId billId subType tag fillPx fillSz fillIdxPx fillPnl fillPxVol fillPxUsd fillMarkVol fillFwdPx fillMarkPx side posSide execType feeCcy fee ts fillTime feeRate tradeQuoteCcy"
+    },
+    "GET /api/v5/trade/fills-history": {
+      "id": "R35",
+      "reference": "order-book-trading-trade-get-transaction-details-last-3-months",
+      "params": "!instType instFamily instId ordId subType after before begin end limit",
+      "data": "instType instId tradeId ordId clOrdId billId subType tag fillPx fillSz fillIdxPx fillPnl fillPxVol fillPxUsd fillMarkVol fillFwdPx fillMarkPx side posSide execType feeCcy fee ts fillTime feeRate tradeQuoteCcy"
+    },
+    "GET /api/v5/trade/order": {
+      "id": "R36",
+      "reference": "order-book-trading-trade-get-order-details",
+      "params": "!instId ordId clOrdId",
+      "data": "instType instId tgtCcy ccy ordId clOrdId tag px pxUsd pxVol pxType sz pnl ordType side posSide tdMode accFillSz fillPx tradeId fillSz fillTime avgPx state stpId stpMode lever attachAlgoClOrdId tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx attachAlgoOrds:array linkedAlgoOrd:object feeCcy fee rebateCcy rebate source category reduceOnly isTpLimit cancelSource cancelSourceReason quickMgnType algoClOrdId algoId uTime cTime tradeQuoteCcy outcome",
+      "attachAlgoOrds": "attachAlgoId attachAlgoClOrdId tpOrdKind tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx sz amendPxOnTriggerType callbackRatio callbackSpread activePx failCode failReason",
+      "linkedAlgoOrd": "algoId"
+    },
+    "GET /api/v5/trade/orders-history": {
+      "id": "R37",
+      "reference": "order-book-trading-trade-get-order-history-last-7-days",
+      "params": "!instType instFamily instId ordType state category after before begin end limit",
+      "data": "instType instId tgtCcy ccy ordId clOrdId tag px pxUsd pxVol pxType sz ordType side posSide tdMode accFillSz fillPx tradeId fillSz fillTime avgPx state lever attachAlgoClOrdId tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx attachAlgoOrds:array linkedAlgoOrd:object stpId stpMode feeCcy fee rebateCcy rebate source pnl category reduceOnly cancelSource cancelSourceReason algoClOrdId algoId isTpLimit uTime cTime quickMgnType tradeQuoteCcy outcome",
+      "attachAlgoOrds": "attachAlgoId attachAlgoClOrdId tpOrdKind tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx sz amendPxOnTriggerType callbackRatio callbackSpread activePx failCode failReason",
+      "linkedAlgoOrd": "algoId"
+    },
+    "GET /api/v5/trade/orders-history-archive": {
+      "id": "R38",
+      "reference": "order-book-trading-trade-get-order-history-last-3-months",
+      "params": "!instType instFamily instId ordType state category after before begin end limit",
+      "data": "instType instId tgtCcy ccy ordId clOrdId tag px pxUsd pxVol pxType sz ordType side posSide tdMode accFillSz fillPx tradeId fillSz fillTime avgPx state lever attachAlgoClOrdId tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx attachAlgoOrds:array linkedAlgoOrd:object stpId stpMode feeCcy fee rebateCcy rebate source pnl category reduceOnly cancelSource cancelSourceReason algoClOrdId algoId isTpLimit uTime cTime quickMgnType tradeQuoteCcy outcome",
+      "attachAlgoOrds": "attachAlgoId attachAlgoClOrdId tpOrdKind tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx sz amendPxOnTriggerType callbackRatio callbackSpread activePx failCode failReason",
+      "linkedAlgoOrd": "algoId"
+    },
+    "GET /api/v5/trade/orders-pending": {
+      "id": "R39",
+      "reference": "order-book-trading-trade-get-order-list",
+      "params": "instType instFamily instId ordType state after before limit",
+      "data": "instType instId tgtCcy ccy ordId clOrdId tag px pxUsd pxVol pxType sz pnl ordType side posSide tdMode accFillSz fillPx tradeId fillSz fillTime avgPx state lever attachAlgoClOrdId tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx attachAlgoOrds:array linkedAlgoOrd:object stpId stpMode feeCcy fee rebateCcy rebate source category reduceOnly quickMgnType algoClOrdId algoId isTpLimit uTime cTime cancelSource cancelSourceReason tradeQuoteCcy outcome",
+      "attachAlgoOrds": "attachAlgoId attachAlgoClOrdId tpOrdKind tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx sz amendPxOnTriggerType callbackRatio callbackSpread activePx failCode failReason",
+      "linkedAlgoOrd": "algoId"
+    },
+    "POST /api/v5/account/position/margin-balance": {
+      "id": "R40",
+      "reference": "trading-account-rest-api-increase-decrease-margin",
+      "params": "!instId !posSide !type !amt ccy",
+      "data": "instId posSide amt type leverage ccy"
+    },
+    "POST /api/v5/account/set-leverage": {
+      "id": "R41",
+      "reference": "trading-account-rest-api-set-leverage",
+      "params": "instId ccy !lever !mgnMode posSide",
+      "data": "lever mgnMode instId posSide"
+    },
+    "POST /api/v5/account/set-position-mode": {
+      "id": "R42",
+      "reference": "trading-account-rest-api-set-position-mode",
+      "params": "!posMode",
+      "data": "posMode"
+    },
+    "POST /api/v5/trade/amend-batch-orders": {
+      "id": "R43",
+      "reference": "order-book-trading-trade-post-amend-multiple-orders",
+      "params": "!instId cxlOnFail:boolean ordId clOrdId reqId newSz newPx speedBump newPxUsd newPxVol pxAmendType attachAlgoOrds:array rpiTakerAccess:boolean rpiPxRound:boolean",
+      "data": "ordId clOrdId ts reqId sCode sMsg subCode"
+    },
+    "POST /api/v5/trade/amend-order": {
+      "id": "R44",
+      "reference": "order-book-trading-trade-post-amend-order",
+      "params": "!instId cxlOnFail:boolean ordId clOrdId reqId newSz newPx speedBump newPxUsd newPxVol pxAmendType attachAlgoOrds:array rpiTakerAccess:boolean rpiPxRound:boolean",
+      "data": "ordId clOrdId ts reqId sCode sMsg subCode"
+    },
+    "POST /api/v5/trade/batch-orders": {
+      "id": "R45",
+      "reference": "order-book-trading-trade-post-place-multiple-orders",
+      "params": "!instId !tdMode ccy clOrdId tag !side posSide !ordType !sz px speedBump outcome pxUsd pxVol reduceOnly:boolean tgtCcy banAmend:boolean pxAmendType tradeQuoteCcy slippagePct stpMode rpiTakerAccess:boolean rpiPxRound:boolean attachAlgoOrds:array",
+      "data": "ordId clOrdId tag ts sCode sMsg subCode"
+    },
+    "POST /api/v5/trade/cancel-batch-orders": {
+      "id": "R46",
+      "reference": "order-book-trading-trade-post-cancel-multiple-orders",
+      "params": "!instId ordId clOrdId",
+      "data": "ordId clOrdId ts sCode sMsg"
+    },
+    "POST /api/v5/trade/cancel-order": {
+      "id": "R47",
+      "reference": "order-book-trading-trade-post-cancel-order",
+      "params": "!instId ordId clOrdId",
+      "data": "ordId clOrdId ts sCode sMsg"
+    },
+    "POST /api/v5/trade/close-position": {
+      "id": "R48",
+      "reference": "order-book-trading-trade-post-close-positions",
+      "params": "!instId posSide !mgnMode ccy autoCxl:boolean clOrdId tag",
+      "data": "instId posSide clOrdId tag"
+    },
+    "POST /api/v5/trade/order": {
+      "id": "R49",
+      "reference": "order-book-trading-trade-post-place-order",
+      "params": "!instId !tdMode ccy clOrdId tag !side posSide !ordType !sz px outcome pxUsd pxVol reduceOnly:boolean tgtCcy banAmend:boolean pxAmendType tradeQuoteCcy slippagePct stpMode rpiTakerAccess:boolean rpiPxRound:boolean attachAlgoOrds:array",
+      "data": "ordId clOrdId tag ts sCode sMsg subCode"
+    }
+  },
+  "ws": {
+    "/ws/v5/public channel tickers": {
+      "id": "W01",
+      "reference": "order-book-trading-market-data-ws-tickers-channel",
+      "params": "!channel !instId",
+      "data": "instType instId last lastSz askPx askSz bidPx bidSz open24h high24h low24h volCcy24h vol24h sodUtc0 sodUtc8 ts"
+    },
+    "/ws/v5/public channel trades": {
+      "id": "W02",
+      "reference": "order-book-trading-market-data-ws-trades-channel",
+      "params": "!channel !instId",
+      "data": "instId tradeId px sz side ts count source seqId:integer"
+    },
+    "/ws/v5/business channel trades-all": {
+      "id": "W03",
+      "reference": "order-book-trading-market-data-ws-all-trades-channel",
+      "params": "!channel !instId",
+      "data": "instId tradeId px sz side source ts"
+    },
+    "/ws/v5/business channel candle1m": {
+      "id": "W04",
+      "reference": "order-book-trading-market-data-ws-candlesticks-channel",
+      "params": "!channel !instId",
+      "data": "ts o h l c vol volCcy volCcyQuote confirm"
+    },
+    "/ws/v5/public channel books": {
+      "id": "W05",
+      "reference": "order-book-trading-market-data-ws-order-book-channel",
+      "params": "!channel !instId",
+      "data": "asks:array bids:array ts checksum:integer prevSeqId:integer seqId:integer"
+    },
+    "/ws/v5/public channel books5": {
+      "id": "W06",
+      "reference": "order-book-trading-market-data-ws-order-book-channel",
+      "params": "!channel !instId",
+      "data": "asks:array bids:array ts seqId:integer"
+    },
+    "/ws/v5/public channel bbo-tbt": {
+      "id": "W07",
+      "reference": "order-book-trading-market-data-ws-order-book-channel",
+      "params": "!channel !instId",
+      "data": "asks:array bids:array ts seqId:integer"
+    },
+    "/ws/v5/public channel instruments": {
+      "id": "W08",
+      "reference": "public-data-websocket-instruments-channel",
+      "params": "!channel !instType",
+      "data": "instType seriesId instId uly groupId instFamily category baseCcy quoteCcy settleCcy ctVal ctMult ctValCcy optType stk listTime auctionEndTime contTdSwTime preMktSwTime openType expTime lever tickSz lotSz minSz ctType alias state ruleType maxLmtSz maxMktSz maxTwapSz maxIcebergSz maxTriggerSz maxStopSz futureSettlement:boolean instIdCode:integer instCategory upcChg:array",
+      "upcChg": "param newValue effTime"
+    },
+    "/ws/v5/public channel open-interest": {
+      "id": "W09",
+      "reference": "public-data-websocket-open-interest-channel",
+      "params": "!channel !instId",
+      "data": "instType instId oi oiCcy oiUsd ts"
+    },
+    "/ws/v5/public channel funding-rate": {
+      "id": "W10",
+      "reference": "public-data-websocket-funding-rate-channel",
+      "params": "!channel !instId",
+      "data": "instType instId method formulaType fundingRate nextFundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate impactValue settState settFundingRate premium ts"
+    },
+    "/ws/v5/public channel mark-price": {
+      "id": "W11",
+      "reference": "public-data-websocket-mark-price-channel",
+      "params": "!channel !instId",
+      "data": "instType instId markPx ts"
+    },
+    "/ws/v5/public channel index-tickers": {
+      "id": "W12",
+      "reference": "public-data-websocket-index-tickers-channel",
+      "params": "!channel !instId",
+      "data": "instId idxPx open24h high24h low24h sodUtc0 sodUtc8 ts"
+    },
+    "/ws/v5/public channel liquidation-orders": {
+      "id": "W13",
+      "reference": "public-data-websocket-liquidation-orders-channel",
+      "params": "!channel !instType",
+      "data": "instType instId uly details:array",
+      "details": "side posSide bkPx sz bkLoss ccy ts"
+    },
+    "/ws/v5/business channel index-candle1m": {
+      "id": "W14",
+      "reference": "public-data-websocket-index-candlesticks-channel",
+      "params": "!channel !instId",
+      "data": "ts o h l c confirm"
+    },
+    "/ws/v5/business channel mark-price-candle1m": {
+      "id": "W15",
+      "reference": "public-data-websocket-mark-price-candlesticks-channel",
+      "params": "!channel !instId",
+      "data": "ts o h l c confirm"
+    },
+    "/ws/v5/private channel orders": {
+      "id": "W16",
+      "reference": "order-book-trading-trade-ws-order-channel",
+      "params": "!channel !instType instFamily instId",
+      "data": "instType instId tgtCcy ccy ordId clOrdId tag px pxUsd pxVol pxType sz notionalUsd ordType side posSide tdMode fillPx tradeId fillSz fillPnl fillTime fillFee fillFeeCcy fillPxVol fillPxUsd fillMarkVol fillFwdPx fillMarkPx fillIdxPx execType accFillSz fillNotionalUsd avgPx state lever attachAlgoClOrdId tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx attachAlgoOrds:array linkedAlgoOrd:object stpId stpMode feeCcy fee rebateCcy rebate pnl source cancelSource amendSource category isTpLimit uTime cTime reqId amendResult reduceOnly quickMgnType algoClOrdId algoId lastPx code msg tradeQuoteCcy outcome riskBypassResult",
+      "attachAlgoOrds": "attachAlgoId attachAlgoClOrdId tpOrdKind tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx sz amendPxOnTriggerType callbackRatio callbackSpread activePx",
+      "linkedAlgoOrd": "algoId:object"
+    },
+    "/ws/v5/private channel fills": {
+      "id": "W17",
+      "reference": "order-book-trading-trade-ws-fills-channel",
+      "params": "!channel instId",
+      "data": "instId fillSz fillPx side ts ordId clOrdId tradeId execType count"
+    },
+    "/ws/v5/private channel positions": {
+      "id": "W18",
+      "reference": "trading-account-websocket-positions-channel",
+      "params": "!channel !instType instFamily instId extraParams",
+      "data": "instType mgnMode posId posSide pos hedgedPos baseBal quoteBal baseBorrowed baseInterest quoteBorrowed quoteInterest posCcy availPos avgPx upl uplRatio uplLastPx uplRatioLastPx instId lever liqPx markPx imr margin mgnRatio mmr liab liabCcy interest tradeId notionalUsd optVal pendingCloseOrdLiabVal adl bizRefId bizRefType ccy last idxPx usdPx bePx deltaBS deltaPA gammaBS gammaPA thetaBS thetaPA vegaBS vegaPA spotInUseAmt spotInUseCcy clSpotInUseAmt maxSpotInUseAmt realizedPnl pnl fee fundingFee liqPenalty closeOrderAlgo:array cTime uTime pTime nonSettleAvgPx settledPnl",
+      "closeOrderAlgo": "algoId slTriggerPx slTriggerPxType tpTriggerPx tpTriggerPxType closeFraction"
+    },
+    "/ws/v5/private channel balance_and_position": {
+      "id": "W19",
+      "reference": "trading-account-websocket-balance-and-position-channel",
+      "params": "!channel",
+      "data": "pTime eventType balData:array posData:array trades:array",
+      "balData": "ccy cashBal uTime",
+      "posData": "posId tradeId instId instType mgnMode avgPx ccy posSide pos baseBal quoteBal posCcy nonSettleAvgPx settledPnl uTime",
+      "trades": "instId tradeId"
+    },
+    "/ws/v5/private channel account": {
+      "id": "W20",
+      "reference": "trading-account-websocket-account-channel",
+      "params": "!channel ccy extraParams",
+      "data": "uTime totalEq isoEq adjEq availEq ordFroz imr mmr borrowFroz mgnRatio notionalUsd notionalUsdForBorrow notionalUsdForSwap notionalUsdForFutures notionalUsdForOption upl delta deltaLever deltaNeutralStatus details:array",
+      "details": "ccy eq cashBal uTime isoEq availEq disEq fixedBal availBal frozenBal ordFrozen liab upl uplLiab crossLiab isoLiab rewardBal mgnRatio imr mmr interest twap frpType maxLoan eqUsd borrowFroz notionalLever coinUsdPrice stgyEq isoUpl spotInUseAmt clSpotInUseAmt maxSpotInUseAmt spotIsoBal smtSyncEq spotCopyTradingEq spotBal openAvgPx accAvgPx spotUpl spotUplRatio totalPnl totalPnlRatio colRes colBorrAutoConversion collateralRestrict:boolean collateralEnabled:boolean autoLendStatus autoLendMtAmt"
+    },
+    "/ws/v5/private op order": {
+      "id": "W21",
+      "reference": "order-book-trading-trade-ws-place-order",
+      "params": "!instIdCode:integer !tdMode ccy clOrdId tag !side posSide !ordType !sz px speedBump outcome pxUsd pxVol reduceOnly:boolean tgtCcy banAmend:boolean pxAmendType tradeQuoteCcy slippagePct stpMode rpiTakerAccess:boolean rpiPxRound:boolean",
+      "data": "ordId clOrdId tag ts sCode sMsg subCode"
+    },
+    "/ws/v5/private op amend-order": {
+      "id": "W22",
+      "reference": "order-book-trading-trade-ws-amend-order",
+      "params": "!instIdCode:integer cxlOnFail:boolean ordId clOrdId reqId newSz newPx speedBump newPxUsd newPxVol pxAmendType rpiTakerAccess:boolean rpiPxRound:boolean",
+      "data": "ordId clOrdId ts reqId sCode sMsg subCode"
+    },
+    "/ws/v5/private op cancel-order": {
+      "id": "W23",
+      "reference": "order-book-trading-trade-ws-cancel-order",
+      "params": "!instIdCode:integer ordId clOrdId",
+      "data": "ordId clOrdId ts sCode sMsg"
+    },
+    "/ws/v5/private op batch-orders": {
+      "id": "W24",
+      "reference": "order-book-trading-trade-ws-place-multiple-orders",
+      "params": "!instIdCode:integer !tdMode ccy clOrdId tag !side posSide !ordType !sz px speedBump outcome pxUsd pxVol reduceOnly:boolean tgtCcy banAmend:boolean pxAmendType tradeQuoteCcy slippagePct rpiTakerAccess:boolean rpiPxRound:boolean stpMode",
+      "data": "ordId clOrdId tag ts sCode sMsg subCode"
+    },
+    "/ws/v5/private op amend-batch-orders": {
+      "id": "W25",
+      "reference": "order-book-trading-trade-ws-amend-multiple-orders",
+      "params": "!instIdCode:integer cxlOnFail:boolean ordId clOrdId reqId newSz newPx speedBump newPxUsd newPxVol pxAmendType rpiTakerAccess:boolean rpiPxRound:boolean",
+      "data": "ordId clOrdId ts reqId sCode sMsg subCode"
+    },
+    "/ws/v5/private op cancel-batch-orders": {
+      "id": "W26",
+      "reference": "order-book-trading-trade-ws-cancel-multiple-orders",
+      "params": "!instIdCode:integer ordId clOrdId",
+      "data": "ordId clOrdId ts sCode sMsg"
+    }
+  }
+}

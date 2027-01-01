@@ -1,0 +1,123 @@
+"""One subscribed market event or private receipt per documented WS family."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agory.server import create_app
+
+from tests.okx import WS, check_row, fields, required
+from tests.test_swap import SPOT, SYM, spot, trade
+from tests.test_ws import login
+
+
+_EXTRA = {
+    'W03': 'count seqId',
+    'W08': 'maxLmtAmt maxMktAmt',
+    'W10': 'valid',
+    'W11': 'valid',
+    'W12': 'valid',
+    'W13': 'details.fillPx instFamily',
+    'W19': (
+        'balData.availBal balData.availEq balData.eq balData.eqUsd balData.frozenBal '
+        'balData.imr balData.isoEq balData.liab balData.mmr balData.ordFrozen balData.upl '
+        'posData.availPos posData.cTime posData.fee posData.fundingFee posData.idxPx '
+        'posData.imr posData.lever posData.liqPx posData.margin posData.markPx '
+        'posData.mgnRatio posData.mmr posData.pnl posData.realizedPnl posData.upl posData.uplRatio'
+    ),
+    'W16': 'cancelSourceReason instIdCode',
+    'W17': 'billId fee feeCcy fillFee fillFeeCcy fillPnl fillTime instType posSide tag tdMode',
+}
+
+
+@pytest.mark.parametrize('subscription', [k for k in WS if ' channel ' in k])
+def test_channel(subscription: str) -> None:
+    path, _, name = subscription.split()
+    case = WS[subscription]
+    arg = {'channel': name}
+    if name in ('instruments', 'liquidation-orders', 'orders', 'positions'):
+        arg['instType'] = 'SWAP' if name in ('liquidation-orders', 'positions') else 'SPOT'
+    elif name not in ('account', 'balance_and_position', 'fills'):
+        arg['instId'] = (
+            SYM
+            if name in ('mark-price', 'open-interest', 'funding-rate', 'mark-price-candle1m')
+            else SPOT
+        )
+    assert required(case['params']) <= arg.keys() <= fields(case['params']).keys()
+    app = create_app()
+    with TestClient(app) as web, web.websocket_connect(path) as ws:
+        ex = app.state.exchange
+        for user in ('a', 'b', 'c', 'buyer', 'seller'):
+            ex.create_account(user)
+            ex.credit(user, 'USDT', '10000')
+            ex.credit(user, 'BTC', '100')
+        spot(ex)
+        ex.set_leverage('a', SYM, 10, mode='isolated')
+        trade(ex)
+        ex.place_order('c', SYM, mode='cross', side='buy', size='0.4', price='80')
+        if path == '/ws/v5/private':
+            login(ws, app.state.identity.new_key('a', 'wire', trade=True), ex.store.clock())
+        ws.send_json({'op': 'subscribe', 'args': [arg]})
+        ack = ws.receive_json()
+        assert ack['event'] == 'subscribe'
+        assert ack['arg'] == arg
+        assert ack['connId']
+        if name in ('trades', 'trades-all'):
+            spot(ex)
+        if name in ('orders', 'fills'):
+            ex.place_order('a', SPOT, side='sell', price='100', size='1')
+            ex.place_order('buyer', SPOT, side='buy', price='100', size='1')
+        if name == 'liquidation-orders':
+            spot(ex, '80')
+            spot(ex, '80')
+            ex.tick()
+        frame = ws.receive_json()
+        assert frame['arg']['channel'] == name
+        assert frame['data']
+        for row in frame['data']:
+            if name.endswith('1m'):
+                assert len(row) == len(fields(case['data']))
+                assert all(isinstance(cell, str) for cell in row)
+                assert row[-1] in ('0', '1')
+            else:
+                extra = check_row(case, row)
+                assert extra == set(_EXTRA.get(case['id'], '').split()), sorted(extra)
+
+
+def test_ws_actions() -> None:
+    path = '/ws/v5/private'
+    app = create_app()
+    with TestClient(app) as web, web.websocket_connect(path) as ws:
+        ex = app.state.exchange
+        ex.create_account('a')
+        ex.credit('a', 'BTC', '10')
+        login(ws, app.state.identity.new_key('a', 'wire', trade=True), ex.store.clock())
+        instruments = web.get('/api/v5/public/instruments?instType=SPOT').json()['data']
+        code = next(row['instIdCode'] for row in instruments if row['instId'] == SPOT)
+        assert type(code) is int
+        seen = set()
+        for suffix in ('order', 'batch-orders'):
+            oid = ''
+            for op in (suffix, 'amend-' + suffix, 'cancel-' + suffix):
+                case = WS[path + ' op ' + op]
+                arg = {'instIdCode': code}
+                if not oid:
+                    arg.update(tdMode='cash', ordType='limit', side='sell', px='110', sz='1')
+                else:
+                    arg['ordId'] = oid
+                    if op.startswith('amend'):
+                        arg['newPx'] = '111'
+                assert required(case['params']) <= arg.keys() <= fields(case['params']).keys()
+                ws.send_json({'id': case['id'], 'op': op, 'args': [arg]})
+                ack = ws.receive_json()
+                assert ack['id'] == case['id']
+                assert ack['op'] == op
+                assert ack['code'] == '0'
+                (row,) = ack['data']
+                assert not check_row(case, row)
+                assert row['sCode'] == '0'
+                if not oid:
+                    oid = row['ordId']
+                    assert oid.isdigit()
+                assert row['ordId'] == oid
+                seen.add(case['id'])
+        assert seen == {v['id'] for k, v in WS.items() if ' op ' in k}

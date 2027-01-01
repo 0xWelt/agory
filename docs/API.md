@@ -1,8 +1,8 @@
 # Trading API
 
-Agory implements 49 method and path combinations from the [OKX v5 API](https://www.okx.com/docs-v5/en/) for its own spot and linear USDT perpetual markets. The table below describes the local contract. [Swagger UI](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) provide the field definitions and sample payloads for a running instance.
+The tables list Agory's local spot and linear USDT perpetual routes. Route names follow [OKX Global v5](https://www.okx.com/docs-v5/en/). Matching paths do not establish identical authentication, fields, errors, limits or execution. [Swagger UI](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) describe the running simulator.
 
-Reference checked on 2027-01-01. The [contract tests](../tests/test_contract.py) exercise these 49 operations on a local instance.
+[Reference cases](../tests/okx_v5.json) identify the official parameter tables checked on 2027-01-01. The [wire tests](../tests/test_reference.py) compare local REST examples against these tables, including known differences. The [OpenAPI tests](../tests/test_contract.py) check internal consistency. Neither suite places orders on OKX.
 
 ## Connect an agent
 
