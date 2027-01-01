@@ -111,8 +111,7 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         inputs = set(body['properties'])
         mandatory = set(body.get('required', []))
         expected = {'expTime'} if path.split('/')[-1] in EXPIRING else set()
-        assert headers - expected == {'Idempotency-Key', 'expTime'} - expected
-        assert expected <= headers
+        assert headers == expected
     else:
         assert not headers
         inputs = {p['name'] for p in params}
@@ -206,10 +205,11 @@ class Wire:
         assert res.status_code == 200, key
         assert reply['code'] == '0', (key, reply)
         assert reply['msg'] == ''
+        timed = post and name.startswith('trade/') and name != 'trade/close-position'
         assert set(reply) == (
-            {'code', 'msg', 'data', 'inTime', 'outTime'} if post else {'code', 'msg', 'data'}
+            {'code', 'msg', 'data', 'inTime', 'outTime'} if timed else {'code', 'msg', 'data'}
         )
-        if post:
+        if timed:
             assert 10**15 <= int(reply['inTime']) <= int(reply['outTime']) < 10**16
         data = reply['data']
         assert isinstance(data, list)
@@ -339,5 +339,4 @@ def test_auth_errors(header: str, value: str, code: str) -> None:
         res = web.get(target, headers=headers)
         assert res.json()['code'] == code
         assert res.json()['data'] == []
-        # 0.2.0 reports 200 even for the documented 401 cases above.
-        assert res.status_code == 200
+        assert res.status_code == 401

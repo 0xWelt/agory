@@ -36,9 +36,7 @@ class LocalClient:
             ],
         }
 
-    def request(
-        self, target: str, body: object | None = None, *, command_id: str | None = None
-    ) -> dict[str, Any]:
+    def request(self, target: str, body: object | None = None) -> dict[str, Any]:
         """Include the encoded query in target. Sign the same bytes used for the request."""
         if not target.startswith('/api/v5/'):
             raise ValueError('Expected a local v5 path')
@@ -52,8 +50,6 @@ class LocalClient:
             'OK-ACCESS-TIMESTAMP': stamp,
             'OK-ACCESS-SIGN': self._sign((stamp + method + target).encode() + raw),
         }
-        if command_id:
-            headers['Idempotency-Key'] = command_id
         connection = HTTPConnection('127.0.0.1', self.port, timeout=5)
         try:
             connection.request(method, target, body=raw, headers=headers)

@@ -38,7 +38,22 @@ async def reject(_request: Request, exc: Exception) -> JSONResponse:
             {'msg': str(exc), 'code': exc.code, 'data': []},
             status_code=403 if exc.code.startswith('501') else 400,
         )
-    return response([], code=exc.code, msg=str(exc))
+    result = response([], code=exc.code, msg=str(exc))
+    if exc.code in (
+        '50102',
+        '50103',
+        '50104',
+        '50105',
+        '50106',
+        '50107',
+        '50111',
+        '50112',
+        '50113',
+    ):
+        result.status_code = 401
+    elif exc.code == '51000':
+        result.status_code = 400
+    return result
 
 
 async def invalid(_request: Request, _exc: Exception) -> JSONResponse:

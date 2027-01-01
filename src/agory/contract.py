@@ -3,9 +3,19 @@
 from typing import Any
 
 from agory.market import PUBLIC_PATHS
+from agory.private import EXPIRING
 from agory.sessions import COOKIE
 from agory.swap_account import CLOSE
-from agory.trading import ACCOUNT, AMEND, IDENTITY, PLACE, PRIVATE_GET, PRIVATE_POST, TRADE
+from agory.trading import (
+    ACCOUNT,
+    AMEND,
+    IDENTITY,
+    ORDER_POST,
+    PLACE,
+    PRIVATE_GET,
+    PRIVATE_POST,
+    TRADE,
+)
 
 
 type Schema = dict[str, Any]
@@ -66,8 +76,7 @@ _DESCRIPTIONS = {
     'lever': 'Integer string from 1 to 100.',
     'amt': 'Positive amount in simulated USDT.',
     'tgtCcy': 'Spot market order sizing only.',
-    'expTime': 'Exclusive order deadline as a Unix timestamp in milliseconds.',
-    'Idempotency-Key': 'Unique command key scoped to one account. Retry only the same request.',
+    'expTime': 'Order deadline as a Unix timestamp in milliseconds.',
 }
 
 _ENUMS = {
@@ -121,8 +130,6 @@ def _field(field: str, *, body: bool = False) -> Schema:
         info['enum'] = ['add', 'reduce']
     elif body and field == 'instIdCode':
         info = {'oneOf': [info, {'type': 'integer'}]}
-    elif field == 'Idempotency-Key':
-        info.update(minLength=1, maxLength=128)
     elif not body and field == 'sz':
         info['description'] = 'Number of price levels on each side.'
     return info
@@ -305,14 +312,13 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
     private = path not in PUBLIC_PATHS
     name = path.rsplit('/', 1)[1]
     if private:
-        operation['security'] = [{'AgorySession': []}, {k: [] for k in _HEADER_AUTH}]
+        operation['security'] = [{k: [] for k in _HEADER_AUTH}]
         operation['description'] = (
-            'Use a local Agory session or sign the exact path, query string and body with a simulator API key.'
+            'Sign the exact path, query string and body with a simulator API key.'
         )
     if write:
-        operation['parameters'] = [
-            _parameter(name, 'header') for name in ('Idempotency-Key', 'expTime')
-        ]
+        if path in EXPIRING:
+            operation['parameters'] = [_parameter('expTime', 'header')]
         operation['requestBody'] = _instructions(path)
     else:
         fields = _BARS if name.endswith('candles') else _QUERIES[name]
@@ -336,7 +342,7 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
         elif name == 'order':
             operation['description'] += ' Supply instId or instIdCode, plus ordId or clOrdId.'
     schema = _object(
-        'code msg inTime outTime' if write else 'code msg',
+        'code msg inTime outTime' if path in ORDER_POST else 'code msg',
         data=_array(_response_item(path, write=write)),
     )
     schema['required'] = ['code', 'msg', 'data']

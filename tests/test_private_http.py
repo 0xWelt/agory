@@ -67,11 +67,8 @@ def test_rest_two_agents() -> None:
             ).json()['code']
             == '50037'
         )
-        for _ in range(2):
-            reply = web.post(
-                ORDER, content=raw, headers=signed(a, 'POST', ORDER, raw) | {'Idempotency-Key': 'x'}
-            ).json()
-            assert reply['code'] == '0'
+        reply = web.post(ORDER, content=raw, headers=signed(a, 'POST', ORDER, raw)).json()
+        assert reply['code'] == '0'
         assert len(ex.orders()) == 1
         oid = reply['data'][0]['ordId']
         batch = TRADE + 'batch-orders'
@@ -107,16 +104,48 @@ def test_rest_two_agents() -> None:
 
 def test_session_never_masks_a_bad_signature() -> None:
     with TestClient(create_app(), client=LOCAL) as web:
-        assert web.get(BAL).json()['code'] == '50111'
+        assert web.get(BAL).json()['code'] == '50103'
         assert web.post('/api/session', json=ADMIN).status_code == 200
-        assert web.get(BAL).json()['code'] == '0'
-        assert web.get(BAL, headers={'OK-ACCESS-KEY': 'unknown'}).json()['code'] != '0'
+        assert web.get(BAL).json()['code'] == '50103'
+        key = web.post('/api/keys', json={'label': 'signed', 'trade': True}).json()['data'][0]
         for raw in (b'{', b'{"instId":"x","instId":"y"}', b'x' * 140000):
-            assert web.post(ORDER, content=raw).json()['code'] == '51000'
-        assert web.get(BAL + '?ccy=BTC&ccy=ETH').json()['code'] == '51000'
+            res = web.post(ORDER, content=raw, headers=signed(key, 'POST', ORDER, raw))
+            assert res.status_code == 400
+            assert res.json()['code'] == '51000'
+        url = BAL + '?ccy=BTC&ccy=ETH'
+        assert web.get(url, headers=signed(key, 'GET', url)).json()['code'] == '51000'
         assert (
             web.post(ORDER, json=LIMIT, headers={'Origin': 'https://another.invalid'}).json()[
                 'code'
             ]
-            == '50120'
+            == '50103'
         )
+
+
+def test_lost_receipt_reconcile_before_retry() -> None:
+    app = create_app()
+    with TestClient(app) as web:
+        ex = app.state.exchange
+        ex.create_account('seller')
+        ex.credit('seller', 'BTC', '40')
+        key = app.state.identity.new_key('seller', 'local', trade=True)
+        raw = json.dumps(dict(LIMIT, clOrdId='attempt1')).encode()
+        headers = signed(key, 'POST', ORDER, raw) | {'Idempotency-Key': 'old'}
+        web.post(ORDER, content=raw, headers=headers)
+        query = ORDER + '?instId=BTC-USDT&clOrdId=attempt1'
+        order = web.get(query, headers=signed(key, 'GET', query)).json()['data'][0]
+        assert order['state'] == 'live'
+        retry = web.post(ORDER, content=raw, headers=headers).json()
+        assert retry['data'][0]['sCode'] == '51016'
+        assert len(ex.orders()) == 1
+        cancel = TRADE + 'cancel-order'
+        data = json.dumps({'instId': 'BTC-USDT', 'ordId': order['ordId']}).encode()
+        reply = web.post(
+            cancel,
+            content=data,
+            headers=signed(key, 'POST', cancel, data) | {'expTime': '1', 'Idempotency-Key': 'old'},
+        ).json()
+        assert reply['code'] == '0'
+        again = web.post(ORDER, content=raw, headers=headers).json()
+        assert again['data'][0]['ordId'] != order['ordId']
+        assert len(ex.orders()) == 1

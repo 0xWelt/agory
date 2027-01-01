@@ -1,7 +1,9 @@
 """Exercise the published examples and check that every v5 operation is described."""
 
+import json
 from copy import deepcopy
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi.openapi.models import OpenAPI
 from fastapi.testclient import TestClient
@@ -10,7 +12,9 @@ from agory.market import PUBLIC_PATHS
 from agory.server import create_app
 from agory.trading import ACCOUNT, PRIVATE_GET, PRIVATE_POST, TRADE
 
+from tests.okx import EXPIRING
 from tests.test_identity import ADMIN, LOCAL, SESSION
+from tests.test_private_http import signed
 from tests.test_swap import SPOT, SYM
 
 
@@ -38,8 +42,7 @@ def test_openapi_describes_raw_request_handlers():
             if path in PUBLIC_PATHS:
                 assert not op.get('security')
             else:
-                cookie, headers = op['security']
-                assert 'AgorySession' in cookie
+                (headers,) = op['security']
                 assert set(headers) == {
                     'OK-ACCESS-KEY',
                     'OK-ACCESS-SIGN',
@@ -62,6 +65,7 @@ def test_post_examples_in_order_and_batch_forms():
     with TestClient(app, client=LOCAL) as web:
         spec = app.openapi()['paths']
         assert web.post(SESSION, json=ADMIN).json()['admin']
+        key = app.state.identity.new_key('admin', 'docs', trade=True)
         ex = app.state.exchange
         ex.create_account('other')
         ex.credit('other', 'USDT', '10000')
@@ -72,7 +76,10 @@ def test_post_examples_in_order_and_batch_forms():
         def send(path: str, order_id: str = '') -> dict[str, Any]:
             seen.add(path)
             op = spec[path]['post']
-            assert {v['name'] for v in op['parameters']} == {'Idempotency-Key', 'expTime'}
+            headers = {v['name'] for v in op.get('parameters', [])}
+            assert headers == (
+                {'expTime'} if path.rsplit('/', maxsplit=1)[-1] in EXPIRING else set()
+            )
             definition = op['requestBody']['content']['application/json']
             example = deepcopy(definition['example'])
             shape = definition['schema']
@@ -84,7 +91,8 @@ def test_post_examples_in_order_and_batch_forms():
             if order_id:
                 item['ordId'] = order_id
             assert shape['properties'].keys() >= item.keys() >= set(shape.get('required', []))
-            result = web.post(path, json=example).json()
+            body = json.dumps(example).encode()
+            result = web.post(path, content=body, headers=signed(key, 'POST', path, body)).json()
             assert result['code'] == '0', result
             return result['data'][0]
 
@@ -112,6 +120,7 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
     with TestClient(app, client=LOCAL) as web:
         spec = app.openapi()['paths']
         assert web.post(SESSION, json=ADMIN).json()['admin']
+        key = app.state.identity.new_key('admin', 'docs', trade=True)
         ex = app.state.exchange
         ex.credit('admin', 'BTC', '2')
         oid = ex.place_order('admin', SPOT, side='sell', price='100', size='1').order_id
@@ -127,6 +136,8 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             elif '/max-' in path:
                 query.update(instId=SYM)
             assert query.keys() <= parameters.keys()
-            result = web.get(path, params=query).json()
+            target = path + ('?' + urlencode(query) if query else '')
+            headers = signed(key, 'GET', target) if path in PRIVATE_GET else {}
+            result = web.get(target, headers=headers).json()
             assert result['code'] == '0', (path, result)
             assert isinstance(result['data'], list)

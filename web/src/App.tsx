@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Admin, Keys, LoginFields } from './Management';
-import { isLocal } from './accountApi';
+import { isLocal, manage, type Credentials } from './accountApi';
+import { activate, disconnect } from './signing';
 import { SwapQuotes, SwapTicket, Positions } from './Swap';
 import { useSwap } from './useSwap';
 import { Chart, OrderBook } from './Chart';
@@ -165,6 +166,42 @@ export function Terminal({
     </>
   );
 }
+function SignedWorkspace({ user }: { user: string }) {
+  const [ready, setReady] = useState(false);
+  const [error, show] = useState('');
+  useEffect(() => {
+    let active = true;
+    async function connect() {
+      if (!crypto.subtle) throw Error('浏览器签名需要 HTTPS 或 localhost。');
+      const [key] = await manage<Credentials>('keys', { trade: true });
+      // A login in a second tab may have replaced the management session.
+      const session = await request<Session>('/api/session');
+      if (!active) return;
+      if (session.user !== user) {
+        location.reload();
+        return;
+      }
+      await activate(key);
+      if (active) setReady(true);
+      else disconnect();
+    }
+    void connect().catch((e) => {
+      if (active) show(message(e));
+    });
+    return () => {
+      active = false;
+      disconnect();
+    };
+  }, [user]);
+  if (error)
+    return (
+      <div role="alert">
+        {error} <button onClick={() => location.reload()}>重新连接</button>
+      </div>
+    );
+  return ready ? <Workspace user={user} /> : <div className="empty">正在连接交易台…</div>;
+}
+
 function Workspace({ user }: { user: string }) {
   const [swap, change] = useState(false);
   const [family, select] = useState('BTC-USDT');
@@ -314,7 +351,7 @@ export function App() {
         ) : path === '/keys' ? (
           <Keys />
         ) : (
-          <Workspace key={session.user} user={session.user} />
+          <SignedWorkspace key={session.user} user={session.user} />
         )
       ) : session ? (
         <Login setup={session.setup} done={set} />

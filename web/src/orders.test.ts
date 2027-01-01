@@ -1,7 +1,9 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { size, payload, positive } from './orders';
+import { activate, disconnect } from './signing';
 import { api, cumulative, subscribe } from './market';
 afterEach(() => {
+  disconnect();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -34,6 +36,7 @@ test('depth accumulates best price first', () =>
     ]).map((p) => p.total),
   ).toEqual([2, 7]));
 test('reports item rejection even on a successful envelope', async () => {
+  await activate({ apiKey: 'stub', passphrase: 'phrase', secretKey: 'sample' });
   vi.stubGlobal('fetch', async () =>
     Response.json({ code: '0', data: [{ sCode: '51000', sMsg: 'bad price' }] }),
   );
