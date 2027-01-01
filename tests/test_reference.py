@@ -11,12 +11,12 @@ from starlette.routing import WebSocketRoute
 from agory.server import create_app
 from agory.ws import OPS
 
-from tests.okx import EXPIRING, REST, WS, check_row, fields, required
+from tests.okx import CANDLES, EXAMPLE_FIELDS, EXPIRING, REST, WS, check_row, fields, required
 from tests.test_private_http import signed
 
 
 if TYPE_CHECKING:
-    from tests.okx import Row
+    from tests.okx import Case, Row
 
 
 def test_reference_inventory() -> None:
@@ -32,6 +32,8 @@ def test_reference_inventory() -> None:
     assert {route.path for route in app.routes if isinstance(route, WebSocketRoute)} == {
         s.split()[0] for s in WS
     }
+    expected = {case['id'] for case in [*REST.values(), *WS.values()]}
+    assert set(EXAMPLE_FIELDS) | CANDLES | {'R33', 'W17'} == expected
     for group, prefix in ((REST, 'R'), (WS, 'W')):
         assert {entry['id'] for entry in group.values()} == {
             f'{prefix}{i:02}' for i in range(1, len(group) + 1)
@@ -39,6 +41,7 @@ def test_reference_inventory() -> None:
         for entry in group.values():
             assert entry['reference']
             assert fields(entry['data'])
+            assert EXAMPLE_FIELDS.get(entry['id'], set()) <= fields(entry['data']).keys()
             fields(entry['params'])
 
 
@@ -74,6 +77,32 @@ def spec() -> dict[str, Any]:
     return create_app().openapi()
 
 
+def _schema_fields(case: Case, columns: Row, section: str, spec: Row) -> None:
+    allowed = fields(case[section])
+    assert columns.keys() <= allowed.keys(), (case['id'], section, columns.keys() - allowed.keys())
+    if section == 'data':
+        assert EXAMPLE_FIELDS.get(case['id'], set()) <= columns.keys(), case['id']
+    for name, schema in columns.items():
+        assert schema['type'] == allowed[name], (case['id'], section, name)
+        if name in case and schema['type'] in ('array', 'object'):
+            nested = schema.get('items', schema)
+            if '$ref' in nested:
+                nested = spec['components']['schemas'][nested['$ref'].split('/')[-1]]
+            assert nested['type'] == 'object'
+            _schema_fields(case, nested.get('properties', {}), name, spec)
+        elif name in ('bids', 'asks'):
+            assert schema['items']['type'] == 'array'
+            assert schema['items']['items']['type'] == 'string'
+        elif schema['type'] == 'array':
+            assert schema['items']['type'] == 'string'
+
+
+def _envelope(name: str, *, post: bool) -> set[str]:
+    if post and name.startswith('trade/') and name != 'trade/close-position':
+        return {'code', 'msg', 'data', 'inTime', 'outTime'}
+    return {'code', 'msg', 'data'}
+
+
 @pytest.mark.parametrize('operation', REST)
 def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
     case = REST[operation]
@@ -82,28 +111,46 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
     api = spec['paths'][path][method.lower()]
     params = api.get('parameters', [])
     headers = {p['name'] for p in params if p['in'] == 'header'}
+    assert len(params) == len({p['name'] for p in params})
     if method == 'POST':
         body = api['requestBody']['content']['application/json']['schema']
-        body = body.get('items', body)
-        inputs = set(body['properties'])
+        batch = 'batch-' in path
+        assert body['type'] == ('array' if batch else 'object')
+        if batch:
+            assert (body['minItems'], body['maxItems']) == (1, 20)
+            body = body['items']
+        assert all(p['in'] == 'header' and p['schema']['type'] == 'string' for p in params)
+        inputs = body['properties']
         mandatory = set(body.get('required', []))
         expected = {'expTime'} if path.split('/')[-1] in EXPIRING else set()
         assert headers == expected
     else:
         assert not headers
-        inputs = {p['name'] for p in params}
+        assert all(p['in'] == 'query' for p in params)
+        inputs = {p['name']: p['schema'] for p in params}
         mandatory = {p['name'] for p in params if p['required']}
-    assert inputs <= fields(case['params']).keys(), key
-    assert required(case['params']) <= mandatory
+    _schema_fields(case, inputs, 'params', spec)
+    expected_required = required(case['params'])
+    if key in ('R07', 'R41'):
+        # For the supported SWAP mode, leverage is set or queried by
+        # instrument. The currency alternative belongs to margin borrowing.
+        expected_required.add('instId')
+    assert mandatory == expected_required, key
     result = api['responses']['200']['content']['application/json']['schema']
-    row = result['properties']['data']['items']
+    envelope = result['properties']
+    assert envelope.keys() == _envelope(path.removeprefix('/api/v5/'), post=method == 'POST')
+    assert envelope['data']['type'] == 'array'
+    assert all(schema['type'] == 'string' for name, schema in envelope.items() if name != 'data')
+    row = envelope['data']['items']
     if '$ref' in row:
         row = spec['components']['schemas'][row['$ref'].split('/')[-1]]
-    if row['type'] == 'array':
+    if key in CANDLES:
+        assert row['type'] == 'array'
+        assert row['items']['type'] == 'string'
         assert row['minItems'] == row['maxItems'] == len(fields(case['data']))
     else:
-        delta = row['properties'].keys() - fields(case['data']).keys()
-        assert not delta, (key, delta)
+        assert row['type'] == 'object'
+        _schema_fields(case, row['properties'], 'data', spec)
 
 
 SPOT = 'BTC-USDT'
@@ -142,15 +189,17 @@ class Wire:
         assert res.status_code == 200, key
         assert reply['code'] == '0', (key, reply)
         assert reply['msg'] == ''
-        timed = post and name.startswith('trade/') and name != 'trade/close-position'
-        assert set(reply) == (
-            {'code', 'msg', 'data', 'inTime', 'outTime'} if timed else {'code', 'msg', 'data'}
-        )
-        if timed:
+        assert set(reply) == _envelope(name, post=post)
+        if 'inTime' in reply:
+            assert isinstance(reply['inTime'], str)
+            assert isinstance(reply['outTime'], str)
             assert 10**15 <= int(reply['inTime']) <= int(reply['outTime']) < 10**16
         data = reply['data']
         assert isinstance(data, list)
-        assert data or name == 'system/status', name
+        if key == 'R33':
+            assert data == []
+        else:
+            assert data, name
         descriptor = self.schema['paths'][path][method.lower()]['responses']['200']['content'][
             'application/json'
         ]['schema']['properties']['data']['items']
@@ -158,7 +207,7 @@ class Wire:
             descriptor = self.schema['components']['schemas'][descriptor['$ref'].split('/')[-1]]
         extra = set()
         for row in data:
-            if name.endswith('candles'):
+            if key in CANDLES:
                 assert len(row) == len(fields(case['data']))
                 assert all(isinstance(v, str) for v in row)
                 assert len(row[0]) == 13
