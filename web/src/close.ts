@@ -49,7 +49,7 @@ export async function reconcileClose(
     const left = remaining ? remaining.pos?.replace(/^-/, '') : '0';
     if (left !== '0' && !positive(left)) return unknown;
     if (order.accFillSz === '0' && order.state === 'canceled' && !fills.length) {
-      return { final: true, notice: '未成交，当前持仓 ' + left + ' 张' };
+      return { final: true, notice: '上次平仓未成交，核对时剩余 ' + left + ' 张' };
     }
     if (
       !order.tradeId ||
@@ -61,11 +61,7 @@ export async function reconcileClose(
       return unknown;
     return {
       final: true,
-      notice:
-        '已平 ' +
-        order.accFillSz +
-        ' 张，' +
-        (left === '0' ? '当前无持仓' : '当前持仓 ' + left + ' 张'),
+      notice: `上次平仓成交 ${order.accFillSz} 张，核对时剩余 ${left} 张`,
     };
   } catch {
     return unknown;

@@ -454,7 +454,7 @@ export function Positions({
     history ? 'account/positions-history?instType=SWAP&instId=' + encodeURIComponent(id) : '',
     epoch,
   );
-  const rows = history ? past.data : state.positions?.filter((p) => +p.pos !== 0);
+  const rows = history ? past.data : state.positions;
   const headers = history
     ? [
         '合约',
@@ -510,7 +510,13 @@ export function Positions({
             {rows?.map((r, i) => {
               const short = r.posSide === 'short' || r.direction === 'short' || +r.pos < 0;
               return (
-                <tr key={r.posId || [r.mgnMode, r.posSide, i].join('-')}>
+                <tr
+                  key={
+                    history
+                      ? [r.posId, r.uTime, i].join('-')
+                      : r.posId || [r.mgnMode, r.posSide, i].join('-')
+                  }
+                >
                   <td>{r.instId}</td>
                   <td className={short ? 'neg' : 'pos'}>{short ? '空' : '多'}</td>
                   <td>

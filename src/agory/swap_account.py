@@ -1,13 +1,12 @@
 """Owner-specific OKX account and linear contract projections."""
 
-from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
 from agory.bars import number
 from agory.history import months_ago
 from agory.market import public_data
 from agory.models import UNIT, Balance, ExchangeError, fixed, fmt
-from agory.swap import CCY, MAINTENANCE, Position, free_collateral, key
+from agory.swap import CCY, MAINTENANCE, Position, free_collateral, key, retained
 from agory.swap_prices import signed_div
 
 
@@ -72,6 +71,7 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
         'instType': 'SWAP',
         'instId': p.symbol,
         'posId': p.id,
+        'tradeId': ex.store.position_trade(p.owner, p.symbol, p.mode, p.pos_side),
         'mgnMode': p.mode,
         'posSide': p.pos_side,
         'pos': fmt(p.size if net else abs(p.size)),
@@ -89,9 +89,9 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
         'mgnRatio': fmt(p.margin_ratio) if valid else '',
         'liqPx': _liquidation(p, positions, ex.balance(p.owner, CCY).available) if valid else '',
         'pnl': fmt(p.realized_pnl),
-        'fee': fmt(-p.fees),
+        'fee': fmt(-p.fees) if p.size else '0',
         'fundingFee': fmt(p.funding),
-        'realizedPnl': fmt(p.realized_pnl + p.funding - p.fees),
+        'realizedPnl': fmt(p.realized_pnl + p.funding - (p.fees if p.size else 0)),
         'cTime': str(p.opened),
         'uTime': str(p.updated),
     }
@@ -154,15 +154,21 @@ def _closed(rows: list[PositionClose]) -> Row:
 
 def _history(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[Row]:
     _fields(p, {'instType', 'instId', 'posId', 'mgnMode', 'type', 'before', 'after', 'limit'})
-    groups: dict[str, list[PositionClose]] = defaultdict(list)
+    # A posId can cover several open/close cycles, including multiple cycles
+    # in one millisecond. Walking newest first, a full close starts a new group.
+    groups: list[list[PositionClose]] = []
+    current: dict[str, list[PositionClose]] = {}
     for item in ex.position_history(owner, p.get('instId'), limit=-1):
-        groups[item.position_id].append(item)
+        if not item.remaining or item.position_id not in current:
+            current[item.position_id] = []
+            groups.append(current[item.position_id])
+        current[item.position_id].append(item)
     before = number(p, 'before', -1)
     after = number(p, 'after', 10**21)
     limit = number(p, 'limit', 100, 100)
     result = []
     first = months_ago(ex.store.clock())
-    for rows in sorted(groups.values(), key=lambda rs: rs[0].time, reverse=True):
+    for rows in sorted(groups, key=lambda rs: rs[0].time, reverse=True):
         if rows[0].time < first or not before < rows[0].time < after:
             continue
         row = _closed(rows)
@@ -249,9 +255,19 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
     keys = p.get('posId', '').split(',')
     if len(ids) > 10 or len(keys) > 20:
         raise ExchangeError('51000', 'Too many instruments or positions')
+    if 'instId' in p and 'instType' in p and any(not ex.instrument(i).swap for i in ids):
+        raise ExchangeError('51000', 'Instrument does not match instType')
+    selected = positions.copy()
+    if 'instId' in p or 'posId' in p:
+        now = ex.store.clock()
+        selected.extend(
+            pos
+            for pos in ex.store.records(Position, owner=owner, active=False)
+            if retained(pos, now)
+        )
     return [
         position_row(ex, pos, positions)
-        for pos in positions
+        for pos in selected
         if ('instId' not in p or pos.symbol in ids) and ('posId' not in p or pos.id in keys)
     ]
 

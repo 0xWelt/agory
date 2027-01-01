@@ -4,7 +4,7 @@ import { Terminal } from './App';
 import { Positions } from './Swap';
 import { channels } from './market';
 import { aligned, direction, size, swapOrder, swapFee, closable, pendingOrders } from './orders';
-import { usable } from './useSwap';
+import { openPositions, usable } from './useSwap';
 
 const id = 'BTC-USDT-SWAP';
 test('swap cold start offers spot discovery, risk controls and no invented quotes', () => {
@@ -37,6 +37,11 @@ test('index and mark require positive non-stale prices', () => {
   expect(usable({ markPx: '' }, 'markPx')).toBe(false);
   expect(usable({ markPx: '10' }, 'markPx')).toBe(true);
   expect(usable({ idxPx: '10' }, 'idxPx')).toBe(true);
+});
+test('explicit position queries can include flat legs without enabling close controls', () => {
+  const rows = [{ pos: '0' }, { pos: '-0.000001' }, { pos: '2' }, { pos: '0.00' }];
+  expect(openPositions(rows)).toEqual([rows[1], rows[2]]);
+  expect(openPositions(undefined)).toBeUndefined();
 });
 test('stale prices do not suppress existing position controls', () => {
   const html = render(

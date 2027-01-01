@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from agory.book import Order, plan
+from agory.history import DAY
 from agory.ledger import CLEARING, FEES, INSURANCE, Ledger
 from agory.models import UNIT, ExchangeError, Instrument, Movement, Receipt, fixed, multiply
 from agory.swap_prices import MAX_AGE, MAX_RATE, RATE, IndexTrade, observe, prices
@@ -425,6 +426,11 @@ def unrealized(p: Position, mark: int) -> int:
     return delta if p.size > 0 else -delta
 
 
+def retained(p: Position, now: int) -> bool:
+    """A flat position keeps its ID for 30 days after the last full close."""
+    return bool(p.id) and (p.size != 0 or now <= p.updated + 30 * DAY)
+
+
 def position(ex: Ledger, o: Order) -> Position:
     k = key(o.owner, o.symbol, o.mode, o.pos_side)
     p = ex.store.get(Position, k)
@@ -432,7 +438,8 @@ def position(ex: Ledger, o: Order) -> Position:
         return p
     lev_key = key(o.owner, o.symbol, o.mode, 'net') if o.mode == 'cross' else k
     lev = ex.store.get(Leverage, lev_key) or Leverage(1)
-    return Position(o.owner, o.symbol, o.mode, o.pos_side, lev.value)
+    prior_id = p.id if p and retained(p, ex.store.clock()) else ''
+    return Position(o.owner, o.symbol, o.mode, o.pos_side, lev.value, id=prior_id)
 
 
 def closing(p: Position, o: Order) -> bool:
@@ -569,7 +576,7 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
         fees=value * rate // UNIT if closed and opened else p.fees + fee,
         peak=abs(size) if closed and opened else max(abs(size), p.peak),
         opened=t.time if not p.size or (closed and opened) else p.opened,
-        id=o.id if not p.size or (closed and opened) else p.id,
+        id=p.id or str(ex.store.sequence + 1),
         funding=0 if closed and opened else p.funding,
         updated=t.time,
     )

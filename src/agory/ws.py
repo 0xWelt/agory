@@ -125,6 +125,9 @@ class Portfolio:
                 old,
                 pos='0',
                 availPos='',
+                tradeId=ex.store.position_trade(
+                    owner, old['instId'], old['mgnMode'], old['posSide']
+                ),
                 avgPx='',
                 margin='',
                 imr='',
