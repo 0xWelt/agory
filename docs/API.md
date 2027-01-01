@@ -162,6 +162,10 @@ Replace the example number 123456 with the integer from `GET /api/v5/public/inst
 
 Private operation IDs correlate responses. After an interrupted instruction, reconcile via REST before retrying. Reconnect, authenticate again and resubscribe. Account and position subscriptions provide an initial snapshot. Order and trade events start at subscription time. Closing a leg publishes zero size for its old ID.
 
+Business channels support the [documented candle periods](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-candlesticks-channel), including 5D and 5Dutc. Only trade candles support 1s. The [retired half-year and year periods](https://www.okx.com/docs-v5/log_en/#2022-12-28) are unavailable. These subscription names do not extend REST bar parameters.
+
+Pushes follow the local clock. Changed quotes use 100 ms for tickers, index and depth snapshots or deltas, 10 ms for best bid/offer, 200 ms for marks, 1 s for candles and 3 s for open interest. Funding uses 30 s. Quiet marks repeat every 10 s and quiet indices every minute. The server can coalesce changes and delivery can take longer under load.
+
 Read the instrument list from `GET /api/v5/public/instruments`. The [`instruments` subscription](https://www.okx.com/docs-v5/log_en/#2022-12-28) only reports subsequent changes.
 
 For [`books`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel), start with a snapshot (`prevSeqId=-1`). Replace levels or delete zero sizes. Each update must link its `prevSeqId` to the previous `seqId`. IDs need not be consecutive. Discard the local book and resubscribe if the link is broken. The [deprecated checksum](https://www.okx.com/docs-v5/log_en/#2026-06-23-deprecation-of-checksum-field-in-order-book-channels) is always zero. A minute without changes produces empty arrays and repeats the sequence ID. `books5` and `bbo-tbt` deliver complete snapshots instead.

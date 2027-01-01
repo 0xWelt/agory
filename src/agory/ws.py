@@ -22,7 +22,7 @@ from agory.trading import ORDER_POST, TRADE, account_row, fill_event, order_even
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Callable
 
     from fastapi import FastAPI
     from starlette.types import Message
@@ -180,19 +180,30 @@ class Subscription:
 
     def read(self, ex: Exchange, owner: str) -> list[Frame]:
         seq = ex.store.sequence
-        now = ex.store.clock() // 1000
+        ms = ex.store.clock()
+        now = ms // 1000
         channel = self.arg['channel']
-        if self.seen == seq and (
-            self.second == now
-            or channel
-            in (
-                'orders',
-                'fills',
-                'trades',
-                'trades-all',
-                'liquidation-orders',
-                'instruments',
-                'open-interest',
+        if not owner and not self.cursor.ready(channel, ms):
+            return []
+        if (
+            self.seen == seq
+            and not self.cursor.repeat(channel, ms)
+            and (
+                self.second == now
+                or channel
+                in (
+                    'orders',
+                    'fills',
+                    'books',
+                    'books5',
+                    'bbo-tbt',
+                    'tickers',
+                    'trades',
+                    'trades-all',
+                    'liquidation-orders',
+                    'instruments',
+                    'open-interest',
+                )
             )
         ):
             return []
@@ -279,12 +290,17 @@ class Socket:
                 if self.actor:
                     _validate(arg)
                 elif business_channel(arg.get('channel', '')) != (self.stream == 'business'):
-                    raise invalid()
+                    raise ExchangeError('60018', 'Wrong URL or channel')
                 sub = Subscription(arg)
                 pending[key] = sub
                 if len(pending) > 32:
                     raise invalid()
-                frames.extend(sub.read(ex, self.actor.owner if self.actor else ''))
+                try:
+                    frames.extend(sub.read(ex, self.actor.owner if self.actor else ''))
+                except ExchangeError as exc:
+                    if not self.actor:
+                        raise ExchangeError('60018', 'Wrong URL, channel or parameters') from exc
+                    raise
             self.subs = pending
         return frames
 
@@ -339,6 +355,11 @@ class Socket:
                         frame['id'] = request_id
             return frames
 
+    def poll_interval(self) -> float:
+        if any(sub.arg['channel'] == 'bbo-tbt' for sub in self.subs.values()):
+            return 0.01
+        return 0.05 if self.stream == 'private' else 0.1
+
     def updates(self) -> list[Frame]:
         with self.auth.store.transaction():
             self.refresh()
@@ -348,13 +369,15 @@ class Socket:
             return frames
 
 
-async def incoming_frames(websocket: WebSocket) -> AsyncGenerator[Message | None]:
+async def incoming_frames(
+    websocket: WebSocket, period: Callable[[], float]
+) -> AsyncGenerator[Message | None]:
     # Leave one pending ASGI receive alive across snapshots. Cancelling the
     # receive on each timeout could discard a frame delivered on that boundary.
     pending = asyncio.create_task(websocket.receive())
     try:
         while True:
-            done, _ = await asyncio.wait({pending}, timeout=0.15)
+            done, _ = await asyncio.wait({pending}, timeout=period())
             if not done:
                 yield None
                 continue
@@ -378,7 +401,7 @@ async def endpoint(websocket: WebSocket) -> None:
         return
     await websocket.accept()
     try:
-        async with aclosing(incoming_frames(websocket)) as incoming_stream:
+        async with aclosing(incoming_frames(websocket, socket.poll_interval)) as incoming_stream:
             async for incoming in incoming_stream:
                 frames = []
                 if incoming is not None:

@@ -22,7 +22,15 @@ SHORT = {
     '2H': 7200000,
     '4H': 14400000,
 }
-LONG = {'6H': DAY // 4, '12H': DAY // 2, '1D': DAY, '2D': 2 * DAY, '3D': 3 * DAY, '1W': 7 * DAY}
+LONG = {
+    '6H': DAY // 4,
+    '12H': DAY // 2,
+    '1D': DAY,
+    '2D': 2 * DAY,
+    '3D': 3 * DAY,
+    '5D': 5 * DAY,
+    '1W': 7 * DAY,
+}
 
 
 def number(p: Mapping[str, str], key: str, default: int, maximum: int | None = None) -> int:
