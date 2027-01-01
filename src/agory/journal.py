@@ -8,6 +8,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agory import rollups
@@ -19,7 +20,6 @@ from agory.swap_prices import PricePoint
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
-    from pathlib import Path
 
 _MAX_CLOSED = 1024
 _SCHEMA = """
@@ -56,7 +56,9 @@ def milliseconds() -> int:
 
 
 class Journal:
-    def __init__(self, path: str | Path, clock: Callable[[], int] = milliseconds):
+    def __init__(
+        self, path: str | Path, clock: Callable[[], int] = milliseconds, *, read_only: bool = False
+    ):
         self.lock = threading.RLock()
         self._books: dict[str, OrderBook] = {}
         self._changed_books: set[str] = set()
@@ -64,6 +66,12 @@ class Journal:
         self._first_signal: int | None = None
         self.writing = False
         self.clock = clock
+        if read_only:
+            uri = Path(path).resolve().as_uri() + '?mode=ro'
+            self.db = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+            self.db.row_factory = sqlite3.Row
+            self.db.execute('PRAGMA query_only=ON')
+            return
         if path != ':memory:':
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -79,6 +87,12 @@ class Journal:
         if rollups.missing(self.db):
             with self.transaction(write=True):
                 rollups.replay(self.db)
+
+    def pin(self) -> None:
+        """A deferred BEGIN does not acquire its read snapshot until the first read."""
+        if not self.db.in_transaction:
+            raise RuntimeError('Expected a read transaction')
+        self.db.execute('SELECT seq FROM events LIMIT 1').fetchone()
 
     def listen(self, owner: str, wake: Callable[[], None], *, enabled: bool) -> None:
         """Register a nonblocking wakeup while the subscriber owns the journal lock."""

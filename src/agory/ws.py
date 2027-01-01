@@ -179,10 +179,14 @@ class Socket:
         self.actor: Principal | None = None
         self.id = secrets.token_hex(8)
         self.subs: dict[str, Subscription] = {}
-        self.limits: Limits = self.service.state.limits
+        public = stream != 'private'
+        self.exchange: Exchange = self.service.state.market_reader if public else self.auth.ex
+        self.limits: Limits = (
+            self.service.state.market_limits if public else self.service.state.limits
+        )
         self.control = Window(Rule(480, ms=3600000))
         with self.auth.store.lock:
-            self.limits.connect(ws.client.host if ws.client else '')
+            self.service.state.limits.connect(ws.client.host if ws.client else '')
         self.last_sent = self.limits.clock()
 
     def refresh(self) -> None:
@@ -241,7 +245,7 @@ class Socket:
             raise ExchangeError('64001', 'Candles use the business URL')
         sub = Subscription(arg)
         try:
-            return sub, sub.read(self.auth.ex, self.actor.owner if self.actor else '')
+            return sub, sub.read(self.exchange, self.actor.owner if self.actor else '')
         except ExchangeError as exc:
             if not self.actor:
                 raise ExchangeError('60018', 'Wrong URL, channel or parameters') from exc
@@ -267,7 +271,7 @@ class Socket:
             self.queued = True
 
     def disconnect(self) -> None:
-        with self.auth.store.lock:
+        with self.exchange.store.lock:
             self.replace({})
 
     def subscribe(self, op: str, args: list[dict[str, str]]) -> list[Frame]:
@@ -276,7 +280,7 @@ class Socket:
         if len(json.dumps(args, ensure_ascii=True, separators=(',', ':')).encode()) > 65536:
             raise invalid()
         frames: list[Frame] = []
-        with self.auth.store.transaction():
+        with self.exchange.store.transaction():
             pending = self.subs.copy()
             for arg in args:
                 if not isinstance(arg, dict) or not all(
@@ -375,7 +379,7 @@ class Socket:
 
     def _process(self, message: object) -> list[Frame]:
         request_id = ''
-        with self.auth.store.lock:
+        with self.exchange.store.lock:
             self.refresh()
             try:
                 if not isinstance(message, dict):
@@ -409,12 +413,12 @@ class Socket:
         return 0.25
 
     def updates(self) -> list[Frame]:
-        with self.auth.store.transaction():
+        with self.exchange.store.transaction():
             self.queued = False
             self.refresh()
             frames = []
             for sub in self.subs.values():
-                frames.extend(sub.read(self.auth.ex, self.actor.owner if self.actor else ''))
+                frames.extend(sub.read(self.exchange, self.actor.owner if self.actor else ''))
                 if (
                     sub.arg['channel'] in ('orders', 'balance_and_position')
                     and sub.seen < self.auth.store.sequence

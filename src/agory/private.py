@@ -14,6 +14,7 @@ from agory.trading import ORDER_POST, PRIVATE_GET, PRIVATE_POST, TRADE, private_
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
+    from agory import Exchange
     from agory.identity import Identity, Principal
 
 
@@ -66,39 +67,53 @@ def expiry(deadline: object, now: int) -> None:
         raise ExchangeError('50037', 'Order expired')
 
 
-def execute_http(request: Request, body: bytes) -> JSONResponse:
-    auth: Identity = request.app.state.identity
-    ex = auth.ex
+def _query(request: Request, auth: Identity, body: bytes) -> dict[str, Any]:
     path = request.url.path
-    write = request.method == 'POST'
-    payload = parse_body(body) if write else None
+    reader: Exchange = request.app.state.account_reader
+    # Always take the reader first. Pin its WAL snapshot before releasing
+    # the lock used for key revocation, trading and rate admission.
+    with reader.store.transaction():
+        with auth.store.lock:
+            actor = caller(request, auth, body)
+            if len(request.query_params.multi_items()) != len(request.query_params):
+                raise ExchangeError('51000', 'Duplicate query parameter')
+            request.app.state.limits.admit(
+                auth.ex, 'GET ' + path, actor.owner, request.query_params
+            )
+            reader.store.pin()
+        return {
+            'code': '0',
+            'msg': '',
+            'data': private_data(reader, actor.owner, path, request.query_params),
+        }
+
+
+def _write(request: Request, auth: Identity, body: bytes) -> dict[str, Any]:
+    path = request.url.path
+    payload = parse_body(body)
     with auth.store.lock:
         now = auth.store.clock()
         actor = caller(request, auth, body)
-        if write:
-            if not actor.trade:
-                raise ExchangeError('50120', 'Trading permission required')
-            if path in EXPIRING:
-                expiry(request.headers.get('expTime'), now)
-            if request.url.query:
-                raise ExchangeError('51000', 'Use a JSON body for trading instructions')
-            if isinstance(payload, ExchangeError):
-                raise payload
-            request.app.state.limits.admit(ex, 'POST ' + path, actor.owner, payload)
-            result = trade_request(ex, actor.owner, path, payload)
-            if path in ORDER_POST:
-                result['inTime'] = str(now * 1000)
-                result['outTime'] = str(auth.store.clock() * 1000)
-        else:
-            with auth.store.transaction():
-                if len(request.query_params.multi_items()) != len(request.query_params):
-                    raise ExchangeError('51000', 'Duplicate query parameter')
-                request.app.state.limits.admit(ex, 'GET ' + path, actor.owner, request.query_params)
-                result = {
-                    'code': '0',
-                    'msg': '',
-                    'data': private_data(ex, actor.owner, path, request.query_params),
-                }
+        if not actor.trade:
+            raise ExchangeError('50120', 'Trading permission required')
+        if path in EXPIRING:
+            expiry(request.headers.get('expTime'), now)
+        if request.url.query:
+            raise ExchangeError('51000', 'Use a JSON body for trading instructions')
+        if isinstance(payload, ExchangeError):
+            raise payload
+        request.app.state.limits.admit(auth.ex, 'POST ' + path, actor.owner, payload)
+        result = trade_request(auth.ex, actor.owner, path, payload)
+        if path in ORDER_POST:
+            result['inTime'] = str(now * 1000)
+            result['outTime'] = str(auth.store.clock() * 1000)
+        return result
+
+
+def execute_http(request: Request, body: bytes) -> JSONResponse:
+    auth: Identity = request.app.state.identity
+    handler = _write if request.method == 'POST' else _query
+    result = handler(request, auth, body)
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
 
