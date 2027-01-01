@@ -17,4 +17,6 @@ Use `uv run --frozen python -m benchmarks.history` for writes with an attached s
 
 Use `uv run --frozen python -m benchmarks.orders` for lookups by order ID and client ID, 50 levels of depth, and non-crossing place/cancel pairs. The maker starts with 1,000 uniquely tagged asks across 100 prices. Each measured round restores that book and adds two canceled orders to history.
 
+Run `uv run --frozen python -m benchmarks.risk` for complete risk passes over 100 accounts with two perpetual positions each. Isolated and cross margin use separate databases. Both include a fresh and an expired reference case without a funding settlement or a liquidation.
+
 Report vulnerabilities [privately](SECURITY.md).
