@@ -366,8 +366,14 @@ class Socket:
             reply, op=op, inTime=str(now * 1000), outTime=str(self.auth.store.clock() * 1000)
         )
 
-    def handle(self, raw: bytes) -> list[Frame]:
-        message = parse_body(raw)
+    async def handle(self, raw: bytes) -> list[Frame]:
+        message = parse_body(raw) if len(raw) <= 4096 else await run_in_threadpool(parse_body, raw)
+        op = message.get('op') if isinstance(message, dict) else None
+        if self.stream == 'private' and isinstance(op, str) and op in OPS:
+            return await self.service.state.writer.submit(self._process, message)
+        return await run_in_threadpool(self._process, message)
+
+    def _process(self, message: object) -> list[Frame]:
         request_id = ''
         with self.auth.store.lock:
             self.refresh()
@@ -466,7 +472,7 @@ async def _dispatch(websocket: WebSocket, socket: Socket) -> None:
                     return
                 ping = raw == b'ping'
                 if not ping:
-                    frames = await run_in_threadpool(socket.handle, raw)
+                    frames = await socket.handle(raw)
             if socket.subs:
                 frames.extend(await run_in_threadpool(socket.updates))
             elif socket.actor and (incoming is None or ping):
