@@ -47,7 +47,8 @@ test('REST signs exact encoded bytes without management cookies', async () => {
 test('every private socket signs in and waits for success before subscribing', async () => {
   await activate(demo);
   vi.stubGlobal('window', globalThis);
-  vi.stubGlobal('location', { protocol: 'https:', host: 'local' });
+  const reload = vi.fn();
+  vi.stubGlobal('location', { protocol: 'https:', host: 'local', reload });
   const sockets: Socket[] = [];
   class Socket {
     readyState = 1;
@@ -90,9 +91,17 @@ test('every private socket signs in and waits for success before subscribing', a
       expect(status).toHaveBeenLastCalledWith('连接数已达上限');
       if (!i) {
         vi.useFakeTimers();
-        socket.onclose();
+        socket.onclose({ code: 4004 });
+        expect(reload).not.toHaveBeenCalled();
         vi.advanceTimersByTime(1000);
         vi.useRealTimers();
+      } else {
+        vi.useFakeTimers();
+        socket.onclose({ code: 4007 });
+        expect(reload).toHaveBeenCalledTimes(1);
+        await expect(loginFrame()).rejects.toThrow('重新连接');
+        vi.advanceTimersByTime(15000);
+        expect(sockets).toHaveLength(2);
       }
     }
   } finally {

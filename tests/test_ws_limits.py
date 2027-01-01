@@ -153,4 +153,34 @@ def test_idle_timeout_and_client_ping() -> None:
             assert ws.receive_text() == 'pong'
             clock.time += 30000
             ws.send_text('ping')
-            assert ws.receive()['type'] == 'websocket.close'
+            assert ws.receive() == {
+                'type': 'websocket.close',
+                'code': 4004,
+                'reason': 'No data received in 30s',
+            }
+
+
+def test_oversize_close_frame() -> None:
+    with TestClient(create_app()) as web, web.websocket_connect(PUBLIC) as ws:
+        ws.send_text('a' * (128 * 1024 + 1))
+        assert ws.receive() == {
+            'type': 'websocket.close',
+            'code': 1009,
+            'reason': 'Request message exceeds the maximum frame length',
+        }
+
+
+def test_revoked_key_without_subscriptions_cannot_keep_pinging() -> None:
+    app = create_app()
+    with TestClient(app) as web, web.websocket_connect(PRIVATE) as ws:
+        ex = app.state.exchange
+        ex.create_account('alice')
+        key = app.state.identity.new_key('alice', 'trade', trade=True)
+        login(ws, key, ex.store.clock())
+        app.state.identity.revoke('alice', key['apiKey'])
+        ws.send_text('ping')
+        assert ws.receive() == {
+            'type': 'websocket.close',
+            'code': 4007,
+            'reason': 'API key has been updated or deleted. Please reconnect.',
+        }

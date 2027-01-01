@@ -8,7 +8,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.concurrency import run_in_threadpool
 
 from agory.book import Order
@@ -176,7 +176,10 @@ class Socket:
         try:
             self.auth.active_key(self.actor.key)
         except ExchangeError as exc:
-            raise ExchangeError('60032', 'API key does not exist') from exc
+            # A key withdrawn after login terminates the authenticated connection.
+            raise WebSocketException(
+                code=4007, reason='API key has been updated or deleted. Please reconnect.'
+            ) from exc
 
     def login(self, args: list[dict[str, str]]) -> Frame:
         if self.actor:
@@ -364,6 +367,8 @@ class Socket:
             return frames
 
     def poll_interval(self) -> float:
+        if not self.subs:
+            return 1.0
         if any(sub.arg['channel'] == 'bbo-tbt' for sub in self.subs.values()):
             return 0.01
         return 0.05 if self.stream == 'private' else 0.1
@@ -403,22 +408,28 @@ async def _dispatch(websocket: WebSocket, socket: Socket) -> None:
     async with aclosing(incoming_frames(websocket, socket.poll_interval)) as incoming_stream:
         async for incoming in incoming_stream:
             if socket.limits.clock() - socket.last_sent >= 30000:
-                await websocket.close(code=1000)
+                await websocket.close(code=4004, reason='No data received in 30s')
                 return
             frames = []
+            ping = False
             if incoming is not None:
                 raw = incoming.get('bytes') or (incoming.get('text') or '').encode()
                 if len(raw) > MAX_BODY:
-                    await websocket.close(code=1009)
+                    await websocket.close(
+                        code=1009, reason='Request message exceeds the maximum frame length'
+                    )
                     return
-                if raw == b'ping':
-                    await websocket.send_text('pong')
-                    socket.last_sent = socket.limits.clock()
-                else:
+                ping = raw == b'ping'
+                if not ping:
                     frames = await run_in_threadpool(socket.handle, raw)
             if socket.subs:
                 frames.extend(await run_in_threadpool(socket.updates))
+            elif socket.actor and (incoming is None or ping):
+                await run_in_threadpool(socket.refresh)
             async with asyncio.timeout(5):
+                if ping:
+                    await websocket.send_text('pong')
+                    socket.last_sent = socket.limits.clock()
                 for frame in frames:
                     await websocket.send_json(frame)
                     socket.last_sent = socket.limits.clock()
