@@ -52,11 +52,22 @@ class Principal:
     key: str = ''
 
 
+@dataclass(frozen=True, slots=True)
+class _TerminalKey:
+    session: bytes
+    owner: str
+    trade: bool
+    expires: int
+    secret: str
+    phrase: str
+
+
 class Identity:
     def __init__(self, ex: Exchange):
         self.ex = ex
         self.store = ex.store
         self.db = self.store.db
+        self._temporary: dict[str, _TerminalKey] = {}
         with self.store.lock:
             self.db.executescript(_SCHEMA)
 
@@ -107,7 +118,9 @@ class Identity:
 
     def logout(self, token: str) -> None:
         with self.store.lock:
-            self.db.execute('DELETE FROM sessions WHERE digest=?', (_digest(token),))
+            digest = _digest(token)
+            self.db.execute('DELETE FROM sessions WHERE digest=?', (digest,))
+            self._temporary = {key: k for key, k in self._temporary.items() if k.session != digest}
 
     def enabled(self, user: str, *, value: bool) -> None:
         with self.store.transaction(write=True):
@@ -121,7 +134,34 @@ class Identity:
                     raise ExchangeError('51000', 'Close positions first')
                 self.db.execute('DELETE FROM sessions WHERE owner=?', (user,))
                 self.db.execute('DELETE FROM api_keys WHERE owner=?', (user,))
+                self._temporary = {key: k for key, k in self._temporary.items() if k.owner != user}
             self.store.put(user, Account(user, enabled=value), owner=user)
+
+    def terminal_key(self, token: str, *, trade: bool) -> dict[str, str]:
+        """Keep at most one in-memory credential per session and permission."""
+        digest = _digest(token)
+        with self.store.lock:
+            now = self.store.clock()
+            session = self.db.execute(
+                'SELECT owner,expires FROM sessions WHERE digest=? AND expires>?', (digest, now)
+            ).fetchone()
+            if not session:
+                raise ExchangeError('50111', 'Sign in first')
+            self._temporary = {key: k for key, k in self._temporary.items() if k.expires > now}
+            for key, item in self._temporary.items():
+                if item.session == digest and item.trade == trade:
+                    return {'apiKey': key, 'secretKey': item.secret, 'passphrase': item.phrase}
+            key = secrets.token_hex(16)
+            item = _TerminalKey(
+                digest,
+                session['owner'],
+                trade,
+                session['expires'],
+                secrets.token_urlsafe(32),
+                secrets.token_urlsafe(18),
+            )
+            self._temporary[key] = item
+            return {'apiKey': key, 'secretKey': item.secret, 'passphrase': item.phrase}
 
     def new_key(self, user: str, label: str, *, trade: bool) -> dict[str, str]:
         if not 1 <= len(label.strip()) <= 64:
@@ -164,6 +204,18 @@ class Identity:
 
     def active_key(self, key: str) -> Principal:
         with self.store.lock:
+            if item := self._temporary.get(key):
+                if (
+                    item.expires <= self.store.clock()
+                    or not self.db.execute(
+                        'SELECT 1 FROM sessions WHERE digest=? AND owner=?',
+                        (item.session, item.owner),
+                    ).fetchone()
+                ):
+                    del self._temporary[key]
+                    raise ExchangeError('50119', 'Invalid API key')
+                self.ex.account(item.owner)
+                return Principal(item.owner, trade=item.trade, key=key)
             row = self.db.execute('SELECT owner,trade FROM api_keys WHERE key=?', (key,)).fetchone()
             if not row:
                 raise ExchangeError('50119', 'Invalid API key')
@@ -182,11 +234,12 @@ class Identity:
     ) -> Principal:
         try:
             if ws:
-                if not re.fullmatch('[0-9]{1,12}', timestamp):
+                if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,6})?', timestamp):
                     raise ValueError
-                ts = int(timestamp) * 1000
+                seconds, _, fraction = timestamp.partition('.')
+                ts = int(seconds) * 1000 + int(fraction[:3].ljust(3, '0'))
             else:
-                if not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z', timestamp):
+                if not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z', timestamp):
                     raise ValueError
                 ts = int(datetime.fromisoformat(timestamp).timestamp() * 1000)
         except (ValueError, OverflowError) as exc:
@@ -195,13 +248,17 @@ class Identity:
             raise ExchangeError('50102', 'Timestamp expired')
         with self.store.lock:
             principal = self.active_key(key)
-            row = self.db.execute(
-                'SELECT passphrase,secret FROM api_keys WHERE key=?', (key,)
-            ).fetchone()
-            if not row or not hmac.compare_digest(_digest(phrase), row['passphrase']):
+            if item := self._temporary.get(key):
+                secret, phrase_hash = item.secret, _digest(item.phrase)
+            else:
+                row = self.db.execute(
+                    'SELECT passphrase,secret FROM api_keys WHERE key=?', (key,)
+                ).fetchone()
+                secret, phrase_hash = row['secret'], row['passphrase']
+            if not hmac.compare_digest(_digest(phrase), phrase_hash):
                 raise ExchangeError('50105', 'Invalid passphrase')
             expected = base64.b64encode(
-                hmac.digest(row['secret'].encode(), timestamp.encode() + suffix, 'sha256')
+                hmac.digest(secret.encode(), timestamp.encode() + suffix, 'sha256')
             )
             if not hmac.compare_digest(expected, signature.encode()):
                 raise ExchangeError('50113', 'Invalid signature')
@@ -210,6 +267,14 @@ class Identity:
     def signed_request(
         self, headers: Mapping[str, str], method: str, target: bytes, body: bytes
     ) -> Principal:
+        for name, code in (
+            ('key', '50103'),
+            ('passphrase', '50104'),
+            ('sign', '50106'),
+            ('timestamp', '50107'),
+        ):
+            if not headers.get('ok-access-' + name):
+                raise ExchangeError(code, f'OK-ACCESS-{name.upper()} cannot be empty')
         return self.verify(
             headers.get('ok-access-key', ''),
             headers.get('ok-access-passphrase', ''),

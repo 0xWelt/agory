@@ -10,7 +10,7 @@ import sys
 import time
 from importlib.metadata import version
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 
@@ -54,7 +54,17 @@ try:
         listing = json.loads(get('/api/v5/public/instruments?instType=' + market))
         assert listing['data'][0]['instId'] == symbol
     assert json.loads(get('/api/session'))['setup']
-    assert json.loads(get('/api/v5/account/balance'))['code'] == '50111'
+    try:
+        get('/api/v5/account/balance')
+    except HTTPError as exc:
+        with exc:
+            status = exc.code
+            rejection = json.loads(exc.read())
+    else:
+        raise AssertionError('Unsigned balance request was not rejected with HTTP 401')
+    assert status == 401
+    assert rejection['code'] == '50103'
+    assert rejection['data'] == []
 finally:
     process.terminate()
     process.wait(timeout=10)

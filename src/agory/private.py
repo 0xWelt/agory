@@ -9,8 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from agory.models import ExchangeError
-from agory.sessions import COOKIE, same_origin
-from agory.trading import PRIVATE_GET, PRIVATE_POST, private_data, trade_request
+from agory.trading import ORDER_POST, PRIVATE_GET, PRIVATE_POST, TRADE, private_data, trade_request
 
 
 if TYPE_CHECKING:
@@ -20,6 +19,9 @@ if TYPE_CHECKING:
 
 
 MAX_BODY = 131072
+EXPIRING = {
+    TRADE + action for action in ('order', 'batch-orders', 'amend-order', 'amend-batch-orders')
+}
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -37,17 +39,10 @@ def decode(raw: bytes) -> Any:
 
 
 def caller(request: Request, auth: Identity, body: bytes) -> Principal:
-    same_origin(request)
-    if any(key.startswith('ok-access-') for key in request.headers):
-        target = request.scope['raw_path']
-        query = request.scope['query_string']
-        if query:
-            target += b'?' + query
-        return auth.signed_request(request.headers, request.method, target, body)
-    actor = auth.session(request.cookies.get(COOKIE, ''))
-    if not actor:
-        raise ExchangeError('50111', 'Missing API key or session')
-    return actor
+    target = request.scope['raw_path']
+    if query := request.scope['query_string']:
+        target += b'?' + query
+    return auth.signed_request(request.headers, request.method, target, body)
 
 
 def throttle(service: FastAPI, owner: str, write: bool, now: int) -> None:
@@ -70,7 +65,7 @@ def expiry(deadline: object, now: int) -> None:
         or len(deadline) > 16
     ):
         raise ExchangeError('51000', 'Invalid expTime')
-    if int(deadline) <= now:
+    if int(deadline) < now:
         raise ExchangeError('50037', 'Order expired')
 
 
@@ -86,18 +81,14 @@ def execute_http(request: Request, body: bytes) -> JSONResponse:
         if write:
             if not actor.trade:
                 raise ExchangeError('50120', 'Trading permission required')
-            expiry(request.headers.get('expTime'), now)
+            if path in EXPIRING:
+                expiry(request.headers.get('expTime'), now)
             if request.url.query:
                 raise ExchangeError('51000', 'Use a JSON body for trading instructions')
-            result = trade_request(
-                ex,
-                actor.owner,
-                path,
-                decode(body),
-                command_id=request.headers.get('Idempotency-Key'),
-            )
-            result['inTime'] = str(now * 1000)
-            result['outTime'] = str(auth.store.clock() * 1000)
+            result = trade_request(ex, actor.owner, path, decode(body))
+            if path in ORDER_POST:
+                result['inTime'] = str(now * 1000)
+                result['outTime'] = str(auth.store.clock() * 1000)
         else:
             with auth.store.transaction():
                 if len(request.query_params.multi_items()) != len(request.query_params):

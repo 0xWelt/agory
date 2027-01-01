@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { authHeaders, loginFrame } from './signing';
 
 export type Row = Record<string, string>;
 export type Level = string[];
@@ -44,17 +45,26 @@ export async function request<T>(
   body?: object,
   method = body ? 'POST' : 'GET',
 ): Promise<T> {
+  const wire = path.startsWith('/api/v5/');
+  const secure = /^\/api\/v5\/(account|trade)\//.test(path);
+  const raw = JSON.stringify(body);
+  const headers = new Headers(body ? { 'Content-Type': 'application/json' } : undefined);
+  if (secure) {
+    const auth = await authHeaders(method, path, raw ?? '');
+    for (const [name, value] of Object.entries(auth)) headers.set(name, value);
+  }
   const res = await fetch(path, {
     method,
+    headers,
+    body: raw,
     signal: AbortSignal.timeout(10000),
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: JSON.stringify(body),
+    credentials: wire ? 'omit' : 'same-origin',
+    redirect: 'error',
   });
   const data = await res.json();
   if (
-    path !== '/api/session' &&
-    ((data.code === '50111' && data.msg === 'Missing API key or session') ||
-      (data.code === '50111' && data.msg === 'Sign in first'))
+    (secure && data.code === '50119') ||
+    (!wire && path !== '/api/session' && data.code === '50111')
   )
     location.reload();
   if (!res.ok) throw Error(data.msg || data.detail || res.statusText);
@@ -129,8 +139,11 @@ export function subscribe(
     ws.onopen = () => {
       if (closed) return;
       const args = channels(kind, id, swap);
-      ws.send(JSON.stringify({ op: 'subscribe', args }));
-      refresh();
+      let ready = kind === 'public';
+      function join() {
+        ws.send(JSON.stringify({ op: 'subscribe', args }));
+        refresh();
+      }
       let seen = Date.now();
       heartbeat = window.setInterval(() => {
         if (Date.now() - seen > 45000) ws.close();
@@ -144,8 +157,16 @@ export function subscribe(
         try {
           const event = JSON.parse(data);
           if (event.event === 'error') {
+            if (kind === 'private' && event.code === '60032') location.reload();
             rejected = true;
             status('订阅异常');
+            return;
+          }
+          if (!ready) {
+            if (event.event === 'login' && event.code === '0') {
+              ready = true;
+              join();
+            } else status('认证异常');
             return;
           }
           delay = 1000;
@@ -155,6 +176,18 @@ export function subscribe(
           status('消息异常');
         }
       };
+      if (ready) join();
+      else
+        void loginFrame()
+          .then((frame) => {
+            if (!closed && socket === ws && ws.readyState === 1) ws.send(JSON.stringify(frame));
+          })
+          .catch(() => {
+            if (!closed && socket === ws) {
+              status('认证异常');
+              ws.close();
+            }
+          });
     };
     ws.onclose = () => {
       window.clearInterval(heartbeat);

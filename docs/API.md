@@ -34,7 +34,6 @@ reply = client.request(
         'sz': '10',
         'clOrdId': command,
     },
-    command_id=command,
 )
 if reply['code'] != '0':
     raise RuntimeError(reply)
@@ -74,7 +73,7 @@ Bars are newest first. Empty intervals are omitted. The last field is `"1"` for 
 
 ## Signed REST
 
-The same requests work from a same-origin signed-in browser. A supplied API signature takes precedence over any cookie. Only the authenticated account can read its own orders, fills and balances.
+Private REST requests always require signatures and private WebSockets require an explicit login. The browser cookie authenticates only the local management pages and key issuance. The terminal requests a session-bound key from the existing local key manager, keeps it in memory and signs its own trading requests. Logout, expiry and server restart invalidate this key. Labeled agent keys are independent. Use HTTPS or loopback for browser signing.
 
 | Operation | Local behavior |
 | --- | --- |
@@ -121,7 +120,7 @@ Use `after` for older records and `before` for newer records. Order history uses
 
 Trading errors may arrive with HTTP 200. Inspect `code`, `msg` and each `data[].sCode` and `sMsg`. A batch can return `2` for partial success. Each input commits independently. `1` indicates that all order operations failed. Common codes include `51000` for invalid parameters, `51008` for insufficient funds or unavailable collateral, `51603` for unknown orders, and `50011` for rate limits.
 
-Use a fresh `Idempotency-Key` header per REST instruction. A retry with the same command returns its stored outcome. Reuse with a different command can return `51011`. Retry a batch with identical order and content because its keys are scoped by input index. `clOrdId` is unique only among active orders. Query by `ordId` for unambiguous history. An optional `expTime` sets a millisecond deadline.
+Clients upgrading from 0.2.0 must remove the local `Idempotency-Key` header. Each submission is independent. Choose a fresh `clOrdId` for each order and reconcile lost acknowledgments by instrument and client ID before resubmitting. Reconcile every batch item separately. Client IDs need only be unique among active orders. Use `ordId` for unambiguous history. Only placement and amendment, including their batch forms, support a millisecond `expTime` deadline (REST header or WS message field).
 
 The local budget is 120 private reads and 60 writes per account per two seconds. REST and WebSocket trading share the write budget. A private request body or socket frame is limited to 128 KiB.
 

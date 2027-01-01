@@ -14,8 +14,8 @@ from fastapi.concurrency import run_in_threadpool
 from agory.book import Order
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
-from agory.private import MAX_BODY, decode, expiry, throttle
-from agory.sessions import COOKIE, same_origin
+from agory.private import EXPIRING, MAX_BODY, decode, expiry, throttle
+from agory.sessions import same_origin
 from agory.streams import Frame, MarketCursor, business_channel, market_update
 from agory.swap_account import ACCOUNT, account_data, position_row
 from agory.trading import ORDER_POST, TRADE, _order_details, account_row, fill_row, trade_request
@@ -215,36 +215,47 @@ class Socket:
         self.service: FastAPI = ws.app
         self.auth: Identity = ws.app.state.identity
         self.stream = stream
-        self.token = ws.cookies.get(COOKIE, '') if stream == 'private' else ''
-        self.actor: Principal | None = self.auth.session(self.token)
+        self.actor: Principal | None = None
         self.id = secrets.token_hex(8)
         self.subs: dict[str, Subscription] = {}
 
     def refresh(self) -> None:
         if not self.actor:
             return
-        current = (
+        try:
             self.auth.active_key(self.actor.key)
-            if self.actor.key
-            else self.auth.session(self.token)
-        )
-        if current != self.actor:
-            raise ExchangeError('60011', 'Session expired')
+        except ExchangeError as exc:
+            raise ExchangeError('60032', 'API key does not exist') from exc
 
     def login(self, args: list[dict[str, str]]) -> Frame:
-        if self.stream != 'private' or len(args) != 1 or self.subs:
+        if self.actor:
+            raise ExchangeError('60031', 'Already logged in')
+        if self.stream != 'private' or len(args) != 1:
             raise invalid()
         entry = args[0]
         if not isinstance(entry, dict) or not all(isinstance(v, str) for v in entry.values()):
             raise invalid()
-        self.actor = self.auth.verify(
-            entry.get('apiKey', ''),
-            entry.get('passphrase', ''),
-            entry.get('sign', ''),
-            entry.get('timestamp', ''),
-            b'GET/users/self/verify',
-            ws=True,
-        )
+        for name in ('apiKey', 'passphrase', 'timestamp', 'sign'):
+            if not entry.get(name):
+                raise ExchangeError('60027', f'Parameter {name} cannot be empty')
+        try:
+            self.actor = self.auth.verify(
+                entry['apiKey'],
+                entry['passphrase'],
+                entry['sign'],
+                entry['timestamp'],
+                b'GET/users/self/verify',
+                ws=True,
+            )
+        except ExchangeError as exc:
+            codes = {
+                '50112': '60004',
+                '50102': '60006',
+                '50113': '60007',
+                '50105': '60024',
+                '50119': '60032',
+            }
+            raise ExchangeError(codes.get(exc.code, '60009'), str(exc)) from exc
         return {'event': 'login', 'code': '0', 'msg': '', 'connId': self.id}
 
     def subscribe(self, op: str, args: list[dict[str, str]]) -> list[Frame]:
@@ -287,11 +298,14 @@ class Socket:
             return self.subscribe(op, args)
         if op not in OPS or not message.get('id'):
             raise invalid()
-        if not self.actor or not self.actor.trade:
-            raise ExchangeError('60011', 'Trading permission required')
+        if not self.actor:
+            raise ExchangeError('60011', 'Login required')
+        if not self.actor.trade:
+            raise ExchangeError('50120', 'Trading permission required')
         path = OPS[op]
         now = self.auth.store.clock()
-        expiry(message.get('expTime'), now)
+        if path in EXPIRING:
+            expiry(message.get('expTime'), now)
         throttle(self.service, self.actor.owner, True, now)
         batch = 'batch-' in op
         if not batch and len(args) != 1:

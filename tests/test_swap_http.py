@@ -36,15 +36,13 @@ class Agent:
     def get(self, path: str) -> dict[str, Any]:
         return self.client.get(path, headers=signed(self.key, 'GET', path)).json()
 
-    def post(self, path: str, body: object, token: str = '') -> dict[str, Any]:
+    def post(self, path: str, body: object) -> dict[str, Any]:
         data = json.dumps(body).encode()
         headers = signed(self.key, 'POST', path, data)
-        if token:
-            headers['Idempotency-Key'] = token
         return self.client.post(path, headers=headers, content=data).json()
 
 
-def test_signed_agents_swap_roundtrip_and_idempotency():
+def test_signed_agents_swap_roundtrip_and_reconciliation():
     app = create_app()
     with TestClient(app) as web:
         ex = app.state.exchange
@@ -79,8 +77,8 @@ def test_signed_agents_swap_roundtrip_and_idempotency():
         assert (
             a.get(ACCOUNT + 'max-size?tdMode=isolated&instId=' + SYM)['data'][0]['maxBuy'] == '55'
         )
-        oid = a.post(place, LONG, token='repeat')['data'][0]['ordId']
-        assert a.post(place, LONG, token='repeat')['data'][0]['ordId'] == oid
+        oid = a.post(place, dict(LONG, clOrdId='swap1'))['data'][0]['ordId']
+        assert a.get(TRADE + 'order?instId=' + SYM + '&clOrdId=swap1')['data'][0]['ordId'] == oid
         assert b.post(place, dict(SHORT, sz='1'))['code'] == '0'
         assert a.get(positions)['data'][0]['pos'] == '1'
         assert b.get(positions)['data'][0]['pos'] == '-1'
@@ -105,8 +103,7 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     place = TRADE + 'order'
     adj = ACCOUNT + 'position/margin-balance'
     margin = {'instId': SYM, 'posSide': 'net', 'amt': '10', 'type': 'add'}
-    assert a.post(adj, margin, 'topup')['code'] == '0'
-    assert a.post(adj, margin, 'topup')['code'] == '0'
+    assert a.post(adj, margin)['code'] == '0'
     (pos,) = read.get(positions)['data']
     assert (pos['pos'], pos['avgPx'], pos['margin'], pos['markPx']) == ('1', '100', '30', '100')
     assert pos['liqPx'] == '70.35175879'
@@ -120,9 +117,9 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     assert bills[0]['balChg'] == '0'
     assert b.post(place, dict(LONG, px='105', sz='1', reduceOnly=True))['code'] == '0'
     close = {'instId': SYM, 'mgnMode': 'isolated', 'autoCxl': True}
-    receipt = a.post(TRADE + 'close-position', close, 'close')['data']
+    receipt = a.post(TRADE + 'close-position', close)['data']
     assert receipt[0]['state'] == 'filled'
-    assert a.post(TRADE + 'close-position', close, 'close')['data'] == receipt
+    assert a.post(TRADE + 'close-position', close)['code'] == '51023'
     assert not a.get(positions)['data']
     assert not b.get(positions)['data']
     (past,) = a.get(ACCOUNT + 'positions-history?instType=SWAP')['data']

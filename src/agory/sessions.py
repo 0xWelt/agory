@@ -60,7 +60,9 @@ class ListingStatus(BaseModel):
 
 class Key(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
-    label: str
+    label: str | None = Field(
+        default=None, description='Omit for a temporary key bound to this browser session.'
+    )
     trade: bool = False
 
 
@@ -168,7 +170,9 @@ def list_keys(auth: Auth, actor: User) -> JSONResponse:
 
 
 @router.post('/keys')
-def create_key(auth: Auth, actor: User, body: Key) -> JSONResponse:
+def create_key(request: Request, auth: Auth, actor: User, body: Key) -> JSONResponse:
+    if body.label is None:
+        return success(auth.terminal_key(request.cookies.get(COOKIE, ''), trade=body.trade))
     return success(auth.new_key(actor.owner, body.label, trade=body.trade))
 
 

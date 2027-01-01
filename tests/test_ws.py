@@ -101,7 +101,7 @@ def test_streams_and_ownership() -> None:
             assert again.receive_json()['data'][0]['asks'] == []
 
 
-def test_cookie_account_and_invalid_messages() -> None:
+def test_temporary_signed_account_and_invalid_messages() -> None:
     app = create_app()
     with TestClient(app, client=LOCAL) as web:
         web.post('/api/session', json=ADMIN)
@@ -110,13 +110,15 @@ def test_cookie_account_and_invalid_messages() -> None:
             for message in (None, {'op': 'order', 'args': []}, {'op': 'subscribe', 'args': [BOOK]}):
                 ws.send_json(message)
                 assert ws.receive_json()['event'] == 'error'
+            temp = web.post('/api/keys', json={'trade': False}).json()['data'][0]
+            login(ws, temp, ex.store.clock())
             ws.send_json({'op': 'subscribe', 'args': [{'channel': 'account'}]})
             assert ws.receive_json()['event'] == 'subscribe'
             assert ws.receive_json()['data'][0]['details'] == []
             ex.credit('admin', 'BTC', '2')
             assert ws.receive_json()['data'][0]['details'][0]['availBal'] == '2'
             web.delete('/api/session')
-            assert ws.receive_json()['code'] == '60011'
+            assert ws.receive_json()['code'] == '60032'
         with (
             pytest.raises(WebSocketDisconnect),
             web.websocket_connect(PRIVATE, headers={'Origin': 'https://other.invalid'}),
