@@ -55,7 +55,7 @@ The browser uses the following local routes. These are separate from the [signed
 | Route | Access |
 | --- | --- |
 | `GET POST DELETE /api/session` | Read, start or end a browser session. First-time browser setup is restricted to loopback |
-| `GET POST DELETE /api/keys` | List, create or revoke the signed-in account's keys |
+| `GET POST DELETE /api/keys` | List, create or revoke the signed-in account's keys. A labeled key accepts an optional comma-separated `ip` list |
 | `GET POST /api/admin/accounts` | List accounts and balances or create a local account |
 | `POST /api/admin/credit` | Issue virtual assets. Retry with the same `commandId` |
 | `POST /api/admin/status` | Enable or disable an account |
@@ -66,8 +66,14 @@ The browser uses the following local routes. These are separate from the [signed
 
 `GET /health` checks that the HTTP service responds. For market readiness inspect the order book, the latest trade and the `markPx` and `idxPx` price strings. Empty markets have no synthetic counterparties. Two different accounts need to trade spot to establish the first index.
 
-To serve other machines, expose a single origin with HTTPS and WebSocket upgrades for `/ws/v5/`. Preserve the host, exact path, query and request body. Review [Uvicorn's proxy configuration](https://www.uvicorn.org/deployment/) when selecting trusted forwarders. A signed trading key cannot administer users or markets.
+To serve other machines, expose a single origin with HTTPS and WebSocket upgrades for `/ws/v5/`. Preserve the host, exact path, query and request body. Run `agory init` before exposing the service through a proxy. By default `agory serve`
+uses the direct peer for source checks. If TLS terminates at a reverse proxy, set
+`FORWARDED_ALLOW_IPS` to the actual ingress addresses and ensure those proxies replace
+forwarded headers. Confirm that the application sees the expected HTTPS scheme and source.
+Review [Uvicorn's proxy configuration](https://uvicorn.dev/settings/) when selecting trusted forwarders. A signed trading key cannot administer users or markets.
 
-Use a persistent local filesystem. Back up the database with the [SQLite backup API](https://www.sqlite.org/backup.html) or stop the service before copying the volume. The [WAL](https://www.sqlite.org/wal.html) may contain committed data. Protect database copies as credentials. The journal retains history, so monitor disk usage. To verify a restore, start an isolated process on a different port with a copy and compare order IDs, balances, positions and fills before connecting agents.
+Use a persistent local filesystem. Before upgrading, keep a backup for rollback.
+On first open, older API key tables gain an empty IP restriction column. Older services
+that insert a fixed number of columns need their original database copy. Back up the database with the [SQLite backup API](https://www.sqlite.org/backup.html) or stop the service before copying the volume. The [WAL](https://www.sqlite.org/wal.html) may contain committed data. Protect database copies as credentials. The journal retains history, so monitor disk usage. To verify a restore, start an isolated process on a different port with a copy and compare order IDs, balances, positions and fills before connecting agents.
 
 This is a single-writer simulation. After a restart it recovers committed commands and receipts from the file. Use fresh WebSocket subscriptions and reconcile orders via REST. The [recovery tests](../tests/test_process_recovery.py) cover interruption on the first fill and a missing acknowledgment after commit.

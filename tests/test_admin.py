@@ -36,16 +36,22 @@ def test_cli_init_and_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     with pytest.raises(SystemExit):
         cli.main()
     assert prompt.call_count == 2
+    monkeypatch.delenv('FORWARDED_ALLOW_IPS', raising=False)
     launch = Mock()
     monkeypatch.setattr(cli.uvicorn, 'run', launch)
     monkeypatch.setattr('sys.argv', ['agory', 'serve', '--db', path])
     cli.main()
-    assert launch.call_args.kwargs == {'host': '127.0.0.1', 'port': 8000}
+    assert launch.call_args.kwargs == {'host': '127.0.0.1', 'port': 8000, 'forwarded_allow_ips': ''}
+    monkeypatch.setenv('FORWARDED_ALLOW_IPS', '192.0.2.3')
     monkeypatch.setattr(
         'sys.argv', ['agory', 'serve', '--db', path, '--host', '::1', '--port', '18090']
     )
     cli.main()
-    assert launch.call_args.kwargs == {'host': '::1', 'port': 18090}
+    assert launch.call_args.kwargs == {
+        'host': '::1',
+        'port': 18090,
+        'forwarded_allow_ips': '192.0.2.3',
+    }
     with TestClient(create_app(path), client=('192.0.2.1', 1000)) as web:
         assert web.post(SESSION, json={'user': 'root', 'password': 'local-admin-test'}).json()[
             'admin'

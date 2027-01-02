@@ -32,7 +32,7 @@ def subscribed(ws: Any, count: int = 1) -> dict[str, Any]:
     return ack
 
 
-def login(ws: Any, key: dict[str, str], ts: int) -> None:
+def login(ws: Any, key: dict[str, str], ts: int, *, error: str = '') -> None:
     stamp = str(ts // 1000)
     sign = base64.b64encode(
         hmac.digest(key['secretKey'].encode(), (stamp + 'GET/users/self/verify').encode(), 'sha256')
@@ -50,7 +50,11 @@ def login(ws: Any, key: dict[str, str], ts: int) -> None:
             ],
         }
     )
-    assert ws.receive_json()['event'] == 'login'
+    reply = ws.receive_json()
+    if error:
+        assert (reply['event'], reply['code']) == ('error', error)
+    else:
+        assert reply['event'] == 'login'
 
 
 def test_streams_and_ownership() -> None:

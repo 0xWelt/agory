@@ -86,6 +86,21 @@ Bars are newest first. The current ordinary candle uses the previous close for a
 
 Private REST requests always require signatures and private WebSockets require an explicit login. The browser cookie authenticates only the local management pages and key issuance. The terminal requests a session-bound key from the existing local key manager, keeps it in memory and signs its own trading requests. Logout, expiry and server restart invalidate this key. Labeled agent keys are independent. Use HTTPS or loopback for browser signing.
 
+Labeled keys can be restricted to [up to 20 IPv4/IPv6 addresses or networks](https://www.okx.com/docs-v5/en/#overview-api-key-creation-api-key-security).
+For example, pass `ip='127.0.0.1,::1,192.0.2.0/24'` to `Identity.new_key` or include
+the same comma-separated `ip` string when issuing a labeled key through the local key manager.
+An empty value leaves the key unrestricted, including pre-upgrade keys. These settings
+stay outside the replay journal. Check the requesting key's `ip`, `label` and `perm`
+via [account configuration](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-account-configuration).
+Private REST requests from other sources receive HTTP 401 and code `50110`.
+The simulator rejects restricted WebSocket logins with the generic login error `60009`.
+A more specific live WebSocket mapping is unverified.
+
+`agory serve` now uses the direct peer by default. For a reverse proxy, initialize
+the administrator before exposing the service and set [FORWARDED_ALLOW_IPS](https://uvicorn.dev/settings/)
+to the trusted proxy addresses. Configure the proxy to overwrite incoming forwarded headers.
+Verify the source address and HTTPS handling when upgrading a proxied deployment.
+
 | Operation | Local behavior |
 | --- | --- |
 | `GET /api/v5/asset/balances` | Positive funding balances, optionally filtered by up to 20 comma-separated currencies |
@@ -114,7 +129,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `GET /api/v5/trade/fills` | Executions from the last 3 days, with maker/taker flag, fee and PnL |
 | `GET /api/v5/trade/account-rate-limit` | Current two-second new/amend order cap. Lv1 accounts have empty fill ratios and no projected limit. One query per second per user |
 | `GET /api/v5/trade/fills-history` | Executions from the last 3 months. Requires `instType` |
-| `GET /api/v5/account/config` | Account ID, position mode and `acctStpMode` |
+| `GET /api/v5/account/config` | Account ID, position mode, `acctStpMode` and requesting key `label`, `ip` and `perm` |
 | `GET /api/v5/account/instruments` | Local listings with permitted spot quote currencies |
 | `GET /api/v5/account/set-account-switch-precheck` | Check `acctLv` and inspect `sCode`, unmatched orders, strategies or positions, and available equity |
 | `POST /api/v5/account/set-fee-type` | In Spot mode choose fees in the received currency (`0`) or quote currency (`1`). Check `feeType` in `account/config` |
@@ -155,7 +170,7 @@ The engine settles both legs together. Frozen trading assets and collateral requ
 open positions cannot be moved. No external payments, borrowing or risk overrides are enabled.
 
 Only same-owner transfers (`type=0`) are supported here. Use a local trade key to move funds
-and a read or trade key for queries. This follows the [key permission overview](https://www.okx.com/docs-v5/en/#overview-api-key-permissions).
+and a read or trade key for queries. This follows the [key permission overview](https://www.okx.com/docs-v5/en/#overview-api-key-creation-api-key-permissions).
 The transfer endpoint separately mentions transfer privileges. Exact live entitlement mapping is unverified.
 If the response is lost, [query the state](https://www.okx.com/docs-v5/en/#funding-account-rest-api-get-funds-transfer-state)
 with the original `clientId` before submitting again. Supply 1–32 alphanumeric characters.

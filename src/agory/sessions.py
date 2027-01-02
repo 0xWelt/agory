@@ -64,6 +64,7 @@ class Key(BaseModel):
         default=None, description='Omit for a temporary key bound to this browser session.'
     )
     trade: bool = False
+    ip: str = ''
 
 
 def same_origin(connection: HTTPConnection) -> None:
@@ -172,8 +173,10 @@ def list_keys(auth: Auth, actor: User) -> JSONResponse:
 @router.post('/keys')
 def create_key(request: Request, auth: Auth, actor: User, body: Key) -> JSONResponse:
     if body.label is None:
+        if body.ip:
+            raise ExchangeError('51000', 'Only labeled keys can bind IP addresses')
         return success(auth.terminal_key(request.cookies.get(COOKIE, ''), trade=body.trade))
-    return success(auth.new_key(actor.owner, body.label, trade=body.trade))
+    return success(auth.new_key(actor.owner, body.label, trade=body.trade, ip=body.ip))
 
 
 @router.delete('/keys')

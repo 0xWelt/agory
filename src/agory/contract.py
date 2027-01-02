@@ -650,7 +650,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'premium-history': 'instId premium ts',
         'max-size': 'instId maxBuy maxSell ccy',
         'max-avail-size': 'instId availBuy availSell',
-        'config': 'uid mainUid acctLv posMode acctStpMode level feeType liquidationGear',
+        'config': 'uid mainUid acctLv posMode acctStpMode level feeType liquidationGear ip perm label',
         'set-fee-type': 'feeType',
         'margin-balance': 'instId posSide amt type leverage ccy',
         'close-position': 'instId posSide clOrdId tag',

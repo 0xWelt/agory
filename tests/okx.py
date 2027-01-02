@@ -30,7 +30,7 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R01': 'ts balData posData',
         'R02 W20': 'uTime details',
         'R03 R04': 'billId ccy type subType balChg ts',
-        'R05': 'uid posMode acctStpMode feeType liquidationGear',
+        'R05': 'uid posMode acctStpMode feeType liquidationGear ip perm label',
         'R06 R28 W08': 'instId instIdCode instType tickSz lotSz minSz state',
         'R07 R41': 'instId lever mgnMode',
         'R08': 'instId availBuy availSell',
