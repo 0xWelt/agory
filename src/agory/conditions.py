@@ -53,7 +53,7 @@ class Trigger:
     mode: str = 'cash'
     pos_side: str = ''
     feed: str = 'last'
-    leverage: int = 0
+    leverage: int | str = 0
     kind: str = 'trigger'
     stops: tuple[Stop, ...] = ()
     actual_side: str = ''

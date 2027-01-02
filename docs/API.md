@@ -123,7 +123,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `GET /api/v5/account/leverage-info` | Leverage by instrument and margin mode |
 | `GET /api/v5/account/adjust-leverage-info` | Estimate SWAP margin, transferable collateral, liquidation price, pending orders and additional contract capacity for `lever` |
 | `POST /api/v5/account/set-position-mode` | `net_mode` or `long_short_mode` when the account has no orders or positions |
-| `POST /api/v5/account/set-leverage` | Integer `lever` from 1 to 100. Cancel affected orders before changing it |
+| `POST /api/v5/account/set-leverage` | Decimal `lever` from 0.01 to 100, up to eight decimal places locally. Cancel affected orders before changing it |
 | `POST /api/v5/account/position/margin-balance` | `add` or `reduce` isolated collateral with a positive `amt` |
 
 Prices and fees come from the simulator. Spot size estimates use the last trade when `px` is absent. Before the first trade supply an explicit price for a single instrument. Swap estimates use the internal mark in place of live price limits. The first ordinary spot fee schedules use groups 12–14, zero-fee spot uses 11, and ordinary swaps use 4–5. These are local assignments within the [instrument group definitions](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments). Additional schedules have no group and can be queried by pair or family. Agory does not estimate USD account equity or simulate VIP tiers.

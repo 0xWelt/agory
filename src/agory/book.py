@@ -53,7 +53,7 @@ class Order:
     reduce_only: bool = False
     pnl: int = 0
     liquidation: bool = False
-    leverage: int = 0
+    leverage: int | str = 0
     algo_id: str = ''
     algo_client: str = ''
     source: str = ''
