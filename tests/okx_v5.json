@@ -608,6 +608,12 @@
       "reference": "order-book-trading-algo-trading-ws-advance-algo-orders-channel",
       "params": "!channel !instType instId algoId",
       "data": "instType instId ccy ordId algoId clOrdId sz side posSide tdMode tgtCcy lever state tpTriggerPx tpOrdPx slTriggerPx slOrdPx triggerPx ordPx actualSz actualPx notionalUsd tag actualSide triggerTime cTime pxVar pxSpread szLimit pxLimit timeInterval count callbackRatio callbackSpread activePx moveTriggerPx failCode algoClOrdId reduceOnly pTime isTradeBorrowMode:boolean tradeQuoteCcy"
+    },
+    "/ws/v5/private channel liquidation-warning": {
+      "id": "W29",
+      "reference": "trading-account-websocket-position-risk-warning",
+      "params": "!channel !instType instFamily instId",
+      "data": "instType mgnMode posId posSide pos posCcy instId lever markPx mgnRatio ccy cTime uTime pTime"
     }
   }
 }

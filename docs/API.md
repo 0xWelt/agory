@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 66 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 66 REST operations, 22 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -246,7 +246,7 @@ For each [private channel](https://www.okx.com/docs-v5/en/#overview-websocket-co
 | --- | --- |
 | `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
 | `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all`. After login, `orders-algo` and `algo-advance` |
-| `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `orders`, and the single and batch order placement, amendment and cancellation operations |
+| `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `liquidation-warning`, `orders`, and the single and batch order placement, amendment and cancellation operations |
 
 ```json
 {"op":"subscribe","args":[{"channel":"books","instId":"BTC-USDT-SWAP"},{"channel":"index-tickers","instId":"BTC-USDT"},{"channel":"mark-price","instId":"BTC-USDT-SWAP"}]}
@@ -267,6 +267,8 @@ Use `instType` instead of `instId` for `instruments` and `liquidation-orders`. P
 To disable periodic updates, send `"extraParams":"{\"updateInterval\":\"0\"}"` inside the subscription argument. Positions also accept 2000, 3000 and 4000 milliseconds. Agory uses five seconds for the default positions interval and for regular account snapshots. The latter is a local timing choice.
 
 The [`balance_and_position` channel](https://www.okx.com/docs-v5/en/#trading-account-websocket-balance-and-position-channel) starts with nonzero cash and open positions. Subsequent events reflect committed transfers, executions, liquidations, funding, margin adjustments or leverage changes. Cash entries contain only `ccy`, `cashBal` and `uTime`. Order holds and changes in unrealized PnL alone do not create cash events. Use `account` and `positions` for risk and available collateral.
+
+The [position risk warning](https://www.okx.com/docs-v5/en/#trading-account-websocket-position-risk-warning) channel uses the [default liquidation gear](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-account-configuration) (`liquidationGear=-1`). A subscription checks current positions, then reports those at or below a 300% margin ratio at most once per open position per hour. Use `instType=SWAP` or `ANY`, optionally filtered by `instFamily` or `instId`. Isolated legs use their own margin. Cross positions use the shared ratio before applying filters. A missing mark suppresses the affected valuation. Local throttling resets on resubscription. A fast liquidation can precede the alert.
 
 The private [`fills` channel](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-fills-channel) requires VIP4 or higher. Agory simulates Lv1 accounts. A subscription to `fills` receives error `64003`. Use `orders` and reconcile its execution IDs with REST `GET /api/v5/trade/fills`. Both `orders` and `positions` require `instType`. Subscribe to `orders` before trading. No initial order history is pushed.
 
