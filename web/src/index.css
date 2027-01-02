@@ -452,6 +452,91 @@ td input {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+.market-stats {
+  padding-block: 14px;
+  min-width: 0;
+}
+.stat-controls,
+.stat-total,
+.stat-legend,
+.stat-legend > div {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.stat-controls {
+  margin: 0 0 10px;
+}
+.stat-controls select {
+  margin: 0;
+  padding: 7px 9px;
+  max-width: 100%;
+}
+.stat-controls .tools {
+  margin: 0;
+  gap: 2px;
+}
+.stat-controls .tools button.on {
+  background: #343b46;
+  color: var(--ink);
+}
+.stat-switch {
+  margin-left: auto;
+}
+.stat-total,
+.stat-legend {
+  font-size: 12px;
+  color: var(--sub);
+  gap: 8px 18px;
+  overflow-wrap: anywhere;
+}
+.stat-total {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.stat-total b {
+  color: var(--ink);
+  font-size: 14px;
+}
+.stat-legend {
+  margin-top: 10px;
+}
+.stat-legend strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.desk .stat-legend button {
+  font-size: 19px;
+  line-height: 18px;
+}
+.stats-empty,
+.stat-table {
+  height: 345px;
+  margin: 8px 0;
+  overflow: auto;
+}
+.stat-table thead {
+  position: sticky;
+  top: 0;
+  background: var(--p);
+}
+.chart.stat-plot {
+  height: 308px;
+  touch-action: pan-y;
+}
+@media (max-width: 600px) {
+  .stat-controls {
+    gap: 6px;
+  }
+  .stat-controls .stat-switch {
+    margin-left: 0;
+  }
+  .stat-legend strong,
+  .stat-total b {
+    font-size: 13px;
+  }
+}
 .wallet-value {
   display: flex;
   align-items: center;

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { cumulative, clock, number, periods, useSnapshot, type Level } from './market';
+import { Statistics } from './Statistics';
+import { cumulative, clock, number, periods, useSnapshot, type Level, type Epoch } from './market';
 
 type Book = { asks: Level[]; bids: Level[] };
-export function Chart({ id, epoch, book }: { id: string; epoch: number; book: Book }) {
-  const [depth, view] = useState(false),
+export function Chart({ id, epoch, book }: { id: string; epoch: Epoch; book: Book }) {
+  const [mode, view] = useState(0),
     [bar, period] = useState('1m'),
     [cursor, hover] = useState<number>(),
     [count, zoom] = useState(60);
-  const ref = useRef<HTMLDivElement>(null);
+  const depth = mode === 1;
+  const ref = useRef<HTMLElement>(null);
   const [width, resize] = useState(600);
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => resize(entry.contentRect.width));
@@ -15,10 +17,10 @@ export function Chart({ id, epoch, book }: { id: string; epoch: number; book: Bo
     return () => observer.disconnect();
   }, []);
   const { data, error } = useSnapshot<Level>(
-    id && !depth
+    id && mode === 0
       ? 'market/candles?instId=' + encodeURIComponent(id) + '&bar=' + bar + '&limit=100'
       : '',
-    epoch,
+    epoch('trades'),
   );
   const rows = (data || []).toSorted((a, b) => +a[0] - +b[0]).slice(-count);
   const curves = [cumulative(book.bids), cumulative(book.asks)];
@@ -44,16 +46,34 @@ export function Chart({ id, epoch, book }: { id: string; epoch: number; book: Bo
     (a, b) => Math.abs(dx(+a.px) - (cursor ?? w / 2)) - Math.abs(dx(+b.px) - (cursor ?? w / 2)),
   )[0];
   const tone = (r: Level) => (+r[4] >= +r[1] ? 'var(--up)' : 'var(--down)');
+  const tabs = (
+    <nav aria-label="图表类型">
+      {['K 线', '深度图', '交易数据'].map((name, i) => (
+        <button
+          key={name}
+          aria-pressed={mode === i}
+          className={mode === i ? 'pick' : ''}
+          onClick={() => {
+            hover(undefined);
+            view(i);
+          }}
+        >
+          {name}
+        </button>
+      ))}
+    </nav>
+  );
+  if (mode === 2)
+    return (
+      <section className="box chartbox" ref={ref}>
+        {tabs}
+        <Statistics key={id} id={id} width={width} epoch={epoch('trades', 'open-interest')} />
+      </section>
+    );
   return (
-    <section className="box chartbox">
+    <section className="box chartbox" ref={ref}>
       <div className="row">
-        <nav>
-          {['K 线', '深度图'].map((name, i) => (
-            <button key={name} className={depth === !!i ? 'pick' : ''} onClick={() => view(!!i)}>
-              {name}
-            </button>
-          ))}
-        </nav>
+        {tabs}
         {!depth && (
           <div className="tools">
             {[1, -1].map((sign) => (
@@ -97,7 +117,7 @@ export function Chart({ id, epoch, book }: { id: string; epoch: number; book: Bo
               </>
             )}
       </div>
-      <div className="chart" ref={ref}>
+      <div className="chart">
         {!values.length ? (
           <div className="placeholder">
             {error || (depth ? '暂无盘口深度' : '暂无 K 线，等待成交')}
