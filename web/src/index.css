@@ -452,6 +452,62 @@ td input {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+.wallet-value {
+  display: flex;
+  align-items: center;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+  margin: 12px 0 8px;
+  padding: 12px 14px;
+  background: #1b1e24;
+  border-radius: 8px;
+}
+.wallet-value dl {
+  margin: 0;
+  flex: 1 1 470px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 12px;
+}
+.wallet-value dt {
+  font-size: 12px;
+  color: var(--sub);
+}
+.wallet-value dd {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.wallet-value [role='group'],
+.pnl-basis {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--p);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.desk .wallet-value button,
+.desk .pnl-basis button {
+  padding: 4px 8px;
+  border: 0;
+  font-size: 12px;
+  color: var(--sub);
+  border-radius: 5px;
+}
+.desk .wallet-value button[aria-pressed='true'],
+.desk .pnl-basis button[aria-pressed='true'] {
+  background: #343a43;
+  color: var(--ink);
+}
+.positions .pnl-basis {
+  margin-left: auto;
+}
+.position-return {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+}
 .funding-panel {
   display: grid;
   grid-template-columns: minmax(260px, 308px) minmax(0, 1fr);

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 import { Terminal } from './App';
-import { Positions } from './Swap';
+import { PositionReturn, Positions } from './Swap';
 import { channels } from './market';
 import { aligned, direction, size, swapOrder, tradeFee, closable, pendingOrders } from './orders';
 import { openPositions, usable } from './useSwap';
@@ -19,6 +19,11 @@ test('swap cold start offers spot discovery, risk controls and no invented quote
     '数量 张',
     '可用保证金',
     '当前持仓',
+    '按标记价',
+    '按最新价',
+    '最新成交价',
+    '保本价',
+    '名义价值 (USD)',
     '历史持仓',
     '新杠杆倍数',
     '只减仓',
@@ -30,6 +35,33 @@ test('swap cold start offers spot discovery, risk controls and no invented quote
     expect(html).toContain(title);
   expect(html).not.toMatch(/NaN|Infinity|undefined|<rect/);
   expect(html).toMatch(/<button class="submit buyAct" disabled/);
+});
+test('position return keeps mark and last trade prices independent', () => {
+  const view = (last: boolean, extra = {}) =>
+    render(
+      <table>
+        <tbody>
+          <tr>
+            <PositionReturn
+              last={last}
+              row={{
+                upl: '-2.01000001',
+                uplRatio: '-0.000002',
+                uplLastPx: '0',
+                uplRatioLastPx: '0',
+                ...extra,
+              }}
+            />
+          </tr>
+        </tbody>
+      </table>,
+    );
+  expect(view(false)).toContain('class="neg">-2.01000001');
+  expect(view(false)).toContain('-0.0002%');
+  expect(view(true)).toContain('>0<span');
+  expect(view(true)).toContain('>0%');
+  expect(view(true, { uplLastPx: '', uplRatioLastPx: '' }).match(/—/g)).toHaveLength(2);
+  expect(view(false, { uplLastPx: '3' })).not.toContain('>3<');
 });
 test('index and mark require positive non-stale prices', () => {
   expect(usable(undefined, 'idxPx')).toBe(false);

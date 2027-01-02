@@ -66,6 +66,24 @@ test('full reconciliation survives a queued account update and reaches every rea
   batch.stop();
 });
 
+test('switching units or reopening a wallet shares the one-second valuation budget', async () => {
+  const read = vi.fn().mockResolvedValue([{ totalBal: '2' }]);
+  const publish = vi.fn();
+  const usdt = snapshotReader('asset/asset-valuation?ccy=USDT', read, publish);
+  usdt.refresh();
+  usdt.stop();
+  const btc = snapshotReader('asset/asset-valuation?ccy=BTC', read, publish);
+  for (let i = 0; i < 10; i++) btc.refresh();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(publish).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith('asset/asset-valuation?ccy=BTC');
+  expect(publish).toHaveBeenCalledTimes(1);
+  btc.stop();
+});
+
 test('a throttled fee snapshot recovers even without another stream message', async () => {
   const path = 'account/trade-fee?instType=SWAP';
   const rows = [{ groupId: '4' }];

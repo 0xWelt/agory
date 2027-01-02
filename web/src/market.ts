@@ -128,6 +128,10 @@ export async function api<T = Row>(path: string, body?: object) {
 export const periods = ['1m', '5m', '15m', '1H', '4H', '1D'];
 type Snapshot<T> = { path: string; data?: T[]; error?: string };
 
+// Both units share one account-level request budget. Keep only the
+// earliest next read time across tab and unit changes, never account data.
+let valuationNext = 0;
+
 // Only background reads use this queue. A write or an explicit order
 // reconciliation always goes directly through api() exactly once.
 export function snapshotReader<T>(
@@ -136,8 +140,9 @@ export function snapshotReader<T>(
   publish: (value: Snapshot<T>) => void,
 ) {
   const operation = path.split('?')[0];
+  const valuation = operation === 'asset/asset-valuation';
   const gap =
-    operation === 'asset/bills-history'
+    valuation || operation === 'asset/bills-history'
       ? 1100
       : [
             'account/config',
@@ -161,7 +166,7 @@ export function snapshotReader<T>(
       queued = true;
       return;
     }
-    const delay = next - performance.now();
+    const delay = (valuation ? Math.max(valuationNext, next) : next) - performance.now();
     if (delay > 0) {
       timer = window.setTimeout(() => {
         timer = undefined;
@@ -174,6 +179,7 @@ export function snapshotReader<T>(
   async function load() {
     running = true;
     next = performance.now() + gap;
+    if (valuation) valuationNext = next;
     try {
       const data = await fetchRows(path);
       backoff = 2100;
