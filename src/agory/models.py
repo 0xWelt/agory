@@ -191,6 +191,13 @@ class HedgeOffset(Execution):
 
 
 @dataclass(frozen=True, slots=True)
+class MoveContext:
+    mode: str
+    pos_side: str
+    subtype: str
+
+
+@dataclass(frozen=True, slots=True)
 class Fill:
     id: str
     trade_id: str
@@ -206,6 +213,7 @@ class Fill:
     fee_ccy: str
     pnl: int = 0
     rpi: bool = False
+    move: MoveContext | None = None
 
     @property
     def execution_type(self) -> str:

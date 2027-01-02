@@ -444,10 +444,11 @@ class Journal:
         """Find the last fill for one position, including pre-upgrade journals."""
         sql = """SELECT json_extract(f.payload, '$.trade_id')
             FROM latest l JOIN events f ON f.seq=l.seq
-            JOIN latest o ON o.kind='Order' AND o.key=json_extract(f.payload, '$.order_id')
-            JOIN events e ON e.seq=o.seq
+            LEFT JOIN latest o ON o.kind='Order' AND o.key=json_extract(f.payload, '$.order_id')
+            LEFT JOIN events e ON e.seq=o.seq
             WHERE l.kind='Fill' AND l.owner<>'' AND l.owner=? AND l.symbol=? AND l.seq<=?
-            AND json_extract(e.payload, '$.mode')=? AND json_extract(e.payload, '$.pos_side')=?
+            AND coalesce(json_extract(e.payload,'$.mode'),json_extract(f.payload,'$.move.mode'))=?
+            AND coalesce(json_extract(e.payload,'$.pos_side'),json_extract(f.payload,'$.move.pos_side'))=?
             ORDER BY l.seq DESC LIMIT 1"""
         with self.lock:
             row = self.db.execute(sql, (owner, symbol, through, mode, side)).fetchone()
