@@ -1,4 +1,5 @@
 import { aligned, direction, positive } from './orders';
+import { chaseChanges, chaseDraft, chaseParams } from './chase';
 import type { Row } from './market';
 
 export const kinds = {
@@ -6,6 +7,7 @@ export const kinds = {
   conditional: '止盈止损',
   oco: 'OCO',
   move_order_stop: '移动止损',
+  chase: '追逐限价',
 };
 export type Kind = keyof typeof kinds;
 export const feeds = { last: '最新价', mark: '标记价', index: '指数价' };
@@ -18,6 +20,7 @@ export const draft = () => ({
   full: false,
   mode: 'isolated',
   advanced: '',
+  ...chaseDraft(),
   qty: '',
   stop: 'sl',
   entry: leg(),
@@ -40,7 +43,7 @@ export function changeKind(d: Draft): Draft {
   return { ...draft(), mode: d.mode, buy: d.buy, closing: d.closing };
 }
 export function quoteSize(d: Draft, kind: Kind, swap: boolean) {
-  if (swap || !d.buy) return false;
+  if (swap || !d.buy || kind === 'chase') return false;
   if (kind === 'move_order_stop') return true;
   if (kind === 'trigger') return d.entry.market;
   if (kind === 'oco') return d.tp.market && d.sl.market;
@@ -55,12 +58,15 @@ export function percentRatio(value: string) {
   return normalized.length <= 8 ? '0.' + normalized : '';
 }
 
-type Request = Record<string, string | boolean>;
+type Request = Record<string, string | boolean | Row[]>;
 export function strategy(kind: Kind, d: Draft, c: Context): { error?: string; order?: Request } {
   const m = c.instrument,
     swap = m.instId.endsWith('-SWAP');
   const hedge = c.mode === 'long_short_mode';
   const { side, posSide, reduceOnly } = direction(hedge, d.buy, d.closing);
+  const chasing =
+    kind === 'chase' || (kind === 'trigger' && !d.entry.market && d.advanced === 'chase');
+  if (chasing && !swap) return { error: '追逐限价仅支持永续' };
   if (swap && !c.mode) return { error: '正在读取持仓模式' };
   if (swap && kind === 'trigger' && !hedge)
     return { error: '计划委托需要双向持仓，请在普通委托中切换' };
@@ -97,6 +103,13 @@ export function strategy(kind: Kind, d: Draft, c: Context): { error?: string; or
       };
     order.sz = d.qty;
   }
+  if (chasing) {
+    const params = chaseParams(d);
+    if (!params) return { error: '请检查追价间距和最大追价' };
+    if (kind === 'chase') return { order: { ...order, ...params } };
+    order.advChaseParams = [params];
+    order.advanceOrdType = 'chase';
+  }
   if (kind === 'move_order_stop') {
     if (!positive(c.last)) return { error: '等待最新成交价' };
     if (d.activation) {
@@ -127,11 +140,11 @@ export function strategy(kind: Kind, d: Draft, c: Context): { error?: string; or
     if (!current || !positive(current)) return { error: '等待' + feeds[source] };
     if (!aligned(spec.trigger, m.tickSz)) return { error: '请输入有效的' + name + '价' };
     const market = spec.market || closeAll;
-    if (!market && !aligned(spec.px, m.tickSz)) return { error: '请输入有效的委托价' };
+    if (!market && !chasing && !aligned(spec.px, m.tickSz)) return { error: '请输入有效的委托价' };
     const trigger = k === 'entry' ? 'triggerPx' : k + 'TriggerPx';
     order[trigger] = spec.trigger;
     order[trigger + 'Type'] = source;
-    order[k === 'entry' ? 'orderPx' : k + 'OrdPx'] = market ? '-1' : spec.px;
+    if (!chasing) order[k === 'entry' ? 'orderPx' : k + 'OrdPx'] = market ? '-1' : spec.px;
     if (k === 'entry') {
       if (+spec.trigger === +current) return { error: '触发价需区别于参考价' };
       if (!market && d.advanced) order.advanceOrdType = d.advanced;
@@ -160,7 +173,7 @@ export function sizeUnit(row: Row) {
 
 export function amendments(row: Row, values: Row, market: Row): Request | undefined {
   const body: Request = { instId: row.instId, algoId: row.algoId };
-  if (row.ordType === 'move_order_stop') return;
+  if (['move_order_stop', 'chase'].includes(row.ordType)) return;
   if (!row.closeFraction && values.sz !== row.sz) {
     const quote = quoteOrder(row);
     if (
@@ -169,7 +182,14 @@ export function amendments(row: Row, values: Row, market: Row): Request | undefi
       return;
     body.newSz = values.sz;
   }
-  if (row.ordType === 'trigger') {
+  if (row.ordType === 'trigger' && row.advanceOrdType === 'chase') {
+    const nested = chaseChanges(row, values);
+    if (!nested || !aligned(values.triggerPx, market.tickSz)) return;
+    if (Object.keys(nested).length) body.advChaseParams = [nested];
+    else if (!body.newSz && row.triggerPx === values.triggerPx) return;
+    body.newTriggerPx = values.triggerPx;
+    body.newTriggerPxType = row.triggerPxType;
+  } else if (row.ordType === 'trigger') {
     if (
       !aligned(values.triggerPx, market.tickSz) ||
       (row.ordPx !== '-1' && !aligned(values.ordPx, market.tickSz))

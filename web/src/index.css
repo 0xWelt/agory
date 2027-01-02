@@ -904,6 +904,16 @@ td input {
 .strategy .leg {
   margin: 12px 0;
 }
+.strategy .chase-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.strategy .chase-row label.field {
+  margin: 5px 0;
+  min-width: 0;
+}
 .strategy .leg strong {
   font-weight: 600;
 }
