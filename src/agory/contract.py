@@ -105,6 +105,11 @@ _ENUMS = {
 _SETTINGS = {
     **algo.BODIES,
     **subkeys.BODIES,
+    subaccounts.PERMISSION: ('subAcct canTransOut', 'subAcct'),
+    funding.SIBLINGS: (
+        'ccy amt from to fromSubAccount toSubAccount loanTrans omitPosRisk',
+        'ccy amt from to fromSubAccount toSubAccount',
+    ),
     subaccounts.CREATE: ('subAcct type label', 'subAcct type'),
     funding.TRANSFER: (
         'type ccy amt from to subAcct loanTrans omitPosRisk clientId',
@@ -119,6 +124,15 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'set-transfer-out': {'subAcct': 'alpha01', 'canTransOut': True},
+    'subaccount/transfer': {
+        'fromSubAccount': 'alpha01',
+        'toSubAccount': 'beta001',
+        'ccy': 'USDT',
+        'amt': '1',
+        'from': '18',
+        'to': '18',
+    },
     'apikey': {
         'subAcct': 'alpha01',
         'label': 'example1',
@@ -260,28 +274,7 @@ def _instructions(path: str) -> Schema:
                 rules.append(_choices('newPx', 'newSz', 'attachAlgoOrds'))
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
-    if path in subkeys.WRITE:
-        _key_fields(item['properties'])
-    if path == subaccounts.CREATE:
-        props = item['properties']
-        props['subAcct']['pattern'] = '^' + subaccounts.NAME.pattern + '$'
-        props['type'] = {'type': 'string', 'const': '1'}
-        props['label'].update(minLength=6, maxLength=32)
-    if path == funding.TRANSFER:
-        props = item['properties']
-        props['amt']['description'] = 'Positive amount in units of ccy.'
-        props['type'] = {'type': 'string', 'enum': list(funding.KINDS), 'default': '0'}
-        item['allOf'] = [
-            {
-                'if': {'required': ['type'], 'properties': {'type': {'enum': ['1', '2']}}},
-                'then': {'required': ['subAcct']},
-                'else': {'not': {'required': ['subAcct']}},
-            }
-        ]
-        props['from']['enum'] = props['to']['enum'] = ['6', '18']
-        props['loanTrans'] = {'type': 'boolean', 'const': False}
-        props['omitPosRisk'] = {'type': 'string', 'const': 'false'}
-        props['clientId']['pattern'] = '^' + funding.CLIENT.pattern + '$'
+    _account_fields(item, path)
     if path == caa.PATH:
         item['properties']['timeOut']['pattern'] = f'^({caa.TIMEOUT.pattern})$'
         item['properties']['tag']['pattern'] = f'^{caa.TAG.pattern}$'
@@ -303,7 +296,7 @@ def _instructions(path: str) -> Schema:
     if path in algo.WRITE:
         _strategy(item, path)
     batch = 'batch-' in name or path == algo.CANCEL
-    example = _EXAMPLES[action]
+    example = _EXAMPLES['subaccount/transfer' if path == funding.SIBLINGS else action]
     schema = (
         {
             'type': 'array',
@@ -320,6 +313,33 @@ def _instructions(path: str) -> Schema:
             'application/json': {'schema': schema, 'example': [example] if batch else example}
         },
     }
+
+
+def _account_fields(item: Schema, path: str) -> None:
+    props = item['properties']
+    if path in subkeys.WRITE:
+        _key_fields(props)
+    if path == subaccounts.CREATE:
+        props['subAcct']['pattern'] = '^' + subaccounts.NAME.pattern + '$'
+        props['type'] = {'type': 'string', 'const': '1'}
+        props['label'].update(minLength=6, maxLength=32)
+    if path == subaccounts.PERMISSION:
+        props['canTransOut'] = {'type': 'boolean', 'default': True}
+    if path in (funding.TRANSFER, funding.SIBLINGS):
+        props['amt']['description'] = 'Positive amount in units of ccy.'
+        props['from']['enum'] = props['to']['enum'] = ['6', '18']
+        props['loanTrans'] = {'type': 'boolean', 'const': False}
+        props['omitPosRisk'] = {'type': 'string', 'const': 'false'}
+    if path == funding.TRANSFER:
+        props['type'] = {'type': 'string', 'enum': list(funding.KINDS), 'default': '0'}
+        item['allOf'] = [
+            {
+                'if': {'required': ['type'], 'properties': {'type': {'enum': ['1', '2', '4']}}},
+                'then': {'required': ['subAcct']},
+                'else': {'not': {'required': ['subAcct']}},
+            }
+        ]
+        props['clientId']['pattern'] = '^' + funding.CLIENT.pattern + '$'
 
 
 def _key_fields(props: Schema) -> None:
@@ -698,7 +718,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
         else 'label apiKey perm ip ts',
         'modify-apikey': 'subAcct apiKey label perm ip ts',
         'delete-apikey': 'subAcct',
-        'transfer': 'transId clientId ccy from amt to',
+        'transfer': 'transId' if path == funding.SIBLINGS else 'transId clientId ccy from amt to',
+        'set-transfer-out': 'subAcct',
         'transfer-state': 'transId clientId ccy amt type from to subAcct instId toInstId state',
         'cancel-all-after': 'triggerTime tag ts',
         'set-account-level': 'acctLv',
@@ -727,6 +748,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
         row['properties']['existOrd'] = {'type': 'boolean'}
     if name == 'price-limit':
         row['properties']['enabled'] = {'type': 'boolean'}
+    if path == subaccounts.PERMISSION:
+        row['properties']['canTransOut'] = {'type': 'boolean'}
     if name == 'config':
         row['properties']['autoLoan'] = {'type': 'boolean'}
     return row

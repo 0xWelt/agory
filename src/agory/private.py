@@ -127,9 +127,13 @@ def _write(
         if path in subkeys.WRITE:
             item = subkeys.execute(auth, actor, path, payload)
             return {'code': '0', 'msg': '', 'data': [item]}, None
-        if path == subaccounts.CREATE:
-            data = subaccounts.create(auth.ex, actor, payload)
-            return {'code': '0', 'msg': '', 'data': [data]}, None
+        if path in subaccounts.WRITE:
+            rows = (
+                [subaccounts.create(auth.ex, actor, payload)]
+                if path == subaccounts.CREATE
+                else subaccounts.permission(auth.ex, actor.owner, payload)
+            )
+            return {'code': '0', 'msg': '', 'data': rows}, None
         admission = None
         if path in ORDER_POST:
             deadline = request.headers.get('expTime') if path in EXPIRING else None

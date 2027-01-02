@@ -86,6 +86,8 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R83': 'subAcct apiKey label perm ip ts',
         'R84': 'subAcct',
         'R85': 'billId ccy amt type subAcct ts',
+        'R86': 'subAcct canTransOut',
+        'R87': 'transId',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',
