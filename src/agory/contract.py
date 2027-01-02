@@ -17,6 +17,7 @@ from agory import (
     move_api,
     moves,
     rsi,
+    statements,
     stats,
     subaccounts,
     subkeys,
@@ -37,6 +38,7 @@ from agory.trading import (
     PLACE,
     PRIVATE_GET,
     PRIVATE_POST,
+    STATEMENTS,
 )
 
 
@@ -49,6 +51,7 @@ _QUERY_PATHS = {
 }
 _QUERIES = {
     **PUBLIC_PARAMS,
+    'bills-history-archive': '!year !quarter type',
     **algo.QUERIES,
     'move-positions-history': move_api.PARAMS,
     'balance': 'ccy',
@@ -110,6 +113,7 @@ _ENUMS = {
     'tgtCcy': ['base_ccy', 'quote_ccy'],
 }
 _SETTINGS = {
+    STATEMENTS: ('year quarter type', 'year quarter'),
     **algo.BODIES,
     **subkeys.BODIES,
     move_api.PATH: (move_api.FIELDS, move_api.FIELDS),
@@ -132,6 +136,7 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'bills-history-archive': {'year': '2023', 'quarter': 'Q1'},
     'move-positions': {
         'fromAcct': '0',
         'toAcct': 'member01',
@@ -336,6 +341,12 @@ def _instructions(path: str) -> Schema:
 
 def _account_fields(item: Schema, path: str) -> None:
     props = item['properties']
+    if path == STATEMENTS:
+        props['quarter']['enum'] = list(statements.QUARTERS)
+        props['type'] = {
+            'type': 'string',
+            'description': 'Comma-separated trading account bill types.',
+        }
     if path == move_api.PATH:
         props['clientId']['pattern'] = '^' + moves.CLIENT.pattern + '$'
         source = _object('posId side sz')
@@ -771,6 +782,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
     names = {
         'time': 'ts',
         'platform-24-volume': 'volUsd volCny ts',
+        'bills-history-archive': 'result ts' if write else 'fileHref ts state',
         'create-subaccount': 'subAcct label uid ts',
         'apikey': 'subAcct label apiKey secretKey passphrase perm ip ts'
         if write
@@ -905,6 +917,9 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
     ):
         fields_by_name['instType']['enum'] = ['SWAP']
     _account_query(operation, path, fields_by_name)
+    if path == STATEMENTS:
+        fields_by_name['quarter']['enum'] = list(statements.QUARTERS)
+        fields_by_name['type']['description'] = 'Comma-separated trading account bill types.'
     if path == archive_index.PATH:
         fields_by_name['dateAggrType']['enum'] = ['daily', 'monthly']
         fields_by_name['module']['enum'] = list(archive_index.MODULES)

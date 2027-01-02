@@ -461,6 +461,9 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
         creds = app.state.identity.new_key('maker', 'wire', trade=True, ip='127.0.0.1')
         wire = Wire(web, creds)
         send = wire.send
+        period = {'year': '2023', 'quarter': 'Q1', 'type': '1,2'}
+        assert send('account/bills-history-archive', period, post=True)['result'] == 'false'
+        assert send('account/bills-history-archive', period)['state'] == 'ongoing'
         _settings_and_spot(wire)
         isolated = {'instId': SWAP, 'mgnMode': 'isolated'}
         send('account/set-leverage', isolated | {'lever': '5'}, post=True)

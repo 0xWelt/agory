@@ -102,6 +102,8 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R99': 'ts longShortAcctRatio',
         'R100': 'ts longShortPosRatio',
         'R101': 'ts totalSizeMB dateAggrType details',
+        'R102': 'result ts',
+        'R103': 'fileHref ts state',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',

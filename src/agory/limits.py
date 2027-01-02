@@ -28,6 +28,8 @@ class Rule:
 # Each key includes its HTTP method. A query and a placement share a path,
 # but must never share a window. The caller supplies the IP or authenticated UID.
 RULES = {
+    'POST /api/v5/account/bills-history-archive': Rule(1, ms=10000),
+    'GET /api/v5/account/bills-history-archive': Rule(10),
     'GET /api/v5/public/market-data-history': Rule(5),
     'GET /api/v5/rubik/stat/contracts/long-short-account-ratio': Rule(5),
     'GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract': Rule(5, 'instId'),

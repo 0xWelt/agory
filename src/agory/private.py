@@ -7,7 +7,7 @@ from fastapi import Request  # noqa: TC002 - FastAPI resolves request annotation
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from agory import subaccounts, subkeys
+from agory import statement_links, statements, subaccounts, subkeys
 from agory.models import ExchangeError
 from agory.speed import Admission
 from agory.trading import (
@@ -15,6 +15,7 @@ from agory.trading import (
     PRIVATE_GET,
     PRIVATE_POST,
     SINGLE_ORDERS,
+    STATEMENTS,
     TRADE,
     private_data,
     trade_request,
@@ -149,12 +150,39 @@ def query_http(request: Request, body: bytes) -> JSONResponse:
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
 
+def _statement(request: Request, auth: Identity, raw: bytes) -> dict[str, str]:
+    # Both operations request account information. The read permission suffices.
+    with auth.store.lock:
+        actor = caller(request, auth, raw)
+        params = request.query_params
+        if len(params.multi_items()) != len(params):
+            raise ExchangeError('51000', 'Duplicate query parameter')
+        if request.method == 'GET':
+            request.app.state.limits.admit(auth.ex, 'GET ' + STATEMENTS, actor.owner, params)
+            return statement_links.status(auth, actor, params, str(request.base_url).rstrip('/'))
+        if params:
+            raise ExchangeError('51000', 'Use a JSON body for trading instructions')
+        body = parse_body(raw)
+        if isinstance(body, ExchangeError):
+            raise body
+        if not isinstance(body, dict):
+            raise ExchangeError('51000', 'Parameter year error')
+        request.app.state.limits.admit(auth.ex, 'POST ' + STATEMENTS, actor.owner, body)
+        return statements.apply(auth.ex, actor.owner, body)
+
+
 async def private(request: Request) -> JSONResponse:
     raw = bytearray()
     async for chunk in request.stream():
         if len(raw) + len(chunk) > MAX_BODY:
             raise ExchangeError('51000', 'Request is too large')
         raw.extend(chunk)
+    if request.url.path == STATEMENTS:
+        state = request.app.state
+        row = await state.writer.submit(_statement, request, state.identity, bytes(raw))
+        return JSONResponse(
+            {'code': '0', 'data': [row], 'msg': ''}, headers={'Cache-Control': 'no-store'}
+        )
     if request.method == 'POST':
         writer = request.app.state.writer
         send = writer.order if request.url.path in SINGLE_ORDERS else writer.submit
