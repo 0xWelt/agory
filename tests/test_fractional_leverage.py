@@ -37,12 +37,14 @@ def test_exact_margin_and_order_history(requested: str, shown: str, margin: str)
         assert data['data'][0]['lever'] == shown
         estimates = preview(ex, lever=requested)
         assert estimates['minLever'] == '0.01'
+        path = ACCOUNT + 'max-size'
+        args = {'instId': SYM, 'tdMode': 'isolated'}
         assert (
-            estimates['estMaxAmt']
-            == private_data(ex, 'a', ACCOUNT + 'max-size', {'instId': SYM, 'tdMode': 'isolated'})[
-                0
-            ]['maxBuy']
+            estimates['estMaxAmt'] == private_data(ex, 'a', path, dict(args, px='100'))[0]['maxBuy']
         )
+        implicit = private_data(ex, 'a', path, args)[0]
+        for name, px in [('maxBuy', '102'), ('maxSell', '98')]:
+            assert implicit[name] == private_data(ex, 'a', path, dict(args, px=px))[0][name]
         trade(ex)
         row = private_data(ex, 'a', ACCOUNT + 'positions', {})[0]
         assert (row['lever'], row['margin']) == (shown, margin)

@@ -87,7 +87,7 @@ def test_amounts_have_distinct_units_and_limits() -> None:
         ]
         assert (
             private_data(ex, 'a', ACCOUNT + 'max-size', args | {'leverage': '4'})[0]['maxSell']
-            == '400'
+            == '408.163265'
         )
         for bad in (
             {'instId': ','.join([SPOT] * 6)},
