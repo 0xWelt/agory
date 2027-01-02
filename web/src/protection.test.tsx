@@ -120,3 +120,96 @@ test('the attachment editor keeps cleared fields editable and uses percentage on
   expect(html).toContain('%');
   expect(attachments([{}, null, original[0]])).toEqual(original);
 });
+
+test('dynamic swap legs use signed price changes, last price, market execution and exact basis points', () => {
+  const p = protection();
+  p.mode = 'stops';
+  p.dynamic = true;
+  p.tp.trigger = '5.01';
+  p.sl.trigger = '1.2';
+  expect(attach(p, spot).error).toBeTruthy();
+  expect(attach(p, swap).attachAlgoOrds).toEqual([
+    {
+      tpTriggerRatio: '0.0501',
+      tpTriggerPxType: 'last',
+      tpOrdPx: '-1',
+      slTriggerRatio: '-0.012',
+      slTriggerPxType: 'last',
+      slOrdPx: '-1',
+    },
+  ]);
+  expect(attach(p, { ...swap, buy: false }).attachAlgoOrds?.[0]).toMatchObject({
+    tpTriggerRatio: '-0.0501',
+    slTriggerRatio: '0.012',
+  });
+  for (const v of ['0', '-5', '0.011', '100', '1e-2']) {
+    p.sl.trigger = v;
+    expect(attach(p, swap).error).toBeTruthy();
+  }
+  p.sl.trigger = '0.01';
+  p.tp.trigger = '110';
+  expect(attach(p, swap).attachAlgoOrds?.[0]).toMatchObject({
+    tpTriggerRatio: '1.1',
+    slTriggerRatio: '-0.0001',
+  });
+  expect(attach(p, { ...swap, buy: false }).error).toBeTruthy();
+});
+test('partial targets use percentage magnitudes and may share a breakeven stop', () => {
+  const p = protection();
+  p.mode = 'split';
+  p.dynamic = true;
+  p.breakEven = true;
+  p.levels = [
+    { trigger: '5', size: '0.1' },
+    { trigger: '8', size: '0.2' },
+  ];
+  p.sl.trigger = '3';
+  const result = attach(p, swap).attachAlgoOrds;
+  expect(result?.map((r) => r.tpTriggerRatio || r.slTriggerRatio)).toEqual([
+    '0.05',
+    '0.08',
+    '-0.03',
+  ]);
+  expect(result?.[2].amendPxOnTriggerType).toBe('1');
+  expect(result?.some((r) => r.tpTriggerPx || r.slTriggerPx)).toBe(false);
+  const rows = (result ?? []).map((r, i) => ({ ...r, attachAlgoId: String(i + 1) }));
+  expect(
+    protectionChanges(rows, [rows[0], { ...rows[1], tpTriggerRatio: '0.05' }, rows[2]], swap).error,
+  ).toBeTruthy();
+  const text = render(
+    <ProtectionForm value={p} update={() => {}} instrument={swap.instrument} buy={false} />,
+  );
+  for (const label of ['下跌止盈', '止盈幅度 1', '止盈幅度 2', '止损幅度'])
+    expect(text).toContain(label);
+  expect(text).not.toContain('分批止盈参考价');
+});
+test('dynamic edits preserve direction, support explicit deletion and keep absolute prices out', () => {
+  const r = {
+    attachAlgoId: '1',
+    tpTriggerRatio: '0.0500',
+    tpOrdPx: '-1',
+    slTriggerRatio: '-0.02',
+    slOrdPx: '-1',
+  };
+  expect(protectionChanges([r], [r], swap)).toEqual({});
+  expect(protectionChanges([r], [{ ...r, tpTriggerRatio: '-0.06' }], swap).error).toBeTruthy();
+  expect(
+    protectionChanges([r], [{ ...r, tpTriggerRatio: '0.06', slTriggerRatio: '0' }], swap)
+      .attachAlgoOrds,
+  ).toEqual([{ attachAlgoId: '1', newTpTriggerRatio: '0.06', newSlTriggerRatio: '0' }]);
+  const summary = render(<ProtectionSummary rows={[r]} />);
+  expect(summary).toContain('止盈止损');
+  expect(summary).toContain('+5%');
+  expect(summary).toContain('−2%');
+  expect(render(<ProtectionSummary rows={[{ ...r, slTriggerRatio: '' }]} />)).toContain('止盈');
+  const html = render(<EditProtection original={[r]} rows={[r]} change={() => {}} quote="USDT" />);
+  for (const label of [
+    '新止盈幅度',
+    '新止损幅度',
+    '移除止盈',
+    '移除止损',
+    'value="5"',
+    'value="2"',
+  ])
+    expect(html).toContain(label);
+});

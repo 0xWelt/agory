@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { magnitude, signedPercent, toChange } from './change';
 import { Field } from './Field';
 import { Prices } from './Strategy';
 import { feeds, percentRatio, type Feed, type Leg } from './strategies';
@@ -9,24 +10,35 @@ export function ProtectionForm({
   value: p,
   update,
   instrument,
+  buy = true,
 }: {
   value: Protection;
   update: (value: Protection) => void;
   instrument: Row;
+  buy?: boolean;
 }) {
   const swap = instrument.instId.endsWith('-SWAP');
   const quote = instrument.instId.split('-')[1];
   const change = (fields: Partial<Protection>) => update({ ...p, ...fields });
-  const prices = (key: 'tp' | 'sl') => (
-    <Prices
-      name={key === 'tp' ? '止盈' : '止损'}
-      value={p[key]}
-      update={(value: Leg) => change({ [key]: value })}
-      swap={swap}
-      full={false}
-      quote={quote}
-    />
-  );
+  const prices = (key: 'tp' | 'sl') =>
+    p.dynamic ? (
+      <Field
+        name={key === 'tp' ? '止盈幅度' : '止损幅度'}
+        unit="%"
+        hint={buy === (key === 'sl') ? '下跌' : '上涨'}
+        value={p[key].trigger}
+        change={(trigger) => change({ [key]: { ...p[key], trigger } })}
+      />
+    ) : (
+      <Prices
+        name={key === 'tp' ? '止盈' : '止损'}
+        value={p[key]}
+        update={(value: Leg) => change({ [key]: value })}
+        swap={swap}
+        full={false}
+        quote={quote}
+      />
+    );
   return (
     <div className="strategy protection">
       <div className="row strategy-head">
@@ -45,6 +57,38 @@ export function ProtectionForm({
             ))}
         </select>
       </div>
+      {swap && (p.mode === 'stops' || p.mode === 'split') && (
+        <>
+          <div className="tools">
+            {[false, true].map((v) => (
+              <button
+                key={String(v)}
+                type="button"
+                aria-pressed={p.dynamic === v}
+                className={p.dynamic === v ? 'on' : ''}
+                onClick={() => {
+                  if (v !== p.dynamic)
+                    update({
+                      ...protection(),
+                      mode: p.mode,
+                      dynamic: v,
+                      breakEven: p.breakEven,
+                      levels: p.levels.map((row) => ({ ...row, trigger: '' })),
+                    });
+                }}
+              >
+                {v ? '涨跌幅' : '触发价格'}
+              </button>
+            ))}
+          </div>
+          {p.dynamic && (
+            <small>
+              {buy ? '上涨止盈，下跌止损' : '下跌止盈，上涨止损'} ·
+              以成交均价计算，最新价触发市价委托
+            </small>
+          )}
+        </>
+      )}
       {p.mode === 'stops' && (
         <>
           {prices('tp')}
@@ -82,20 +126,22 @@ export function ProtectionForm({
       )}
       {p.mode === 'split' && (
         <>
-          <div className="row">
-            <strong>市价止盈</strong>
-            <select
-              aria-label="分批止盈参考价"
-              value={p.tp.feed}
-              onChange={(e) => change({ tp: { ...p.tp, feed: e.target.value as Feed } })}
-            >
-              {Object.entries(feeds).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {!p.dynamic && (
+            <div className="row">
+              <strong>市价止盈</strong>
+              <select
+                aria-label="分批止盈参考价"
+                value={p.tp.feed}
+                onChange={(e) => change({ tp: { ...p.tp, feed: e.target.value as Feed } })}
+              >
+                {Object.entries(feeds).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {p.levels.map((level, i) => {
             const set = (values: Partial<typeof level>) =>
               change({ levels: p.levels.map((l, j) => (i === j ? { ...l, ...values } : l)) });
@@ -113,9 +159,9 @@ export function ProtectionForm({
                   )}
                 </div>
                 <Field
-                  name={'止盈价 ' + (i + 1)}
+                  name={(p.dynamic ? '止盈幅度 ' : '止盈价 ') + (i + 1)}
                   value={level.trigger}
-                  unit={quote}
+                  unit={p.dynamic ? '%' : quote}
                   change={(trigger) => set({ trigger })}
                 />
                 <Field
@@ -153,6 +199,8 @@ export function ProtectionForm({
 
 const labels: Row = {
   tpTriggerPx: '止盈价',
+  tpTriggerRatio: '止盈幅度',
+  slTriggerRatio: '止损幅度',
   tpOrdPx: '止盈委托价',
   slTriggerPx: '止损价',
   slOrdPx: '止损委托价',
@@ -173,9 +221,10 @@ export function ProtectionSummary({ rows }: { rows: Row[] }) {
           ? '分批止盈'
           : rows[0].callbackRatio || rows[0].callbackSpread
             ? '移动止损'
-            : rows[0].tpTriggerPx && rows[0].slTriggerPx
+            : (rows[0].tpTriggerPx || rows[0].tpTriggerRatio) &&
+                (rows[0].slTriggerPx || rows[0].slTriggerRatio)
               ? '止盈止损'
-              : rows[0].tpTriggerPx
+              : rows[0].tpTriggerPx || rows[0].tpTriggerRatio
                 ? '止盈'
                 : '止损'}
       </summary>
@@ -191,9 +240,11 @@ export function ProtectionSummary({ rows }: { rows: Row[] }) {
                   {label} {feed && '· ' + feed + ' '}
                   {row[key] === '-1'
                     ? '市价'
-                    : key === 'callbackRatio'
-                      ? Number((+row[key] * 100).toFixed(6)) + '%'
-                      : row[key]}
+                    : key.endsWith('TriggerRatio')
+                      ? signedPercent(row[key])
+                      : key === 'callbackRatio'
+                        ? Number((+row[key] * 100).toFixed(6)) + '%'
+                        : row[key]}
                 </div>
               );
             })}
@@ -213,12 +264,14 @@ function RatioField({
   name,
   ratio,
   change,
+  dynamic = false,
 }: {
   name: string;
   ratio: string;
   change: (ratio: string) => void;
+  dynamic?: boolean;
 }) {
-  const [display, write] = useState(() => String(Number((Number(ratio) * 100).toFixed(6))));
+  const [display, write] = useState(() => magnitude(ratio));
   return (
     <Field
       name={name}
@@ -226,7 +279,7 @@ function RatioField({
       value={display}
       change={(v) => {
         write(v);
-        change(percentRatio(v));
+        change(dynamic ? toChange(v, ratio.startsWith('-')) : percentRatio(v));
       }}
     />
   );
@@ -253,6 +306,26 @@ export function EditProtection({
               const name = '新' + v + (rows.length > 1 ? ' ' + (i + 1) : '');
               const set = (s: string) =>
                 change(rows.map((row, j) => (j === i ? { ...row, [k]: s } : row)));
+              if (k.endsWith('TriggerRatio')) {
+                const removed = r[k] === '0';
+                return (
+                  <div key={k}>
+                    {!removed && (
+                      <RatioField name={name} ratio={original[i][k]} change={set} dynamic />
+                    )}
+                    {rows.length === 1 && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={removed}
+                          onChange={(e) => set(e.target.checked ? '0' : original[i][k])}
+                        />
+                        {k === 'tpTriggerRatio' ? '移除止盈' : '移除止损'}
+                      </label>
+                    )}
+                  </div>
+                );
+              }
               return k === 'callbackRatio' ? (
                 <RatioField key={k} name={name} ratio={original[i][k]} change={set} />
               ) : (
