@@ -126,7 +126,7 @@ def _close_size(
             item.full_close and item.mode == p['tdMode'] and item.pos_side == pos
             for item in current
         ):
-            raise ExchangeError('51342', 'Closing order already exists')
+            raise ExchangeError('51088', 'Only one full-position TP/SL is allowed')
     position = ex.store.get(Position, key(owner, market.symbol, p['tdMode'], pos))
     if not position or not position.size:
         raise ExchangeError('51058', 'No position available for this algo order')
@@ -224,7 +224,8 @@ def amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
     if len(parts) > 1 and old.kind == 'conditional':
         raise ExchangeError('51526', 'Cannot add a second condition')
     qty = fixed(p['newSz']) if 'newSz' in p else old.size
-    amount(market, old.side, old.target, parts, qty)
+    target = old.target if all(not leg.price for leg in parts) else ''
+    amount(market, old.side, target, parts, qty)
     return replace(
         old,
         stops=parts,

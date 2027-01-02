@@ -152,6 +152,16 @@ Each leg takes a limit price or `-1` for a market execution. A spot market buy w
 
 Use `closeFraction="1"` instead of `sz` for one market-executed full-position stop per perpetual leg. Net mode requires `reduceOnly=true`. [The parameter update](https://www.okx.com/docs-v5/log_en/#2023-06-20) also allows a long or short position side. At activation the child is sized to the available position, taking into account existing closing orders. Read `closeOrderAlgo` on the position for the current strategy ID and its trigger prices. A fixed-size TP/SL with both `cxlOnClosePos=true` and `reduceOnly=true` is canceled if its position is closed independently.
 
+## Attached protection
+
+The signed REST order and batch order routes accept one entry in `attachAlgoOrds` for absolute-price TP/SL, OCO or a trailing stop. Identify the entry with `attachAlgoId` or `attachAlgoClOrdId` when amending. Use `newTpTriggerPx`, `newSlOrdPx` or the other fields listed by the amendment schema. After activation, use the strategy ID or the original `attachAlgoClOrdId` as `algoClOrdId`. The ordinary order's `clOrdId` is independent.
+
+```json
+{"instId":"BTC-USDT","tdMode":"cash","side":"buy","ordType":"limit","sz":"3","px":"100","attachAlgoOrds":[{"attachAlgoClOrdId":"cover1","tpTriggerPx":"110","tpOrdPx":"109","slTriggerPx":"95","slOrdPx":"-1"}]}
+```
+
+A live partially filled order keeps its attachment pending. On full execution or [cancellation of a partly filled parent](https://www.okx.com/help/okx-announcement-on-optimizing-order-placement-for-order-attached-take), protection is submitted for the executed amount. A cancellation without any execution creates no strategy. Reconcile through the order detail and strategy history. Check `failCode` and `failReason` on the attachment if the parent filled but its protection could not be placed.
+
 ## Trailing stops
 
 Place `ordType=move_order_stop` with either `callbackRatio` (for example `0.05` for 5%) or a fixed price distance in `callbackSpread`. Optionally supply `activePx` to wait for a price crossing before tracking starts. A sell follows the highest trade since activation, a buy follows the lowest. A reversal by the specified distance submits a market child with `source=25`. No funds are reserved while tracking. The current level is `moveTriggerPx`. Use the strategy cancellation route to stop tracking. Trailing stops cannot be amended.

@@ -187,21 +187,21 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
             db.execute('RELEASE trigger_child')
 
 
-def _points(ex: Exchange, first: int) -> list[tuple[str, str, int]]:
+def _points(ex: Exchange, first: int) -> list[tuple[str, str, int, int]]:
     """Consume actual prints and accepted price changes, not rejected index candidates."""
     events = ex.store.db.execute(
-        """SELECT symbol,kind,payload FROM events WHERE seq>? AND kind IN ('Trade','PricePoint')
+        """SELECT symbol,kind,payload,seq FROM events WHERE seq>? AND kind IN ('Trade','PricePoint')
            ORDER BY seq""",
         (first,),
     )
     points = []
-    for symbol, kind, raw in events:
+    for symbol, kind, raw, seq in events:
         if kind == 'Trade':
-            points.append((symbol, 'last', decoder(Trade).decode(raw).price))
+            points.append((symbol, 'last', decoder(Trade).decode(raw).price, seq))
         elif symbol.endswith('-SWAP'):
-            points.append((symbol, 'mark', decoder(PricePoint).decode(raw).price))
+            points.append((symbol, 'mark', decoder(PricePoint).decode(raw).price, seq))
         else:
-            points.append((symbol + '-SWAP', 'index', decoder(PricePoint).decode(raw).price))
+            points.append((symbol + '-SWAP', 'index', decoder(PricePoint).decode(raw).price, seq))
     return points
 
 
@@ -221,13 +221,17 @@ def reprice(ex: Exchange) -> None:
         symbol = key.removesuffix('/mark')
         status = ex.swap_status(symbol)
         if status.valid:
-            _drain(ex, deque([(symbol, 'mark', status.mark_price)]))
+            _drain(ex, deque([(symbol, 'mark', status.mark_price, ex.store.sequence)]))
 
 
-def _drain(ex: Exchange, points: deque[tuple[str, str, int]]) -> None:
+def _drain(ex: Exchange, points: deque[tuple[str, str, int, int]]) -> None:
     while points:
-        symbol, feed, price = points.popleft()
+        symbol, feed, price, seq = points.popleft()
         for oid in crossed(ex.store.db, stream(symbol, feed), price):
+            # The print filling a parent predates its attachments. Never replay it
+            # or earlier prices from the same sweep into a newly armed strategy.
+            if abs(oid) > seq:
+                continue
             item = ex.store.get(Trigger, str(abs(oid)))
             if not item:
                 raise RuntimeError('Invalid live strategy index')

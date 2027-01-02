@@ -45,7 +45,7 @@ def test_increase_then_market_close_after_restart(tmp_path: Path, *, hedge: bool
             payload.pop('reduceOnly')
         trade(ex, pos='long' if hedge else 'net')
         oid = submit(ex, payload)
-        assert trade_request(ex, 'a', NEW, payload)['data'][0]['sCode'] == '51342'
+        assert trade_request(ex, 'a', NEW, payload)['data'][0]['sCode'] == '51088'
         state = detail(ex, oid)
         assert (state['closeFraction'], state['sz']) == ('1', '')
         trade(ex, pos='long' if hedge else 'net', size='2')

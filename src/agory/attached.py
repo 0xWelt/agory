@@ -1,0 +1,234 @@
+"""Validate attached protection before matching and arm it on a terminal fill."""
+
+import re
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+from agory import stops, trailing
+from agory.book import Attachment
+from agory.models import UNIT, ExchangeError, fixed, fmt
+from agory.trigger import lookup, save
+
+
+if TYPE_CHECKING:
+    from agory.book import Order
+    from agory.exchange import Exchange
+    from agory.models import Instrument
+
+
+type Row = dict[str, str]
+LEG = 'tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx'
+FIELDS = 'attachAlgoClOrdId ' + LEG + ' ' + trailing.FIELDS
+CHANGES = (
+    'attachAlgoClOrdId attachAlgoId '
+    + stops.CHANGES
+    + ' newTpOrdKind newActivePx newCallbackRatio newCallbackSpread'
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ReservedClient:
+    parent: str
+
+
+def reserved(ex: Exchange, owner: str, client: str) -> bool:
+    row = ex.store.get(ReservedClient, owner + ':' + client)
+    return bool(row and row.parent)
+
+
+def _claim(ex: Exchange, order: Order, item: Attachment, *, active: bool) -> None:
+    client = dict(item.fields).get('attachAlgoClOrdId', '')
+    if not client:
+        return
+    key = order.owner + ':' + client
+    if active:
+        live = lookup(ex, order.owner, '', client)
+        if (live and live.state == 'live') or reserved(ex, order.owner, client):
+            raise ExchangeError('51068', 'Duplicate attached strategy ID')
+    ex.store.put(
+        key,
+        ReservedClient(order.id if active else ''),
+        owner=order.owner,
+        symbol=order.symbol,
+        active=active,
+    )
+
+
+def parse(raw: object, *, amend: bool = False) -> tuple[Attachment, ...]:
+    if not isinstance(raw, list) or len(raw) != 1:
+        raise ExchangeError('51000', 'Expected one attached instruction')
+    fields = set((CHANGES if amend else FIELDS).split())
+    result = []
+    for data in raw:
+        if (
+            not isinstance(data, dict)
+            or not data
+            or data.keys() - fields
+            or any(not isinstance(v, str) for v in data.values())
+        ):
+            raise ExchangeError('51000', 'Invalid attached order')
+        if not re.fullmatch('[a-zA-Z0-9]{0,32}', data.get('attachAlgoClOrdId', '')):
+            raise ExchangeError('51000', 'Invalid attachAlgoClOrdId')
+        result.append(Attachment('', tuple(sorted(data.items()))))
+    return tuple(result)
+
+
+def _validate_price(market: Instrument, order: Order, side: str, p: Row, anchor: int) -> None:
+    name = side + 'TriggerPx'
+    px = side + 'OrdPx'
+    feed = p.get(name + 'Type', 'last')
+    if feed not in ('mark', 'index', 'last') or (not market.swap and feed != 'last'):
+        raise ExchangeError('51415' if not market.swap else '51000', 'Invalid price source')
+    threshold = fixed(p.get(name, ''))
+    market.validate(threshold, market.minimum)
+    if p.get(px) != '-1':
+        market.validate(fixed(p.get(px, '')), market.minimum)
+    rising = order.buying == (side == 'tp')
+    if anchor and (threshold <= anchor if rising else threshold >= anchor):
+        base = 51046 if order.price else 51050
+        code = base + (0 if order.buying else 2) + int(side == 'sl')
+        raise ExchangeError(str(code), 'Invalid trigger relative to the entry price')
+
+
+def _validate(ex: Exchange, market: Instrument, order: Order, item: Attachment) -> None:
+    p = dict(item.fields)
+    if p.get('tpOrdKind', 'condition') != 'condition':
+        raise ExchangeError('51000', 'Invalid tpOrdKind')
+    if set(trailing.FIELDS.split()) & p.keys():
+        if p.keys() & set(LEG.split()) or ('callbackRatio' in p) == ('callbackSpread' in p):
+            raise ExchangeError('51000', 'Invalid trailing attachment')
+        if 'callbackRatio' in p and fixed(p['callbackRatio']) >= UNIT:
+            raise ExchangeError('51257', 'Invalid callback ratio')
+        for key in ('activePx', 'callbackSpread'):
+            if key in p:
+                market.validate(fixed(p[key]), market.minimum)
+        return
+    anchor = order.price
+    if not anchor:
+        side = 'asks' if order.buying else 'bids'
+        levels = ex.order_book(market.symbol, 1)[side]
+        anchor = levels[0][0] if levels else 0
+    if not p.keys() & set(LEG.split()):
+        raise ExchangeError('51178', 'Missing TP or SL')
+    for name in ('tp', 'sl'):
+        if any(key.startswith(name) for key in p):
+            _validate_price(market, order, name, p, anchor)
+
+
+def prepare(ex: Exchange, market: Instrument, order: Order, items: tuple[Attachment, ...]) -> Order:
+    if order.reduce_only or (
+        order.pos_side != 'net' and (order.pos_side == 'short') == order.buying
+    ):
+        raise ExchangeError('51333', 'Closing orders cannot attach TP/SL')
+    if order.kind == 'market' and not market.swap and order.buying != bool(order.budget):
+        raise ExchangeError('51044', 'Unsupported market quantity unit for TP/SL')
+    linked = []
+    for item in items:
+        _validate(ex, market, order, item)
+        _claim(ex, order, item, active=True)
+        # Issue the attachment ID in journal order, before a separate algo ID can exist.
+        linked_item = replace(item, id=str(ex.store.sequence + 1))
+        ex.store.put(
+            linked_item.id, linked_item, owner=order.owner, symbol=market.symbol, active=False
+        )
+        linked.append(linked_item)
+    return replace(order, attachments=tuple(linked))
+
+
+def _updated(item: Attachment, changes: Row) -> Attachment | None:
+    fields = dict(item.fields)
+    for key, value in changes.items():
+        if key.startswith('new'):
+            name = key[3].lower() + key[4:]
+            fields[name] = value
+    for leg in ('tp', 'sl'):
+        if '0' in (fields.get(leg + 'OrdPx'), fields.get(leg + 'TriggerPx')):
+            fields = {k: v for k, v in fields.items() if not k.startswith(leg)}
+    if not fields.keys() - {'attachAlgoClOrdId'}:
+        return None
+    return replace(item, fields=tuple(sorted(fields.items())))
+
+
+def amend(ex: Exchange, market: Instrument, order: Order, changes: tuple[Attachment, ...]) -> Order:
+    if changes and not order.attachments:
+        raise ExchangeError('51538', 'Order was placed without attached protection')
+    items = list(order.attachments)
+    for change in changes:
+        p = dict(change.fields)
+        if not any(k.startswith('new') for k in p):
+            raise ExchangeError('51500', 'Missing amendment')
+        for i, current in enumerate(items):
+            if p.get('attachAlgoId'):
+                match = p['attachAlgoId'] == current.id
+            else:
+                match = bool(p.get('attachAlgoClOrdId')) and p.get('attachAlgoClOrdId') == dict(
+                    current.fields
+                ).get('attachAlgoClOrdId')
+            if match:
+                updated = _updated(current, p)
+                if updated:
+                    items[i] = updated
+                else:
+                    _claim(ex, order, current, active=False)
+                    items.pop(i)
+                break
+        else:
+            raise ExchangeError('51527', 'Attached order does not exist')
+    for item in items:
+        _validate(ex, market, order, item)
+    return replace(order, attachments=tuple(items))
+
+
+def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) -> None:
+    fields: dict[str, Any] = dict(item.fields)
+    client = fields.pop('attachAlgoClOrdId', '')
+    fields.update(
+        instId=market.symbol,
+        tdMode=order.mode,
+        sz=fmt(order.filled),
+        side='sell' if order.buying else 'buy',
+        algoClOrdId=client,
+        tag=order.tag,
+    )
+    if market.swap:
+        fields.update(posSide=order.pos_side, reduceOnly=True)
+    if 'callbackRatio' in fields or 'callbackSpread' in fields:
+        fields.update(ordType=trailing.KIND)
+        pos, lev = stops.mode_for(ex, order.owner, market, fields)
+        strategy = trailing.place(ex, order.owner, market, fields, pos, lev)
+    else:
+        fields.update(
+            ordType='oco' if 'tpTriggerPx' in fields and 'slTriggerPx' in fields else 'conditional'
+        )
+        strategy = stops.place(ex, order.owner, market, fields)
+    if not market.swap and not order.buying:
+        strategy = replace(strategy, target='base_ccy')
+    save(ex, strategy)
+
+
+def finish(ex: Exchange, order: Order) -> Order:
+    """Honor the July 2026 rule for partially filled orders with the rest canceled."""
+    market = ex.instrument(order.symbol)
+    result = []
+    for item in order.attachments:
+        completed = item
+        _claim(ex, order, item, active=False)
+        if order.filled:
+            try:
+                _activate(ex, order, item, market)
+            except ExchangeError as exc:
+                # An execution is final even if protection cannot be armed.
+                completed = replace(item, code=exc.code, reason=str(exc))
+        result.append(completed)
+    return replace(order, attachments=tuple(result))
+
+
+def projection(order: Order, *, event: bool) -> list[Row]:
+    rows = []
+    for item in order.attachments:
+        values = dict(item.fields)
+        values['attachAlgoId'] = item.id
+        if not event:
+            values.update(failCode=item.code, failReason=item.reason)
+        rows.append(values)
+    return rows

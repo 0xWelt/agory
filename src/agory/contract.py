@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from agory import algo, stops, trailing
+from agory import algo, attached, stops, trailing
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -159,9 +159,17 @@ def _instructions(path: str) -> Schema:
         else:
             rules.append(_choices('ordId', 'clOrdId'))
             if action == 'amend-order':
-                rules.append(_choices('newPx', 'newSz'))
+                rules.append(_choices('newPx', 'newSz', 'attachAlgoOrds'))
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
+    if path in ORDER_POST and action in ('order', 'amend-order'):
+        keys = attached.FIELDS if action == 'order' else attached.CHANGES
+        item['properties']['attachAlgoOrds'] = {
+            'type': 'array',
+            'minItems': 1,
+            'maxItems': 1,
+            'items': {**_object(keys), 'additionalProperties': False},
+        }
     if path == algo.PLACE:
         item['properties']['ordType']['enum'] = ['trigger', *stops.KINDS, trailing.KIND]
         item['properties']['closeFraction']['enum'] = ['1']
@@ -295,7 +303,7 @@ def _components() -> dict[str, Schema]:
         'Order': _object(
             'instId instType ordId algoId algoClOrdId source clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy tradeQuoteCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
             + execution,
-            attachAlgoOrds=_array({'type': 'object'}),
+            attachAlgoOrds=_array(_object('attachAlgoId failCode failReason ' + attached.FIELDS)),
         ),
         'Fill': _object(
             'instType instId ordId clOrdId tag side billId fee feeCcy feeRate tradeQuoteCcy subType ts posSide execType fillPnl '

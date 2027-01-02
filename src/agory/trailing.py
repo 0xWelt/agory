@@ -79,7 +79,7 @@ def fields(order: Trigger) -> Row:
         'activePx': fmt(order.activation) if order.activation else '',
         'moveTriggerPx': fmt(order.threshold) if order.extreme else '',
         'reduceOnly': 'true' if order.reduce_only else 'false',
-        'tgtCcy': ('quote_ccy' if order.side == 'buy' else 'base_ccy')
+        'tgtCcy': order.target or ('quote_ccy' if order.side == 'buy' else 'base_ccy')
         if order.mode == 'cash'
         else '',
         'triggerPx': '',
