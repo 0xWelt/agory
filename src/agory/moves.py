@@ -84,12 +84,20 @@ def move_price(ex: Exchange, market: Instrument, now: int) -> int:
     end = now // MINUTE * MINUTE
     start = end - WINDOW * MINUTE
     series = rollups.candles(ex.store, PricePoint, market.symbol, '1m', start - 1, end)
-    closes = [bar.close for _, _, bar in series]
-    if len(closes) != WINDOW:
+    # Rollups preserve commit order, so a clock rollback can repeat a
+    # minute and mask a missing one even when there are exactly 60 bars.
+    missing = set(range(start, end, MINUTE))
+    total = 0
+    for minute, _, bar in series:
+        if minute not in missing:
+            raise ExchangeError('70065', 'Could not determine the execution price.')
+        missing.remove(minute)
+        total += bar.close
+    if missing:
         raise ExchangeError('70065', 'Could not determine the execution price.')
     # Local matches settle on the instrument grid. Round the TWAP only once.
     denominator = WINDOW * market.tick
-    price = (sum(closes) + denominator // 2) // denominator * market.tick
+    price = (total + denominator // 2) // denominator * market.tick
     if not price:
         raise ExchangeError('70065', 'Could not determine the execution price.')
     for side in ('buy', 'sell'):

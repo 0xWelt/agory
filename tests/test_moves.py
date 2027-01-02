@@ -122,6 +122,31 @@ def test_owner_legs_fills_bills_and_replay(tmp_path: Path, side: str, src: str, 
         check(ex)
 
 
+def test_clock_rollback_cannot_mask_a_gap_with_a_duplicate_minute(tmp_path: Path):
+    clock = Clock()
+    path = tmp_path / 'rollback.db'
+    with Exchange(path, clock=clock) as ex:
+        leg = prepare(ex, clock, warm=False)
+        with ex.store.transaction(write=True):
+            # The initial close plus 59 more bars, but minute 10 is missing
+            # and minute 58 occurs twice in non-adjacent runs.
+            for minute in (*range(1, 10), *range(11, 60), 58):
+                record_price(ex, SYM, minute * MINUTE, 100 * UNIT)
+        clock.time += 60 * MINUTE
+        spot(ex)
+        rejected(ex, leg, '70065')
+        assert not ex.positions(CHILD)
+    with Exchange(path, clock=clock) as ex:
+        ex.store.rebuild()
+        rejected(ex, leg, '70065')
+        for _ in range(60):
+            clock.time += MINUTE
+            spot(ex)
+        result = transfer(ex, ROOT, '0', CHILD, (leg,), 'covered')
+        assert result.legs[0].price == 100 * UNIT
+        check(ex)
+
+
 def test_per_minute_close_excludes_live_minute_and_fails_closed_on_gaps():
     clock = Clock()
     with Exchange(clock=clock) as ex:
