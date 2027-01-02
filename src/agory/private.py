@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from agory.models import ExchangeError
+from agory.speed import Admission
 from agory.trading import (
     ORDER_POST,
     PRIVATE_GET,
@@ -96,7 +97,9 @@ def _query(request: Request, auth: Identity, body: bytes) -> dict[str, Any]:
         }
 
 
-def _write(request: Request, auth: Identity, body: bytes) -> dict[str, Any]:
+def _write(
+    request: Request, auth: Identity, body: bytes
+) -> tuple[dict[str, Any], Admission | None]:
     path = request.url.path
     payload = parse_body(body)
     with auth.store.lock:
@@ -111,10 +114,14 @@ def _write(request: Request, auth: Identity, body: bytes) -> dict[str, Any]:
         if isinstance(payload, ExchangeError):
             raise payload
         request.app.state.limits.admit(auth.ex, 'POST ' + path, actor.owner, payload)
-        result = trade_request(auth.ex, actor.owner, path, payload)
+        admission = None
+        if path in ORDER_POST:
+            deadline = request.headers.get('expTime') if path in EXPIRING else None
+            admission = Admission.for_order(request.app.state.speed, actor, deadline, payload)
+        result = trade_request(auth.ex, actor.owner, path, payload, admission=admission)
         if path in ORDER_POST:
             result['inTime'] = str(now * 1000)
-        return result
+        return result, admission
 
 
 def query_http(request: Request, body: bytes) -> JSONResponse:
@@ -132,7 +139,10 @@ async def private(request: Request) -> JSONResponse:
         writer = request.app.state.writer
         send = writer.order if request.url.path in SINGLE_ORDERS else writer.submit
         auth: Identity = request.app.state.identity
-        result = await send(_write, request, auth, bytes(raw))
+        result, admission = await send(_write, request, auth, bytes(raw))
+        if admission and admission.waiting:
+            await admission.wait()
+            admission.finish(result)
         if 'inTime' in result:
             result['outTime'] = str(auth.store.clock() * 1000)
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})

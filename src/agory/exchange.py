@@ -40,9 +40,13 @@ class Exchange(swap.SwapLedger):
         bps: int = 20,
         limit: int = 0,
         excluded: tuple[str, ...] = (),
+        delay_ms: int = 0,
     ) -> None:
         """Opt a local USDT market into RPI. A None roster disables it."""
-        if any(type(n) is not int or n < 0 for n in (levels, bps, limit)) or bps >= 10_000:
+        if (
+            any(type(n) is not int or n < 0 for n in (levels, bps, limit, delay_ms))
+            or bps >= 10_000
+        ):
             raise ValueError('Expected nonnegative counts and a price band below 10000 bps')
         with self.store.transaction(write=True):
             market = self.instrument(symbol)
@@ -51,7 +55,7 @@ class Exchange(swap.SwapLedger):
             rules = (
                 None
                 if makers is None
-                else RpiRules(tuple(makers), levels, bps, limit, tuple(excluded))
+                else RpiRules(tuple(makers), levels, bps, limit, tuple(excluded), delay_ms)
             )
             if rules == market.rpi:
                 return

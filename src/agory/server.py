@@ -23,6 +23,7 @@ from agory.market import PUBLIC_PATHS, public_data, rpi_query
 from agory.models import Instrument
 from agory.risk import RiskDriver
 from agory.sessions import router
+from agory.speed import SpeedBump
 from agory.trading import PRIVATE_GET, PRIVATE_POST
 from agory.writer import CommandWriter
 
@@ -196,6 +197,7 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             await writer.submit(driver.step)
             stop = asyncio.Event()
             async with asyncio.TaskGroup() as tasks:
+                application.state.speed = SpeedBump(application.state.identity, writer, tasks)
                 tasks.create_task(driver.run(stop, writer))
                 try:
                     yield
