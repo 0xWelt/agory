@@ -63,6 +63,30 @@ export function exceeds(a: string, b: string) {
   return u * q > v * p;
 }
 
+export function aboveAmount(limit: string, qty: string, price: string, face = '1') {
+  if (![limit, price, qty, face].every(positive)) return false;
+  const [cap, c] = fraction(limit),
+    [amount, a] = fraction(qty),
+    [px, p] = fraction(price),
+    [value, v] = fraction(face);
+  return amount * px * value * c > cap * a * p * v;
+}
+
+export function cappedSize(
+  available: string,
+  limit: string,
+  price: string,
+  lot: string,
+  face = '1',
+) {
+  if (!positive(lot) || !aboveAmount(limit, available, price, face)) return available;
+  const [cap, c] = fraction(limit),
+    [px, p] = fraction(price),
+    [value, v] = fraction(face),
+    [step, l] = fraction(lot);
+  return decimal(((cap * p * v * l) / (c * px * value * step)) * step, l);
+}
+
 export function size(
   funds: string,
   price: string,
