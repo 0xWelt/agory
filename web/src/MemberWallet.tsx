@@ -8,6 +8,7 @@ import {
   betweenWallets,
   type Transfer,
 } from './transfers';
+import { sourceLimit } from './groupApi';
 import { positive, scaled } from './orders';
 
 type Props = {
@@ -88,9 +89,7 @@ function Move({
   const parent = useSnapshot<Row>(out ? walletPath(name, from, true) : '', revision);
   const funds = out ? parent : from === '18' ? limits : wallet;
   const coins = [...new Set(['USDT', ccy, ...(funds.data ?? []).map((row) => row.ccy)])];
-  const max = funds.data
-    ? (funds.data.find((row) => row.ccy === ccy)?.[from === '18' ? 'maxWd' : 'availBal'] ?? '0')
-    : undefined;
+  const max = sourceLimit(funds.data, from, ccy);
   const issue = amountIssue(amt, max);
   function clear() {
     edit('');
