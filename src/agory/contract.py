@@ -217,7 +217,14 @@ def _instructions(path: str) -> Schema:
             'type': 'array',
             'minItems': 1,
             'maxItems': 11,
-            'items': {**_object(keys), 'additionalProperties': False},
+            'items': {
+                **_object(keys),
+                'additionalProperties': False,
+                'allOf': [
+                    {'not': {'required': [leg + 'TriggerPx', leg + 'TriggerRatio']}}
+                    for leg in (('tp', 'sl') if action == 'order' else ('newTp', 'newSl'))
+                ],
+            },
         }
     if path in algo.WRITE:
         _strategy(item, path)

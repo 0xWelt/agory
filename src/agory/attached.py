@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from agory import split, stops, trailing
+from agory import protection, split, stops, trailing
 from agory.book import Attachment
 from agory.models import UNIT, ExchangeError, fixed, fmt
 from agory.trigger import lookup, save
@@ -17,12 +17,12 @@ if TYPE_CHECKING:
 
 
 type Row = dict[str, str]
-LEG = 'tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx'
+LEG = 'tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerRatio slTriggerPxType slOrdPx'
 FIELDS = 'attachAlgoClOrdId sz amendPxOnTriggerType ' + LEG + ' ' + trailing.FIELDS
 CHANGES = (
     'attachAlgoClOrdId attachAlgoId sz amendPxOnTriggerType '
     + stops.CHANGES
-    + ' newTpOrdKind newActivePx newCallbackRatio newCallbackSpread'
+    + ' newTpOrdKind newTpTriggerRatio newSlTriggerRatio newActivePx newCallbackRatio newCallbackSpread'
 )
 
 
@@ -94,6 +94,7 @@ def _validate_price(market: Instrument, order: Order, side: str, p: Row, anchor:
 
 def _validate(ex: Exchange, market: Instrument, order: Order, item: Attachment) -> None:
     p = dict(item.fields)
+    protection.validate(market, order, p)
     if p.get('tpOrdKind', 'condition') != 'condition':
         raise ExchangeError('51000', 'Invalid tpOrdKind')
     if set(trailing.FIELDS.split()) & p.keys():
@@ -113,7 +114,7 @@ def _validate(ex: Exchange, market: Instrument, order: Order, item: Attachment) 
     if not p.keys() & set(LEG.split()):
         raise ExchangeError('51178', 'Missing TP or SL')
     for name in ('tp', 'sl'):
-        if any(key.startswith(name) for key in p):
+        if name + 'TriggerRatio' not in p and any(key.startswith(name) for key in p):
             _validate_price(market, order, name, p, anchor)
 
 
@@ -147,7 +148,12 @@ def _updated(item: Attachment, changes: Row) -> Attachment | None:
             name = key[3].lower() + key[4:]
             fields[name] = value
     for leg in ('tp', 'sl'):
-        if '0' in (fields.get(leg + 'OrdPx'), fields.get(leg + 'TriggerPx')):
+        protection.replace_mode(fields, changes, leg)
+        if '0' in (
+            fields.get(leg + 'OrdPx'),
+            fields.get(leg + 'TriggerPx'),
+            fields.get(leg + 'TriggerRatio'),
+        ):
             fields = {k: v for k, v in fields.items() if not k.startswith(leg)}
     if not fields.keys() - {'attachAlgoClOrdId', 'sz', 'amendPxOnTriggerType'}:
         return None
@@ -191,6 +197,7 @@ def amend(ex: Exchange, market: Instrument, order: Order, changes: tuple[Attachm
 
 def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) -> None:
     fields: dict[str, Any] = dict(item.fields)
+    protection.resolve(order, market.tick, fields)
     client = fields.pop('attachAlgoClOrdId', '')
     fields.update(
         instId=market.symbol,

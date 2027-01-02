@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from agory.conditions import Trigger
 from agory.models import UNIT, ExchangeError, fixed
+from agory.protection import ratio
 
 
 if TYPE_CHECKING:
@@ -23,9 +24,9 @@ def check(market: Instrument, order: Order, items: tuple[Attachment, ...]) -> No
         return
     if not market.swap:
         raise ExchangeError('51077', 'Split take profits require a perpetual')
-    tp = [row for row in rows if 'tpTriggerPx' in row]
-    sl = [row for row in rows if 'slTriggerPx' in row]
-    if any('tpTriggerPx' in r and 'slTriggerPx' in r for r in rows):
+    tp = [row for row in rows if 'tpTriggerPx' in row or 'tpTriggerRatio' in row]
+    sl = [row for row in rows if 'slTriggerPx' in row or 'slTriggerRatio' in row]
+    if any(row in sl for row in tp):
         raise ExchangeError('51076', 'Separate take profit and stop loss instructions')
     if len(sl) > 1:
         raise ExchangeError('51084', 'At most one split stop loss')
@@ -60,7 +61,13 @@ def _prices(rows: list[dict[str, str]]) -> None:
         raise ExchangeError('51080', 'Use one price source for all take profits')
     if len({r.get('tpOrdKind', 'condition') for r in rows}) != 1:
         raise ExchangeError('51091', 'Use one kind of take profit')
-    if len({fixed(r['tpTriggerPx']) for r in rows}) != len(rows):
+    levels = {
+        ('px', fixed(r['tpTriggerPx']))
+        if 'tpTriggerPx' in r
+        else ('ratio', ratio(r['tpTriggerRatio']))
+        for r in rows
+    }
+    if len(levels) != len(rows):
         raise ExchangeError('51081', 'Duplicate trigger price')
     if any(r.get('tpOrdPx') != '-1' for r in rows):
         raise ExchangeError('51082', 'Split trigger orders require market execution')
