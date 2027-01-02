@@ -11,6 +11,7 @@ import { Activity, Ticket } from './Trading';
 import { StrategyActivity, StrategyTicket } from './Strategy';
 import type { Kind } from './strategies';
 import {
+  depthChannel,
   message,
   product,
   request,
@@ -67,7 +68,8 @@ export function Terminal({
   const id = m.instId,
     query = '?instId=' + encodeURIComponent(id);
   const swap = id.endsWith('-SWAP');
-  const market = useStream('public', id, swap),
+  const depth = depthChannel(m);
+  const market = useStream('public', id, swap, depth),
     account = useStream('private', user, swap);
   const [advanced, toggle] = useState(false);
   const [strategy, selectStrategy] = useState<Kind>('trigger');
@@ -82,10 +84,21 @@ export function Terminal({
   const state = useSwap(swap ? id : '', market.epoch, account.epoch, settings?.posMode);
   const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch('tickers'));
   const limits = useSnapshot<Band>('public/price-limit' + query, market.epoch('price-limit'));
-  const rules = { band: limits.data?.[0], accountStp: settings?.acctStpMode };
+  const products = useSnapshot<Row>(
+    'account/instruments?instType=' + (swap ? 'SWAP' : 'SPOT'),
+    account.epoch(),
+  );
+  const rules = {
+    band: limits.data?.[0],
+    accountStp: settings?.acctStpMode,
+    products: products.data,
+  };
+  const checking =
+    depth === 'books-rpi' &&
+    !products.data?.some((p) => p.instId === id && (p.rpi === '1' || p.rpi === '2'));
   const books = useSnapshot<{ asks: Level[]; bids: Level[] }>(
-    'market/books' + query + '&sz=50',
-    market.epoch('books'),
+    'market/' + depth + query + '&sz=50',
+    market.epoch(depth),
   );
   const balance = useSnapshot<{ details: Row[] }>(
     'account/balance',
@@ -181,60 +194,63 @@ export function Terminal({
           {swap && settings?.acctLv === '1' ? (
             <div className="empty">现货模式下可查看行情。交易永续合约请先切换到合约模式。</div>
           ) : (
-            <fieldset disabled={updating || !settings?.acctLv}>
-              <nav className="order-tabs" aria-label="委托方式">
-                <button className={!advanced ? 'pick' : ''} onClick={() => toggle(false)}>
-                  普通委托
-                </button>
-                <button className={advanced ? 'pick' : ''} onClick={() => toggle(true)}>
-                  策略委托
-                </button>
-              </nav>
-              {advanced ? (
-                <StrategyTicket
-                  kind={strategy}
-                  pick={selectStrategy}
-                  onPlaced={placed}
-                  context={{ instrument: m, last: t.last, level: settings?.acctLv, ...state }}
-                  refresh={refresh}
-                />
-              ) : swap ? (
-                <SwapTicket
-                  {...rules}
-                  state={state}
-                  epoch={
-                    account.epoch('positions', 'orders', 'account') + market.epoch('mark-price')
-                  }
-                  {...{
-                    instrument: m,
-                    qty,
-                    setQty,
-                    balances,
-                    refresh,
-                    price,
-                    setPrice,
-                    kind,
-                    setKind,
-                  }}
-                />
-              ) : (
-                <Ticket
-                  {...rules}
-                  quoteFee={settings?.feeType === '1'}
-                  {...{
-                    instrument: m,
-                    qty,
-                    setQty,
-                    balances,
-                    refresh,
-                    price,
-                    setPrice,
-                    kind,
-                    setKind,
-                  }}
-                />
-              )}
-            </fieldset>
+            <>
+              {checking && <small role="status">{products.error || '正在核对交易对权限…'}</small>}
+              <fieldset disabled={updating || !settings?.acctLv || checking}>
+                <nav className="order-tabs" aria-label="委托方式">
+                  <button className={!advanced ? 'pick' : ''} onClick={() => toggle(false)}>
+                    普通委托
+                  </button>
+                  <button className={advanced ? 'pick' : ''} onClick={() => toggle(true)}>
+                    策略委托
+                  </button>
+                </nav>
+                {advanced ? (
+                  <StrategyTicket
+                    kind={strategy}
+                    pick={selectStrategy}
+                    onPlaced={placed}
+                    context={{ instrument: m, last: t.last, level: settings?.acctLv, ...state }}
+                    refresh={refresh}
+                  />
+                ) : swap ? (
+                  <SwapTicket
+                    {...rules}
+                    state={state}
+                    epoch={
+                      account.epoch('positions', 'orders', 'account') + market.epoch('mark-price')
+                    }
+                    {...{
+                      instrument: m,
+                      qty,
+                      setQty,
+                      balances,
+                      refresh,
+                      price,
+                      setPrice,
+                      kind,
+                      setKind,
+                    }}
+                  />
+                ) : (
+                  <Ticket
+                    {...rules}
+                    quoteFee={settings?.feeType === '1'}
+                    {...{
+                      instrument: m,
+                      qty,
+                      setQty,
+                      balances,
+                      refresh,
+                      price,
+                      setPrice,
+                      kind,
+                      setKind,
+                    }}
+                  />
+                )}
+              </fieldset>
+            </>
           )}
         </div>
       </div>
@@ -257,6 +273,7 @@ export function Terminal({
         />
       )}
       <Activity
+        products={products.data}
         instrument={m}
         epoch={account.epoch}
         refresh={refresh}

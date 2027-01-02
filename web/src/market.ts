@@ -54,6 +54,8 @@ export class ApiError extends Error {
 
 export function message(error: unknown) {
   if (error instanceof ApiError) {
+    if (error.code === '54044') return '该交易对已关闭价格改善，请刷新盘口。';
+    if (error.code === '54046') return '该账户暂时无法使用价格改善流动性。';
     if (error.code === '51006') return '委托价格超出当前限价，请核对最新边界。';
     if (error.code === '50016') return '委托参数不兼容，请核对成交设置。';
     if (error.code === '51506') return '该委托类型不支持改单。';
@@ -216,6 +218,7 @@ export function subscribe(
   refresh: (channel?: string) => void,
   status: (s: string) => void,
   swap = false,
+  depth: Depth = 'books',
 ) {
   let closed = false,
     socket: WebSocket | undefined,
@@ -236,7 +239,7 @@ export function subscribe(
     socket = ws;
     ws.onopen = () => {
       if (closed) return;
-      const args = channels(kind, id, swap);
+      const args = channels(kind, id, swap, depth);
       let ready = kind === 'public';
       function join() {
         ws.send(JSON.stringify({ op: 'subscribe', args }));
@@ -318,8 +321,13 @@ export function subscribe(
     socket?.close();
   };
 }
+export type Depth = 'books' | 'books-rpi';
+export function depthChannel(m: Row): Depth {
+  // A zero spacing is still a configured market. Blank fields mean disabled.
+  return m.rpiMinLevel || m.rpiMinPxBand ? 'books-rpi' : 'books';
+}
 type Channel =
-  | 'books'
+  | Depth
   | 'trades'
   | 'tickers'
   | 'price-limit'
@@ -364,14 +372,19 @@ export function epochOf(current: Versions): Epoch {
     channels.reduce((n, channel) => n + (current.get(channel) ?? 0), current.get('*') ?? 0);
 }
 
-export function useStream(kind: 'public' | 'private' | 'business', id: string, swap = false) {
+export function useStream(
+  kind: 'public' | 'private' | 'business',
+  id: string,
+  swap = false,
+  depth: Depth = 'books',
+) {
   const [status, set] = useState('连接中');
   const [versions, bump] = useReducer(advance, new Map<string, number>());
   useEffect(() => {
     if (!id) return;
     const batch = batchChanges(bump);
     const full = () => batch.schedule();
-    const stop = subscribe(kind, id, batch.schedule, set, swap);
+    const stop = subscribe(kind, id, batch.schedule, set, swap, depth);
     const fallback = window.setInterval(full, 15000);
     window.addEventListener('focus', full);
     return () => {
@@ -380,7 +393,7 @@ export function useStream(kind: 'public' | 'private' | 'business', id: string, s
       window.clearInterval(fallback);
       window.removeEventListener('focus', full);
     };
-  }, [kind, id, swap]);
+  }, [kind, id, swap, depth]);
   return {
     status: id ? status : '未连接',
     epoch: epochOf(versions),
@@ -391,7 +404,12 @@ export function cumulative(rows: Level[]) {
   let sum = 0;
   return rows.map(([px, sz]) => ({ px, sz, total: (sum += +sz) }));
 }
-export function channels(kind: 'public' | 'private' | 'business', id: string, swap: boolean) {
+export function channels(
+  kind: 'public' | 'private' | 'business',
+  id: string,
+  swap: boolean,
+  depth: Depth = 'books',
+) {
   const instType = swap ? 'SWAP' : 'SPOT';
   if (kind === 'business')
     return [
@@ -404,7 +422,7 @@ export function channels(kind: 'public' | 'private' | 'business', id: string, sw
       { channel: 'account' },
       ...(swap ? [{ channel: 'positions', instType }] : []),
     ];
-  const args = ['books', 'trades', 'tickers', 'price-limit'].map((channel) => ({
+  const args = [depth, 'trades', 'tickers', 'price-limit'].map((channel) => ({
     channel,
     instId: id,
   }));

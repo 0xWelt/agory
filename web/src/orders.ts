@@ -9,6 +9,14 @@ export const kinds: Record<string, string> = {
 export const swapKinds: Record<string, string> = { ...kinds, optimal_limit_ioc: '最优 IOC' };
 export const positive = (v: string) =>
   !!v && v.length <= 40 && /^\d+(\.\d+)?$/.test(v) && Number.isFinite(+v) && +v > 0;
+// rpi describes the instrument and maker role. Taker eligibility is still
+// checked on the server. Never retry a rejected order with different terms.
+export function takerAccess(markets: Row[] | undefined, id: string, kind: string) {
+  if (!['limit', 'market', 'fok', 'ioc'].includes(kind)) return {};
+  const role = markets?.find((row) => row.instId === id)?.rpi;
+  return role === '1' || role === '2' ? { rpiTakerAccess: true } : {};
+}
+
 export function payload(instId: string, side: string, ordType: string, px: string, sz: string) {
   return {
     instId,

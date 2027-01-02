@@ -13,10 +13,12 @@ import {
   positive,
   size,
   tradeFee,
+  takerAccess,
   type TradeFees,
 } from './orders';
 
 export type Props = LiveRules & {
+  products?: Row[];
   instrument: Row;
   qty: string;
   setQty: (v: string) => void;
@@ -28,6 +30,7 @@ export type Props = LiveRules & {
   setKind: (k: string) => void;
 };
 export function Ticket({
+  products,
   instrument: m,
   qty,
   setQty,
@@ -72,6 +75,7 @@ export function Ticket({
     try {
       const [r] = await api('trade/order', {
         ...payload(m.instId, side, kind, price, qty),
+        ...takerAccess(products, m.instId, kind),
         ...options.fields,
         ...protect.request,
       });
@@ -308,11 +312,13 @@ function cell(r: Row, key: string) {
   return v;
 }
 function Actions({
+  products,
   instrument,
   r,
   refresh,
   report,
 }: {
+  products?: Row[];
   instrument: Row;
   r: Row;
   refresh: () => void;
@@ -351,10 +357,14 @@ function Actions({
     lock(true);
     report('');
     try {
+      if (amend && !products?.some((p) => p.instId === r.instId)) {
+        report('尚未取得该交易对权限，请稍后再试。');
+        return;
+      }
       await api(amend ? 'trade/amend-order' : 'trade/cancel-order', {
         instId: r.instId,
         ordId: r.ordId,
-        ...(amend ? changes : {}),
+        ...(amend ? { ...changes, ...takerAccess(products, r.instId, r.ordType) } : {}),
       });
       set(false);
       report(amend ? '改单已提交' : '撤单已提交');
@@ -417,12 +427,14 @@ function Actions({
   );
 }
 export function Activity({
+  products,
   instrument,
   epoch,
   balances,
   refresh,
   error,
 }: {
+  products?: Row[];
   instrument: Row;
   epoch: Epoch;
   balances?: Row[];
@@ -489,6 +501,7 @@ export function Activity({
                 {!tab && (
                   <td>
                     <Actions
+                      products={products}
                       key={r.uTime}
                       instrument={instrument}
                       r={r}
