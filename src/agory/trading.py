@@ -11,6 +11,7 @@ from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
 from agory.ledger import asset_code
 from agory.market import fee_groups, inst_id_code, inst_type
 from agory.models import UNIT, Balance, Bill, ExchangeError, Fill, Instrument, fixed, fmt, multiply
+from agory.risk_warning import GEAR
 from agory.swap import CCY, FundingEntry, PositionClose, free_collateral
 
 
@@ -792,6 +793,7 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
                 'mainUid': owner,
                 'acctLv': account.level,
                 'feeType': account.fee_type,
+                'liquidationGear': GEAR,
                 'posMode': ex.position_mode(owner),
                 'acctStpMode': 'cancel_maker',
                 'level': 'Lv1',

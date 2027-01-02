@@ -16,12 +16,15 @@ def _argument(name: str) -> dict[str, str]:
     if name in (
         'instruments',
         'liquidation-orders',
+        'liquidation-warning',
         'orders',
         'positions',
         'orders-algo',
         'algo-advance',
     ):
-        arg['instType'] = 'SWAP' if name in ('liquidation-orders', 'positions') else 'SPOT'
+        arg['instType'] = (
+            'SWAP' if name in ('liquidation-orders', 'liquidation-warning', 'positions') else 'SPOT'
+        )
     elif name not in ('account', 'balance_and_position', 'fills'):
         arg['instId'] = (
             SYM
@@ -110,6 +113,8 @@ def test_channel(subscription: str) -> None:
         if name == 'orders':
             ex.place_order('a', SPOT, side='sell', price='100', size='1')
             ex.place_order('buyer', SPOT, side='buy', price='100', size='1')
+        if name == 'liquidation-warning':
+            ex.set_leverage('a', SYM, 100, mode='isolated')
         if name == 'liquidation-orders':
             spot(ex, '80')
             spot(ex, '80')

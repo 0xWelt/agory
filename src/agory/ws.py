@@ -21,6 +21,7 @@ from agory.market import inst_type
 from agory.models import ExchangeError, Fill
 from agory.portfolio import Portfolio
 from agory.private import EXPIRING, MAX_BODY, expiry, parse_body
+from agory.risk_warning import Warnings
 from agory.sessions import same_origin
 from agory.streams import PAGE, Frame, MarketCursor, business_channel, market_update
 from agory.trading import SINGLE_ORDERS, TRADE, order_event, trade_request
@@ -61,10 +62,14 @@ def _validate(arg: dict[str, str]) -> None:
     elif channel == 'balance_and_position':
         if set(arg) != {'channel'}:
             raise invalid()
-    elif channel in ('orders', 'positions', 'orders-algo', 'algo-advance'):
+    elif channel in ('orders', 'positions', 'orders-algo', 'algo-advance', 'liquidation-warning'):
         if not arg.get('instType'):
             raise ExchangeError('60027', 'Parameter instType cannot be empty')
-        types = ('ANY', 'SWAP') if channel == 'positions' else ('ANY', 'SPOT', 'SWAP')
+        types = (
+            ('ANY', 'SWAP')
+            if channel in ('positions', 'liquidation-warning')
+            else ('ANY', 'SPOT', 'SWAP')
+        )
         allowed = {'channel', 'instType', 'instId', 'instFamily'}
         if channel == 'algo-advance':
             allowed = {'channel', 'instType', 'instId', 'algoId'}
@@ -155,6 +160,7 @@ class Subscription:
     portfolio: Portfolio = field(default_factory=Portfolio)
     seen: int = -1
     second: int = -1
+    warnings: Warnings | None = None
 
     def read(self, ex: Exchange, owner: str) -> list[Frame]:
         seq = ex.store.sequence
@@ -168,6 +174,10 @@ class Subscription:
             return frames
         if business_channel(channel):
             owner = ''
+        if owner and channel == 'liquidation-warning':
+            if self.warnings is None:
+                self.warnings = Warnings()
+            return self.warnings.read(ex, owner, self.arg)
         if owner and channel in ('account', 'positions'):
             return self.portfolio.read(ex, owner, self.arg)
         if not owner and not self.cursor.ready(channel, ms):
@@ -320,7 +330,7 @@ class Socket:
             self.auth.store.listen(
                 self.actor.owner,
                 self.wake,
-                enabled=bool(after & {'orders', 'balance_and_position'}),
+                enabled=bool(after & {'orders', 'balance_and_position', 'liquidation-warning'}),
             )
         self.subs = pending
 
