@@ -13,6 +13,14 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
+class Attachment:
+    id: str
+    fields: tuple[tuple[str, str], ...]
+    code: str = ''
+    reason: str = ''
+
+
+@dataclass(frozen=True, slots=True)
 class Order:
     id: str
     owner: str
@@ -46,6 +54,7 @@ class Order:
     algo_id: str = ''
     algo_client: str = ''
     source: str = ''
+    attachments: tuple[Attachment, ...] = ()
 
     @property
     def active(self) -> bool:

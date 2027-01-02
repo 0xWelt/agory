@@ -4,7 +4,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import algo, swap_account
+from agory import algo, attached, swap_account
 from agory.bars import number
 from agory.book import Order
 from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
@@ -51,6 +51,7 @@ SYMBOL = {'instId'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
 PLACE = SYMBOL | {
     'tdMode',
+    'attachAlgoOrds',
     'side',
     'ordType',
     'sz',
@@ -65,7 +66,7 @@ PLACE = SYMBOL | {
     'reduceOnly',
     'ccy',
 }
-AMEND = IDENTITY | {'newSz', 'newPx', 'reqId', 'cxlOnFail'}
+AMEND = IDENTITY | {'newSz', 'newPx', 'reqId', 'cxlOnFail', 'attachAlgoOrds'}
 
 
 def _invalid(message: str) -> ExchangeError:
@@ -118,6 +119,10 @@ def _params(ex: Exchange, item: object, action: str, *, websocket: bool) -> dict
     _fields(item, {'order': PLACE, 'amend-order': AMEND, 'cancel-order': IDENTITY}[action])
     p = {}
     for key, value in item.items():
+        if key == 'attachAlgoOrds' and not websocket:
+            continue
+        if key == 'attachAlgoOrds':
+            raise _invalid('Unsupported WebSocket order parameter')
         if key in ('cxlOnFail', 'reduceOnly', 'banAmend'):
             if not isinstance(value, bool):
                 raise _invalid(f'Expected boolean {key}')
@@ -187,6 +192,11 @@ def _execute(
     try:
         p = _params(ex, item, action, websocket=websocket)
         symbol = _symbol(ex, p)
+        attachments = (
+            attached.parse(item['attachAlgoOrds'], amend=action == 'amend-order')
+            if isinstance(item, dict) and 'attachAlgoOrds' in item
+            else ()
+        )
         if action == 'order':
             _check_mode(symbol, p)
             receipt = ex.place_order(
@@ -204,6 +214,7 @@ def _execute(
                 pos_side=p.get('posSide', 'net'),
                 reduce_only=p.get('reduceOnly') == 'true',
                 ban_amend=p.get('banAmend') == 'true',
+                attachments=attachments,
                 command_id=token,
             )
             row.update(ordId=receipt.order_id, tag=p.get('tag', ''))
@@ -213,7 +224,7 @@ def _execute(
             if action == 'cancel-order':
                 ex.cancel_order(owner, order.id, command_id=token)
             else:
-                if not ('newPx' in p or 'newSz' in p):
+                if not ('newPx' in p or 'newSz' in p or attachments):
                     raise ExchangeError('51500', 'Missing amendment')
                 row['reqId'] = p.get('reqId', '')
                 ex.amend_order(
@@ -222,6 +233,7 @@ def _execute(
                     price=p.get('newPx'),
                     size=p.get('newSz'),
                     request_id=row['reqId'],
+                    attachments=attachments,
                     cancel_on_fail=p.get('cxlOnFail') == 'true',
                     command_id=token,
                 )
@@ -316,7 +328,7 @@ def _cancel_source(order: Order) -> str:
     }.get(order.reason, '0')
 
 
-def _order_fields(order: Order) -> Row:
+def _order_fields(order: Order, *, event: bool = False) -> Row:
     return {
         'instId': order.symbol,
         'instType': inst_type(order.symbol),
@@ -357,7 +369,7 @@ def _order_fields(order: Order) -> Row:
             if order.algo_id
             else {}
         ),
-        'attachAlgoOrds': [],
+        'attachAlgoOrds': attached.projection(order, event=event) if order.attachments else [],
         'cancelSource': _cancel_source(order),
     }
 
@@ -373,7 +385,7 @@ def order_event(order: Order, fill: Fill | None) -> Row:
     """The WS fill fields describe this update only."""
     amended = not fill and order.reason in ('', 'amend_failed', 'amend_to_filled')
     return dict(
-        _order_fields(order),
+        _order_fields(order, event=True),
         **_execution(fill),
         reqId=order.request_id if amended else '',
         amendResult=order.amend_result if amended and order.reason != 'amend_failed' else '',

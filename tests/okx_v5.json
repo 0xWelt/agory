@@ -275,19 +275,22 @@
       "id": "R43",
       "reference": "order-book-trading-trade-post-amend-multiple-orders",
       "params": "!instId cxlOnFail:boolean ordId clOrdId reqId newSz newPx speedBump newPxUsd newPxVol pxAmendType attachAlgoOrds:array rpiTakerAccess:boolean rpiPxRound:boolean",
-      "data": "ordId clOrdId ts reqId sCode sMsg subCode"
+      "data": "ordId clOrdId ts reqId sCode sMsg subCode",
+      "attachAlgoOrds": "attachAlgoId attachAlgoClOrdId newTpTriggerPx newTpTriggerRatio newTpOrdPx newTpOrdKind newSlTriggerPx newSlTriggerRatio newSlOrdPx newTpTriggerPxType newSlTriggerPxType sz amendPxOnTriggerType newCallbackRatio newCallbackSpread newActivePx"
     },
     "POST /api/v5/trade/amend-order": {
       "id": "R44",
       "reference": "order-book-trading-trade-post-amend-order",
       "params": "!instId cxlOnFail:boolean ordId clOrdId reqId newSz newPx speedBump newPxUsd newPxVol pxAmendType attachAlgoOrds:array rpiTakerAccess:boolean rpiPxRound:boolean",
-      "data": "ordId clOrdId ts reqId sCode sMsg subCode"
+      "data": "ordId clOrdId ts reqId sCode sMsg subCode",
+      "attachAlgoOrds": "attachAlgoId attachAlgoClOrdId newTpTriggerPx newTpTriggerRatio newTpOrdPx newTpOrdKind newSlTriggerPx newSlTriggerRatio newSlOrdPx newTpTriggerPxType newSlTriggerPxType sz amendPxOnTriggerType newCallbackRatio newCallbackSpread newActivePx"
     },
     "POST /api/v5/trade/batch-orders": {
       "id": "R45",
       "reference": "order-book-trading-trade-post-place-multiple-orders",
       "params": "!instId !tdMode ccy clOrdId tag !side posSide !ordType !sz px speedBump outcome pxUsd pxVol reduceOnly:boolean tgtCcy banAmend:boolean pxAmendType tradeQuoteCcy slippagePct stpMode rpiTakerAccess:boolean rpiPxRound:boolean attachAlgoOrds:array",
-      "data": "ordId clOrdId tag ts sCode sMsg subCode"
+      "data": "ordId clOrdId tag ts sCode sMsg subCode",
+      "attachAlgoOrds": "attachAlgoClOrdId tpTriggerPx tpTriggerRatio tpOrdPx tpOrdKind slTriggerPx slTriggerRatio slOrdPx tpTriggerPxType slTriggerPxType sz amendPxOnTriggerType callbackRatio callbackSpread activePx"
     },
     "POST /api/v5/trade/cancel-batch-orders": {
       "id": "R46",
@@ -311,7 +314,8 @@
       "id": "R49",
       "reference": "order-book-trading-trade-post-place-order",
       "params": "!instId !tdMode ccy clOrdId tag !side posSide !ordType !sz px outcome pxUsd pxVol reduceOnly:boolean tgtCcy banAmend:boolean pxAmendType tradeQuoteCcy slippagePct stpMode rpiTakerAccess:boolean rpiPxRound:boolean attachAlgoOrds:array",
-      "data": "ordId clOrdId tag ts sCode sMsg subCode"
+      "data": "ordId clOrdId tag ts sCode sMsg subCode",
+      "attachAlgoOrds": "attachAlgoClOrdId tpTriggerPx tpTriggerRatio tpOrdPx tpOrdKind slTriggerPx slTriggerRatio slOrdPx tpTriggerPxType slTriggerPxType sz amendPxOnTriggerType callbackRatio callbackSpread activePx"
     },
     "POST /api/v5/trade/order-algo": {
       "id": "R50",

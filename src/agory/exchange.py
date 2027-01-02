@@ -2,11 +2,17 @@
 
 import re
 from dataclasses import replace
+from typing import TypedDict, Unpack
 
-from agory import spot, swap, trigger
-from agory.book import Order, Plan, plan, validate_kind
+from agory import attached, spot, swap, trigger
+from agory.book import Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
+
+
+class OrderOptions(TypedDict, total=False):
+    ban_amend: bool
+    attachments: tuple[Attachment, ...]
 
 
 class Exchange(swap.SwapLedger):
@@ -75,6 +81,8 @@ class Exchange(swap.SwapLedger):
         return self.store.records(Fill, owner=owner, symbol=symbol, limit=limit, before=before)
 
     def _save(self, order: Order) -> None:
+        if order.attachments and not order.active:
+            order = attached.finish(self, order)
         self.store.put(order.id, order, owner=order.owner, symbol=order.symbol, active=order.active)
 
     def _cancel(self, order: Order, reason: str) -> None:
@@ -101,6 +109,7 @@ class Exchange(swap.SwapLedger):
         size: str | None = None,
         cancel_on_fail: bool = False,
         request_id: str = '',
+        attachments: tuple[Attachment, ...] = (),
         command_id: str | None = None,
     ) -> Receipt:
         """Amend total size. A price change or increase loses time priority."""
@@ -113,7 +122,7 @@ class Exchange(swap.SwapLedger):
             if not current.active:
                 raise ExchangeError('51503', 'Order already completed')
             original = current
-            if price is None and size is None:
+            if price is None and size is None and not attachments:
                 raise ExchangeError('51000', 'Missing new price or size')
             if not re.fullmatch('[a-zA-Z0-9]{0,32}', request_id):
                 raise ExchangeError('51000', 'Invalid amendment ID')
@@ -125,6 +134,9 @@ class Exchange(swap.SwapLedger):
             updated = replace(
                 current, updated=self.store.clock(), request_id=request_id, amend_result='0'
             )
+            if attachments or current.attachments:
+                updated = attached.amend(self, market, replace(updated, price=px), attachments)
+                updated = replace(updated, price=current.price)
             if qty <= current.filled:
                 released = (swap if market.swap else spot).release(self, market, updated)
                 self._save(
@@ -151,7 +163,8 @@ class Exchange(swap.SwapLedger):
         return self.store.execute(
             owner,
             command_id,
-            ['amend', order_id, price, size, cancel_on_fail, request_id],
+            ['amend', order_id, price, size, cancel_on_fail, request_id]
+            + [dict(i.fields) for i in attachments],
             amend,
             on_failure=failed,
         )
@@ -358,8 +371,12 @@ class Exchange(swap.SwapLedger):
         mode: str = 'cash',
         pos_side: str = 'net',
         reduce_only: bool = False,
-        ban_amend: bool = False,
+        **options: Unpack[OrderOptions],
     ) -> Receipt:
+        if options.keys() - OrderOptions.__optional_keys__:
+            raise ExchangeError('51000', 'Unknown order control')
+        ban_amend = options.get('ban_amend', False)
+        attachments = options.get('attachments', ())
         if not re.fullmatch('[a-zA-Z0-9]{0,32}', client_id) or not re.fullmatch(
             '[a-zA-Z0-9]{0,16}', tag
         ):
@@ -414,6 +431,8 @@ class Exchange(swap.SwapLedger):
                 pos_side=pos_side,
                 reduce_only=reduce_only,
             )
+            if attachments:
+                order = attached.prepare(self, market, order, attachments)
             self._submit(market, order, ban_amend=ban_amend)
             return order.id
 
@@ -422,6 +441,7 @@ class Exchange(swap.SwapLedger):
             command_id,
             ['place', symbol, side, quantity, px, kind, target, client_id, stp, tag]
             + ([mode, pos_side, reduce_only] if derivative else [])
-            + (['banAmend'] if ban_amend else []),
+            + (['banAmend'] if ban_amend else [])
+            + [dict(i.fields) for i in attachments],
             place,
         )

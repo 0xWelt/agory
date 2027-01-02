@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import stops, trailing
+from agory import attached, stops, trailing
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
@@ -103,6 +103,8 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     ):
         raise ExchangeError('51000', 'Invalid ordType or side')
     client = p.get('algoClOrdId', '')
+    if client and attached.reserved(ex, owner, client):
+        raise ExchangeError('51068', 'Duplicate attached strategy ID')
     if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
         raise ExchangeError('51065', 'algoClOrdId already exists')
     if p['ordType'] == trailing.KIND:
