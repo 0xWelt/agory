@@ -1170,3 +1170,38 @@ td input {
 .positions [role='status'] button {
   margin-inline-start: 8px;
 }
+
+.positions .forced-close {
+  background: #3d2f20;
+  color: #ffcb82;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+.positions .pnl-selected {
+  background: #1b1f25;
+}
+.positions .pnl-selected td:first-child {
+  padding-left: 8px;
+}
+.positions .pnl-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin: 4px 8px;
+}
+.pnl-parts > div {
+  flex: 1;
+  min-width: max-content;
+}
+.pnl-parts dt {
+  color: var(--sub);
+}
+.pnl-parts dd {
+  margin: 5px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pnl-parts > div:last-child {
+  padding-left: 18px;
+  border-left: 1px solid #48505f;
+}
