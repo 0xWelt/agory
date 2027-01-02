@@ -474,4 +474,14 @@ isolated opening stop losses. Isolated closing orders and unrelated isolated
 strategies survive cross risk. A risk-canceled entry cannot re-arm exits on the
 liquidating leg. Protection for filled size on a separate isolated leg is retained.
 
-For [isolated](https://www.okx.com/help/vii-introduction-to-the-isolated-mode-of-single-multi-currency-portfolio-margin) and [cross](https://www.okx.com/help/iii-single-currency-margin-cross-margin-trading) perpetual positions, it places a forced order on the local book to reach the previous tier's maximum whole lot. If risk persists, it repeats the check after each step and closes the remaining position at tier one. The order category records the intended reduction (`partial_liquidation` or `full_liquidation`), independently of how much liquidity was available. If liquidity runs out, the next risk pass recalculates the needed size. The simulator processes cross positions individually. Exchange-specific takeover prices, hedged pair netting and liquidity ranking are not reproduced. Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options and real deposits or withdrawals are outside this implementation.
+For [isolated](https://www.okx.com/help/vii-introduction-to-the-isolated-mode-of-single-multi-currency-portfolio-margin) and [cross](https://www.okx.com/help/iii-single-currency-margin-cross-margin-trading) perpetual positions, it places a forced order on the local book to reach the previous tier's maximum whole lot. If risk persists, it repeats the check after each step and closes the remaining position at tier one. The order category records the intended reduction (`partial_liquidation` or `full_liquidation`), independently of how much liquidity was available. If liquidity runs out, the next risk pass recalculates the needed size.
+
+In cross hedge mode, the simulator first offsets opposite legs of the same
+contract at the mark. Both close in one transaction. The transfer generates
+private fills and liquidation updates, without adding public trades or changing
+candles. The simulator rounds the matched notional down to eight decimal places
+on both legs. The remaining risk is rechecked before placing orders on the
+book. Exchange-specific public tape treatment of internal transfers, takeover
+pricing for market orders and liquidity ranking remain unverified.
+
+Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options and real deposits or withdrawals are outside this implementation.

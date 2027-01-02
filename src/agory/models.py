@@ -147,7 +147,7 @@ class Receipt:
 
 
 @dataclass(frozen=True, slots=True)
-class Trade:
+class Execution:
     id: str
     symbol: str
     time: int
@@ -155,6 +155,25 @@ class Trade:
     size: int
     side: str
     rpi: bool = False
+
+    @property
+    def notional(self) -> int:
+        return multiply(self.price, self.size)
+
+
+@dataclass(frozen=True, slots=True)
+class Trade(Execution):
+    """An execution on the public order book."""
+
+
+@dataclass(frozen=True, slots=True)
+class HedgeOffset(Execution):
+    """One side of an internal liquidation transfer at the mark."""
+
+    @property
+    def notional(self) -> int:
+        # The mark can be between ticks. Both legs use the same integer amount.
+        return self.price * self.size // UNIT
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,8 +187,14 @@ class Fill:
     price: int
     size: int
     time: int
-    maker: bool
+    maker: bool | None
     fee: int
     fee_ccy: str
     pnl: int = 0
     rpi: bool = False
+
+    @property
+    def execution_type(self) -> str:
+        if self.maker is None:
+            return ''
+        return 'M' if self.maker else 'T'

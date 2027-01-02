@@ -103,7 +103,7 @@ def _trades(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Fra
     fills = (
         fill
         for fill in ex.store.follow(Fill, cursor.sequence, symbol=arg['instId'])
-        if not fill.maker
+        if fill.maker is False
     )
     frames: list[Frame] = []
     for _, group in groupby(

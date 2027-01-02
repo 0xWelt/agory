@@ -397,7 +397,12 @@ def _cancel_source(order: Order) -> str:
     }.get(order.reason, '0')
 
 
-def _order_fields(order: Order, *, event: bool = False) -> Row:
+def _order_fields(order: Order, fill: Fill | None, *, event: bool = False) -> Row:
+    # A single hedge transfer takes the mark exactly, even when its settled
+    # notional was truncated to the smallest currency unit.
+    avg = fmt(order.value * UNIT // order.filled) if order.filled else ''
+    if fill and fill.maker is None:
+        avg = fmt(fill.price)
     return {
         'instId': order.symbol,
         'instType': inst_type(order.symbol),
@@ -410,7 +415,7 @@ def _order_fields(order: Order, *, event: bool = False) -> Row:
         'px': fmt(order.price) if order.price else '',
         'sz': fmt(order.budget or order.size),
         'accFillSz': fmt(order.filled),
-        'avgPx': fmt(order.value * UNIT // order.filled) if order.filled else '',
+        'avgPx': avg,
         'state': order.state,
         'cTime': str(order.created),
         'uTime': str(order.updated),
@@ -461,6 +466,8 @@ def order_row(ex: Exchange, order: Order) -> Row:
     reason = order.reason.replace('_', ' ') if order.state == 'canceled' else ''
     if order.reason == 'cancel_all_after':
         reason = 'Cancel all after triggered'
+    elif order.reason in ('liquidation', 'insufficient_margin'):
+        reason = 'Order canceled: Risk cancellation was triggered. Pending order was canceled due to insufficient maintenance margin ratio and forced-liquidation risk.'
     elif order.reason == 'match_limit':
         reason = 'The order exceeds the maximum number of order matches per taker order'
     elif order.reason == 'chase_limit':
@@ -477,18 +484,18 @@ def order_row(ex: Exchange, order: Order) -> Row:
         reason = 'Order canceled: The order price is beyond the limit'
     elif order.reason == 'price_protection':
         reason = 'Order canceled: Price limit verification failed because the price difference between counterparties exceeds 5%'
-    return dict(_order_fields(order), **_execution(latest), cancelSourceReason=reason)
+    return dict(_order_fields(order, latest), **_execution(latest), cancelSourceReason=reason)
 
 
 def order_event(order: Order, fill: Fill | None) -> Row:
     """The WS fill fields describe this update only."""
     amended = not fill and order.reason in ('', 'amend_failed', 'amend_to_filled')
     return dict(
-        _order_fields(order, event=True),
+        _order_fields(order, fill, event=True),
         **_execution(fill),
         reqId=order.request_id if amended else '',
         amendResult=order.amend_result if amended and order.reason != 'amend_failed' else '',
-        execType=('M' if fill.maker else 'T') if fill else '',
+        execType=fill.execution_type if fill else '',
         fillFee=fmt(-fill.fee) if fill else '0',
         fillFeeCcy=fill.fee_ccy if fill else '',
         fillPnl=fmt(fill.pnl) if fill else '0',
@@ -522,7 +529,7 @@ def fill_row(ex: Exchange, fill: Fill) -> Row:
         tag=order.tag,
         side=fill.side,
         billId=fill.id,
-        execType='M' if fill.maker else 'T',
+        execType='' if order.liquidation else fill.execution_type,
         fillPnl=fmt(fill.pnl),
         fee=fmt(-fill.fee),
         feeCcy=fill.fee_ccy,
@@ -649,7 +656,7 @@ def _bill_details(ex: Exchange, b: Bill) -> Row | None:
             pnl=fmt(fill.pnl),
             fee=fmt(-fill.fee) if b.currency == fill.fee_ccy else '0',
             fillTime=str(fill.time),
-            execType='M' if fill.maker else 'T',
+            execType=fill.execution_type,
         )
     else:
         return None

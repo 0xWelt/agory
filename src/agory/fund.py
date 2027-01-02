@@ -28,7 +28,7 @@ def movements(ex: Exchange, symbol: str) -> Iterator[tuple[int, str, int]]:
     sql = """SELECT e.payload, source.symbol
              FROM latest l JOIN events e USING(seq)
              LEFT JOIN events source ON source.seq=CAST(json_extract(e.payload,'$.reference') AS INTEGER)
-               AND source.kind IN ('Trade', 'FundingEntry')
+               AND source.kind IN ('Trade', 'FundingEntry','HedgeOffset')
              WHERE l.kind='Bill' AND l.owner=? AND l.owner<>''
              ORDER BY l.seq"""
     for raw, source in ex.store.db.execute(sql, (INSURANCE,)):
