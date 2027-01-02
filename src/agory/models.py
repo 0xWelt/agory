@@ -49,6 +49,7 @@ class RpiRules:
     bps: int = 20
     limit: int = 0
     excluded: tuple[str, ...] = ()
+    delay_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)

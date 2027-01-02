@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
     from agory.exchange import Exchange
+    from agory.speed import Admission
 
 type Row = dict[str, Any]
 TRADE = '/api/v5/trade/'
@@ -215,12 +216,27 @@ def _receipt(ex: Exchange, action: str, item: object) -> Row:
 
 
 def _execute(
-    ex: Exchange, owner: str, action: str, item: object, token: str | None, *, websocket: bool
+    ex: Exchange,
+    owner: str,
+    action: str,
+    item: object,
+    token: str | None,
+    *,
+    websocket: bool,
+    admission: Admission | None = None,
 ) -> Row:
     row = _receipt(ex, action, item)
     try:
         p = _params(ex, item, action, websocket=websocket)
         symbol = _symbol(ex, p)
+        if admission is not None:
+
+            def execute(oid: str) -> Row:
+                request = dict(item, ordId=oid) if oid and isinstance(item, dict) else item
+                return _execute(ex, owner, action, request, token, websocket=websocket)
+
+            if admission.hold(action, p, row, execute):
+                return row
         attachments = (
             attached.parse(item['attachAlgoOrds'], amend=action == 'amend-order')
             if isinstance(item, dict) and 'attachAlgoOrds' in item
@@ -289,6 +305,7 @@ def trade_request(
     *,
     command_id: str | None = None,
     websocket: bool = False,
+    admission: Admission | None = None,
 ) -> Row:
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST:
@@ -301,7 +318,7 @@ def trade_request(
         }[path]
         return {'code': '0', 'msg': '', 'data': [operation(ex, owner, body)]}
     if path in algo.WRITE:
-        return _result(algo.execute(ex, owner, path, body))
+        return order_result(algo.execute(ex, owner, path, body))
     batch = 'batch-' in path
     items = body if batch else [body]
     if not isinstance(items, list) or not items:
@@ -332,11 +349,13 @@ def trade_request(
             # Separate single and batch keys, keeping 128-character IDs within journal limits.
             scope = f'batch:{i}' if batch else 'single'
             token = sha256(f'{scope}:{command_id}'.encode()).hexdigest()
-        rows.append(_execute(ex, owner, action, item, token, websocket=websocket))
-    return _result(rows)
+        rows.append(
+            _execute(ex, owner, action, item, token, websocket=websocket, admission=admission)
+        )
+    return order_result(rows)
 
 
-def _result(rows: list[Row]) -> Row:
+def order_result(rows: list[Row]) -> Row:
     failures = sum(row['sCode'] != '0' for row in rows)
     code = '1' if failures == len(rows) else '2' if failures else '0'
     return {

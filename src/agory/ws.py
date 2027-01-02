@@ -23,6 +23,7 @@ from agory.portfolio import Portfolio
 from agory.private import EXPIRING, MAX_BODY, expiry, parse_body
 from agory.risk_warning import Warnings
 from agory.sessions import same_origin
+from agory.speed import Admission
 from agory.streams import (
     DEPTH,
     DEPTH_PRIORITY,
@@ -265,6 +266,8 @@ class Socket:
         with self.auth.store.lock:
             self.service.state.limits.connect(ws.client.host if ws.client else '')
         self.last_sent = self.limits.clock()
+        self.admission: Admission | None = None
+        self.pending: list[tuple[Admission, Frame]] = []
 
     def refresh(self) -> None:
         if not self.actor:
@@ -457,9 +460,22 @@ class Socket:
                 args if batch else args[0],
                 websocket=True,
             )
-            reply = trade_request(
-                self.auth.ex, self.actor.owner, path, args if batch else args[0], websocket=True
+            admission = Admission.for_order(
+                self.service.state.speed,
+                self.actor,
+                deadline if path in EXPIRING else None,
+                args if batch else args[0],
             )
+            reply = trade_request(
+                self.auth.ex,
+                self.actor.owner,
+                path,
+                args if batch else args[0],
+                websocket=True,
+                admission=admission,
+            )
+            if admission and admission.waiting:
+                self.admission = admission
         except ExchangeError as exc:
             reply = {'code': exc.code, 'msg': str(exc), 'data': []}
         return dict(reply, op=op, inTime=str(now * 1000))
@@ -471,11 +487,34 @@ class Socket:
             writer = self.service.state.writer
             send = writer.order if OPS[op] in SINGLE_ORDERS else writer.submit
             frames = await send(self._process, message)
+            if self.admission:
+                # Keep receiving messages, including an amend or cancellation
+                # for the very order waiting on this connection.
+                admission, self.admission = self.admission, None
+                self.pending.append((admission, frames[0]))
+                for _, job in admission.waiting:
+                    job.add_done_callback(
+                        lambda _: self.changed.loop.call_soon_threadsafe(self.changed.set)
+                    )
+                return []
             for frame in frames:
                 if 'inTime' in frame:
                     frame['outTime'] = str(self.auth.store.clock() * 1000)
             return frames
         return await run_in_threadpool(self._process, message)
+
+    def completed(self) -> list[Frame]:
+        ready = []
+        waiting = []
+        for admission, frame in self.pending:
+            if admission.ready():
+                admission.finish(frame)
+                frame['outTime'] = str(self.auth.store.clock() * 1000)
+                ready.append(frame)
+            else:
+                waiting.append((admission, frame))
+        self.pending = waiting
+        return ready
 
     def _process(self, message: object) -> list[Frame]:
         request_id = ''
@@ -577,6 +616,8 @@ async def _dispatch(websocket: WebSocket, socket: Socket) -> None:
                 ping = raw == b'ping'
                 if not ping:
                     frames = await socket.handle(raw)
+            if socket.pending:
+                frames.extend(socket.completed())
             if socket.subs:
                 frames.extend(await run_in_threadpool(socket.updates))
             elif socket.actor and (incoming is None or ping):
