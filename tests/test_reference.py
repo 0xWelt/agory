@@ -13,11 +13,13 @@ from agory.server import create_app
 from agory.ws import OPS
 
 from tests.okx import CANDLES, EXAMPLE_FIELDS, EXPIRING, REST, WS, check_row, fields, required
+from tests.test_move_api import ROOT, instruction, seed_http
 from tests.test_private_http import signed
 
 
 if TYPE_CHECKING:
     from agory import Exchange
+    from agory.identity import Identity
 
     from tests.okx import Case, Row
 
@@ -378,6 +380,14 @@ def _funding(wire: Wire) -> None:
     assert send('asset/bills-history', {'ccy': 'BTC'})['bal'] == '1'
 
 
+def _move_examples(wire: Wire, ex: Exchange, auth: Identity) -> None:
+    pos = seed_http(ex)
+    master = Wire(wire.web, auth.new_key(ROOT, 'moves', trade=True))
+    receipt = master.send('account/move-positions', instruction(pos), post=True)
+    master.send('account/move-positions-history', {'blockTdId': receipt['blockTdId']})
+    wire.seen.update(master.seen)
+
+
 def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
     app = create_app()
     with TestClient(app, client=('127.0.0.1', 2345)) as web:
@@ -427,7 +437,10 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
             if not operation.startswith('GET '):
                 continue
             endpoint = operation.removeprefix('GET /api/v5/')
-            if endpoint == 'public/funding-rate-history' or case['id'] in wire.seen:
+            if (
+                endpoint in ('public/funding-rate-history', 'account/move-positions-history')
+                or case['id'] in wire.seen
+            ):
                 continue
             query = {k: values[k] for k in required(case['params'])}
             if 'index-' in endpoint and endpoint != 'market/index-components':
@@ -458,6 +471,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
             finally:
                 ex.store.clock = clock
         send('public/funding-rate-history', {'instId': SWAP})
+        _move_examples(wire, ex, app.state.identity)
         assert wire.seen == {case['id'] for case in REST.values()}
 
 

@@ -13,6 +13,8 @@ from agory import (
     fund,
     funding,
     iceberg,
+    move_api,
+    moves,
     rsi,
     subaccounts,
     subkeys,
@@ -46,6 +48,7 @@ _QUERY_PATHS = {
 _QUERIES = {
     **PUBLIC_PARAMS,
     **algo.QUERIES,
+    'move-positions-history': move_api.PARAMS,
     'balance': 'ccy',
     'balances': 'ccy',
     'asset-valuation': 'ccy',
@@ -107,6 +110,7 @@ _ENUMS = {
 _SETTINGS = {
     **algo.BODIES,
     **subkeys.BODIES,
+    move_api.PATH: (move_api.FIELDS, move_api.FIELDS),
     subaccounts.PERMISSION: ('subAcct canTransOut', 'subAcct'),
     funding.SIBLINGS: (
         'ccy amt from to fromSubAccount toSubAccount loanTrans omitPosRisk',
@@ -126,6 +130,17 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'move-positions': {
+        'fromAcct': '0',
+        'toAcct': 'member01',
+        'legs': [
+            {
+                'from': {'posId': '1', 'side': 'sell', 'sz': '1'},
+                'to': {'tdMode': 'cross', 'posSide': 'net'},
+            }
+        ],
+        'clientId': 'move1',
+    },
     'set-transfer-out': {'subAcct': 'alpha01', 'canTransOut': True},
     'subaccount/transfer': {
         'fromSubAccount': 'alpha01',
@@ -319,6 +334,19 @@ def _instructions(path: str) -> Schema:
 
 def _account_fields(item: Schema, path: str) -> None:
     props = item['properties']
+    if path == move_api.PATH:
+        props['clientId']['pattern'] = '^' + moves.CLIENT.pattern + '$'
+        source = _object('posId side sz')
+        source.update(required=['posId', 'side', 'sz'], additionalProperties=False)
+        source['properties']['side']['enum'] = ['buy', 'sell']
+        dest = _object('tdMode posSide ccy')
+        dest['additionalProperties'] = False
+        dest['properties']['tdMode'].update(enum=['cross', 'isolated'], default='cross')
+        dest['properties']['posSide']['enum'] = ['net', 'long', 'short']
+        dest['properties']['ccy']['const'] = 'USDT'
+        leg = _object('', **{'from': source, 'to': dest})
+        leg.update(required=['from', 'to'], additionalProperties=False)
+        props['legs'] = {**_array(leg), 'minItems': 1, 'maxItems': moves.MAX_LEGS}
     if path in subkeys.WRITE:
         _key_fields(props)
     if path == subaccounts.CREATE:
@@ -562,6 +590,16 @@ def _reference(name: str) -> Schema:
     return {'$ref': '#/components/schemas/' + name}
 
 
+def _move_record(*, receipt: bool) -> Schema:
+    status = ' sCode sMsg' if receipt else ''
+    sender = _object('instId posId px side sz' + status)
+    receiver = _object('instId px side sz tdMode posSide ccy' + status)
+    return _object(
+        'clientId blockTdId state ts fromAcct toAcct',
+        legs=_array(_object('', **{'from': sender, 'to': receiver})),
+    )
+
+
 def _components() -> dict[str, Schema]:
     integer = {'type': 'integer'}
     levels = _array(_array({'type': 'string'}))
@@ -652,6 +690,8 @@ def _components() -> dict[str, Schema]:
                 )
             ),
         ),
+        'MoveReceipt': _move_record(receipt=True),
+        'MoveHistory': _move_record(receipt=False),
         'PositionMode': _object('posMode'),
         'SetLeverage': _object('instId lever mgnMode posSide'),
         'Leverage': _object('instId ccy lever mgnMode posSide'),
@@ -705,6 +745,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'bills-history': 'FundingBill',
         'list': 'SubAccount',
         'bills-archive': 'Bill',
+        'move-positions': 'MoveReceipt',
+        'move-positions-history': 'MoveHistory',
         'positions': 'Position',
         'positions-history': 'ClosedPosition',
         'account-position-risk': 'Risk',
@@ -785,6 +827,10 @@ def _strategy_query(operation: Schema, path: str) -> None:
 
 
 def _account_query(operation: Schema, path: str, fields_by_name: Schema) -> None:
+    if path == move_api.HISTORY:
+        fields_by_name['state']['enum'] = ['pending', 'filled']
+        fields_by_name['limit']['default'] = '100'
+        fields_by_name['clientId']['pattern'] = '^' + moves.CLIENT.pattern + '$'
     if path == valuation.PATH:
         fields_by_name['ccy'].update(enum=valuation.CURRENCIES, default='BTC')
     if path in asset_bills.PARAMS:
@@ -888,6 +934,10 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
         operation['security'] = [{k: [] for k in _HEADER_AUTH}]
         operation['description'] = (
             'Sign the exact path, query string and body with a simulator API key.'
+        )
+    if path in (move_api.PATH, move_api.HISTORY):
+        operation['description'] += (
+            ' VIP6 or higher master key only. Use 0 for the master and names for sub-accounts.'
         )
     if path in subkeys.WRITE:
         operation['description'] += ' Master account only. Writes require an IP-bound trade key.'

@@ -8,12 +8,14 @@ from urllib.parse import urlencode
 from fastapi.openapi.models import OpenAPI
 from fastapi.testclient import TestClient
 
+from agory import move_api
 from agory.market import PUBLIC_PATHS
 from agory.server import create_app
 from agory.trading import ACCOUNT, PRIVATE_GET, PRIVATE_POST, TRADE
 
 from tests.okx import EXPIRING
 from tests.test_identity import ADMIN, LOCAL, SESSION
+from tests.test_move_api import ROOT, seed_http
 from tests.test_private_http import signed
 from tests.test_swap import SPOT, SYM
 
@@ -73,6 +75,25 @@ def test_openapi_describes_raw_request_handlers():
             )
 
 
+def _post_example(op: Schema, path: str, order_id: str) -> Any:
+    headers = {v['name'] for v in op.get('parameters', [])}
+    assert headers == ({'expTime'} if path.rsplit('/', maxsplit=1)[-1] in EXPIRING else set())
+    definition = op['requestBody']['content']['application/json']
+    example = deepcopy(definition['example'])
+    shape = definition['schema']
+    item = example
+    if 'batch-' in path or path.endswith('cancel-algos'):
+        assert shape['maxItems'] == (10 if path.endswith('cancel-algos') else 20)
+        shape = shape['items']
+        item = example[0]
+    if path == move_api.PATH:
+        item['legs'][0]['from']['posId'] = order_id
+    elif order_id:
+        item[next(k for k in ('apiKey', 'algoId', 'ordId') if k in item)] = order_id
+    assert shape['properties'].keys() >= item.keys() >= set(shape.get('required', []))
+    return example
+
+
 def test_post_examples_in_order_and_batch_forms():
     app = create_app()
     with TestClient(app, client=LOCAL) as web:
@@ -89,21 +110,7 @@ def test_post_examples_in_order_and_batch_forms():
         def send(path: str, order_id: str = '') -> dict[str, Any]:
             seen.add(path)
             op = spec[path]['post']
-            headers = {v['name'] for v in op.get('parameters', [])}
-            assert headers == (
-                {'expTime'} if path.rsplit('/', maxsplit=1)[-1] in EXPIRING else set()
-            )
-            definition = op['requestBody']['content']['application/json']
-            example = deepcopy(definition['example'])
-            shape = definition['schema']
-            item = example
-            if 'batch-' in path or path.endswith('cancel-algos'):
-                assert shape['maxItems'] == (10 if path.endswith('cancel-algos') else 20)
-                shape = shape['items']
-                item = example[0]
-            if order_id:
-                item[next(k for k in ('apiKey', 'algoId', 'ordId') if k in item)] = order_id
-            assert shape['properties'].keys() >= item.keys() >= set(shape.get('required', []))
+            example = _post_example(op, path, order_id)
             body = json.dumps(example).encode()
             result = web.post(path, content=body, headers=signed(key, 'POST', path, body)).json()
             assert result['code'] == '0', result
@@ -145,6 +152,9 @@ def test_post_examples_in_order_and_batch_forms():
         ex.credit('alpha01', 'USDT', '2')
         assert send('/api/v5/users/subaccount/set-transfer-out')['canTransOut'] is True
         assert send('/api/v5/asset/subaccount/transfer')['transId'].isdigit()
+        pos = seed_http(ex)
+        key = app.state.identity.new_key(ROOT, 'moves', trade=True)
+        assert send(move_api.PATH, pos)['state'] == 'filled'
         assert seen == set(PRIVATE_POST)
 
 
@@ -188,6 +198,8 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             'mgnMode': 'isolated',
             'tdMode': 'isolated',
         }
+        ex.create_account(ROOT, vip=6)
+        vip = app.state.identity.new_key(ROOT, 'history', trade=False)
         for path in (*PUBLIC_PATHS, *PRIVATE_GET):
             op = spec[path]['get']
             parameters = {p['name']: p for p in op['parameters']}
@@ -206,7 +218,11 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
                 query.update(instId=SYM)
             assert query.keys() <= parameters.keys()
             target = path + ('?' + urlencode(query) if query else '')
-            headers = signed(key, 'GET', target) if path in PRIVATE_GET else {}
+            headers = (
+                signed(vip if path == move_api.HISTORY else key, 'GET', target)
+                if path in PRIVATE_GET
+                else {}
+            )
             result = web.get(target, headers=headers).json()
             assert result['code'] == '0', (path, result)
             if path == '/api/v5/asset/transfer-state':

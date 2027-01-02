@@ -11,6 +11,7 @@ from agory import (
     attached,
     caa,
     funding,
+    move_api,
     spot,
     subaccounts,
     subkeys,
@@ -42,7 +43,7 @@ PRIVATE_GET = (
     (account_mode.PRECHECK, subaccounts.LIST, subkeys.APIKEY)
     + algo.READ
     + funding.READ
-    + (asset_bills.MEMBERS, valuation.PATH)
+    + (asset_bills.MEMBERS, valuation.PATH, move_api.HISTORY)
     + tuple(asset_bills.PARAMS)
     + tuple(subaccounts.BALANCES)
     + swap_account.READ
@@ -81,7 +82,14 @@ PRIVATE_POST = (
     + algo.WRITE
     + subaccounts.WRITE
     + subkeys.WRITE
-    + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER, funding.SIBLINGS)
+    + (
+        caa.PATH,
+        account_mode.SWITCH,
+        account_mode.FEE_TYPE,
+        funding.TRANSFER,
+        funding.SIBLINGS,
+        move_api.PATH,
+    )
 )
 RPI_FLAGS = {'rpiTakerAccess', 'rpiPxRound'}
 SYMBOL = {'instId'}
@@ -334,11 +342,13 @@ def trade_request(
         account_mode.FEE_TYPE,
         funding.TRANSFER,
         funding.SIBLINGS,
+        move_api.PATH,
     ):
         operation = {
             caa.PATH: caa.configure,
             funding.TRANSFER: funding.move,
             funding.SIBLINGS: funding.between,
+            move_api.PATH: move_api.move,
             account_mode.SWITCH: account_mode.switch,
             account_mode.FEE_TYPE: account_mode.set_fee_type,
         }[path]
@@ -926,6 +936,7 @@ _MASTER_READERS = {
     subaccounts.LIST: subaccounts.listing,
     subkeys.APIKEY: subkeys.query,
     asset_bills.MEMBERS: asset_bills.members,
+    move_api.HISTORY: move_api.history,
 }
 
 
