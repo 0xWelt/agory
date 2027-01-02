@@ -60,6 +60,7 @@ async def reject(_request: Request, exc: Exception) -> JSONResponse:
         )
     result = response([], code=exc.code, msg=str(exc))
     if exc.code in (
+        '50101',
         '50102',
         '50103',
         '50104',
@@ -247,7 +248,7 @@ def _reader(ex: Exchange, readers: ExitStack) -> Exchange:
     return readers.enter_context(Exchange(path, clock=clock, _read_only=True))
 
 
-def create_app(path: str | Path = ':memory:') -> FastAPI:
+def create_app(path: str | Path = ':memory:', *, demo_adjustments: bool = False) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         with Exchange.open(path) as ex, ExitStack() as resources:
@@ -257,6 +258,7 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             if spot and spot.enabled and not ex.store.get(Instrument, 'BTC-USDT-SWAP'):
                 ex.add_swap('BTC-USDT-SWAP')
             application.state.exchange = ex
+            application.state.demo_adjustments = demo_adjustments
             application.state.identity = Identity(ex)
             application.state.login_times = deque()
             application.state.rpi_books = {}

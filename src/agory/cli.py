@@ -32,6 +32,11 @@ def main() -> None:
     init = commands.add_parser('init', help='Create the administrator from a terminal')
     init.add_argument('--admin', required=True, help='Local administrator name')
     serve = commands.add_parser('serve', help='Serve the exchange, trading terminal and APIs')
+    serve.add_argument(
+        '--demo-adjustments',
+        action='store_true',
+        help='Allow signed trading keys to adjust their own simulated balances',
+    )
     serve.add_argument('--host', default='127.0.0.1', help='Bind address (default 127.0.0.1)')
     serve.add_argument('--port', type=int, default=8000)
     for command in (init, serve):
@@ -46,7 +51,7 @@ def main() -> None:
             parser.error(str(exc))
         return
     uvicorn.run(
-        create_app(args.db),
+        create_app(args.db, demo_adjustments=args.demo_adjustments),
         host=args.host,
         port=args.port,
         forwarded_allow_ips=os.environ.get('FORWARDED_ALLOW_IPS', ''),

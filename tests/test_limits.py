@@ -17,6 +17,9 @@ from tests.test_swap import SPOT, SYM, Clock
 from tests.test_ws import PRIVATE, login
 
 
+# The demo ledger atomically counts successful increases per UTC day (R104).
+DAILY = {'POST /api/v5/account/demo-adjust-balance'}
+
 # R01-R103 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
     2: 'R72 R90 R91',
@@ -34,8 +37,9 @@ CAPS = {name: cap for cap, names in GROUPS.items() for name in names.split()}
 
 
 def test_limits_inventory() -> None:
-    assert RULES.keys() == REST.keys()
-    assert set(CAPS) == {item['id'] for item in REST.values()}
+    assert RULES.keys().isdisjoint(DAILY)
+    assert RULES.keys() | DAILY == REST.keys()
+    assert set(CAPS) == {item['id'] for name, item in REST.items() if name not in DAILY}
 
 
 def post(web: TestClient, key: dict[str, str], target: str, body: object) -> dict[str, Any]:
@@ -132,7 +136,7 @@ def test_one_order_batches_share_single_quota_across_rest_and_ws() -> None:
         assert ex.get_order('alice', oid).state == 'canceled'
 
 
-@pytest.mark.parametrize('operation', REST)
+@pytest.mark.parametrize('operation', sorted(REST.keys() - DAILY))
 def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> None:
     n = int(REST[operation]['id'][1:])
     cap = CAPS[REST[operation]['id']]
