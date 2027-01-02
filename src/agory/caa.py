@@ -59,6 +59,8 @@ def configure(ex: Exchange, owner: str, body: object) -> dict[str, str]:
     with ex.store.transaction(write=True):
         ex.account(owner)
         now = ex.store.clock()
+        if ex.store.next_opening is not None and ex.store.next_opening <= now:
+            ex._open_due(now)
         # Late heartbeats cannot postpone a timer that has already fired.
         expire(ex, now, owner=owner)
         deadline = now + int(seconds) * 1000 if seconds != '0' else 0

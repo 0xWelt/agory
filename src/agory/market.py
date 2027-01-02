@@ -124,6 +124,8 @@ def fee_groups(ex: Exchange) -> dict[str, str]:
 def _instrument(m: Instrument, group: str) -> dict[str, object]:
     swap = m.swap
     family = m.symbol.removesuffix('-SWAP') if swap else ''
+    limit_cap = m.amount_cap(market=False)
+    market_cap = m.amount_cap(market=True)
     return {
         'instId': m.symbol,
         'instIdCode': inst_id_code(m.symbol),
@@ -146,7 +148,8 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
         'ctType': 'linear' if swap else '',
         'listTime': str(m.listed) if m.listed is not None else '',
         'auctionEndTime': '',
-        'contTdSwTime': '',
+        'contTdSwTime': str(m.opening.end) if m.opening else '',
+        'openType': 'pre_quote' if m.opening else '',
         'initPxLmtPct': fmt(m.initial_limit) if m.swap else '',
         'floatPxLmtPct': fmt(bands.Y) if m.quote == 'USDT' else '',
         'maxPxLmtPct': fmt(bands.Z) if m.quote == 'USDT' else '',
@@ -155,8 +158,8 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
         'ruleType': 'normal',
         'maxLmtSz': '',
         'maxMktSz': '',
-        'maxLmtAmt': fmt(m.limit_amount) if m.limit_amount else '',
-        'maxMktAmt': fmt(m.market_amount) if m.market_amount else '',
+        'maxLmtAmt': fmt(limit_cap) if limit_cap else '',
+        'maxMktAmt': fmt(market_cap) if market_cap else '',
     }
 
 

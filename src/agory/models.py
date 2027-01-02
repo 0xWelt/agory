@@ -53,6 +53,32 @@ class RpiRules:
 
 
 @dataclass(frozen=True, slots=True)
+class PreQuote:
+    """Local USDT spot listing terms. Prices must lie on the pair's tick grid."""
+
+    end: int
+    max_buy: str
+    min_sell: str
+
+
+OPEN_WINDOW = 5 * 60 * 1000
+
+
+@dataclass(frozen=True, slots=True)
+class Opening:
+    end: int
+    buy: int
+    sell: int
+    stage: str = 'collect'
+
+    @property
+    def due(self) -> int | None:
+        if self.stage == 'collect':
+            return self.end
+        return self.end + OPEN_WINDOW if self.stage == 'guard' else None
+
+
+@dataclass(frozen=True, slots=True)
 class Instrument:
     symbol: str
     base: str
@@ -70,6 +96,7 @@ class Instrument:
     depth_protection: bool = False
     limit_amount: int = 0
     market_amount: int = 0
+    opening: Opening | None = None
 
     def __post_init__(self) -> None:
         if self.depth_protection and not (self.swap and self.enabled):
@@ -82,12 +109,30 @@ class Instrument:
         if not 0 <= min(self.maker, self.taker) <= max(self.maker, self.taker) < UNIT:
             raise ExchangeError('51000', 'Invalid fee rate')
 
+    @property
+    def collecting(self) -> bool:
+        return self.opening is not None and self.opening.stage == 'collect'
+
+    @property
+    def continuous_start(self) -> int | None:
+        return self.opening.end if self.opening else self.listed
+
+    def amount_cap(self, *, market: bool) -> int:
+        limit = self.market_amount if market else self.limit_amount
+        if self.opening and self.opening.stage == 'guard':
+            return min(limit or 10_000 * UNIT, 10_000 * UNIT)
+        return limit
+
     def check_amount(self, value: int, *, market: bool) -> None:
-        cap = self.market_amount if market else self.limit_amount
+        cap = self.amount_cap(market=market)
         if cap and value > cap:
             raise ExchangeError('51185', f'The maximum value allowed per order is {fmt(cap)} USD')
 
     def require_trading(self, kind: str = '') -> None:
+        if self.collecting and kind != 'limit':
+            raise ExchangeError(
+                '51196', 'You can only place limit orders during the pre-quote phase.'
+            )
         if self.depth_protection and kind != 'post_only':
             raise ExchangeError(
                 '54012',

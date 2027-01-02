@@ -649,7 +649,7 @@ def _components() -> dict[str, Schema]:
         advChaseParams=_array(_object(chase.FIELDS)),
         attachAlgoOrds=_array(_object(attached.TRIGGER_FIELDS)),
     )
-    listing = 'initPxLmtPct floatPxLmtPct maxPxLmtPct instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime auctionEndTime contTdSwTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
+    listing = 'initPxLmtPct floatPxLmtPct maxPxLmtPct instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime auctionEndTime contTdSwTime openType expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
     return {
         'Instrument': _object(listing + ' rpiMinLevel rpiMinPxBand', instIdCode=integer),
         'AccountInstrument': _object(

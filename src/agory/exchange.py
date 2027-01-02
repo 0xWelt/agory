@@ -10,6 +10,7 @@ from agory import (
     chase,
     iceberg,
     market_orders,
+    opening,
     pending,
     rpi,
     split,
@@ -42,6 +43,9 @@ class OrderOptions(TypedDict, total=False):
 
 
 class Exchange(swap.SwapLedger):
+    def _open_due(self, now: int) -> None:
+        opening.advance(self, now)
+
     def tick(self) -> Receipt:
         return swap.tick(self)
 
@@ -226,7 +230,9 @@ class Exchange(swap.SwapLedger):
             self._cancel(self.get_order(owner, order_id), 'user')
             return order_id
 
-        return self.store.execute(owner, command_id, ['cancel', order_id], cancel)
+        return self.store.execute(
+            owner, command_id, ['cancel', order_id], cancel, on_opening=self._open_due
+        )
 
     def amend_order(
         self,
@@ -331,6 +337,7 @@ class Exchange(swap.SwapLedger):
             + [dict(i.fields) for i in attachments],
             amend,
             on_failure=failed,
+            on_opening=self._open_due,
         )
 
     def close_position(
@@ -512,6 +519,12 @@ class Exchange(swap.SwapLedger):
             self._cancel(taker, 'post_only')
             return
         self._save(taker)
+        self._sweep(market, taker, matched, liquidation_mark)
+
+    def _sweep(
+        self, market: Instrument, taker: Order, matched: Plan, liquidation_mark: int = 0
+    ) -> None:
+        """Settle the plan for an order whose funds are already reserved."""
         exits: list[Order] | None = [] if market.swap and matched.actions else None
         clearance = (
             swap.clearance_rate(taker.symbol, liquidation_mark, matched.filled)
@@ -562,8 +575,10 @@ class Exchange(swap.SwapLedger):
         )
         if order.reduce_only and order.size % market.lot:
             raise ExchangeError('51121', 'Invalid order size')
-        if market.limit_amount and order.kind != 'market' and order.price:
+        if (market.limit_amount or market.opening) and order.kind != 'market' and order.price:
             market.check_amount(multiply(order.price, order.size), market=False)
+        if market.collecting:
+            return order, Plan(())
         book = self.store.book(order.symbol)
         if market.swap:
             matched = plan(order, book, market.lot)
@@ -647,6 +662,7 @@ class Exchange(swap.SwapLedger):
             market = self.instrument(symbol)
             if market.swap:
                 account.require_futures()
+            if market.depth_protection or market.opening:
                 market.require_trading(kind)
             if client_id:
                 # Reuse is allowed only once the previous order is terminal.
@@ -717,4 +733,6 @@ class Exchange(swap.SwapLedger):
         if command_id and stp in (None, 'cancel_maker'):
             legacy = request
             request = [*request, ['stpMode', stp]]
-        return self.store.execute(owner, command_id, request, place, legacy_request=legacy)
+        return self.store.execute(
+            owner, command_id, request, place, legacy_request=legacy, on_opening=self._open_due
+        )

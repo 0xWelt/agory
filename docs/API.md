@@ -580,6 +580,22 @@ The [fee preference](https://www.okx.com/docs-v5/en/#trading-account-rest-api-se
 
 ## Order rules
 
+### Spot pre-open
+
+A local operator can start an [OKX-style pre-open](https://www.okx.com/help/call-auction-mechanism) for a new USDT pair. Choose a future switch time in milliseconds and explicit upper buy and lower sell prices aligned to the tick.
+
+```python
+from agory import Exchange, PreQuote
+
+with Exchange('market.sqlite3') as ex:
+    end = ex.store.clock() + 3_600_000
+    ex.add_spot('LIST-USDT', pre_quote=PreQuote(end, max_buy='110', min_sell='90'))
+```
+
+In [product data](https://www.okx.com/docs-v5/log_en/#2025-05-29), `listTime` starts the collection period and `contTdSwTime` ends it. The listed pair is live with `openType=pre_quote`. Limit orders reserve assets, allow amendments and cancellations, and can produce a bid above the best ask. Other order types fail with `51196`. Local price limits apply at submission. The simulation retains compliant orders at the switch. It does not cancel orders just for crossing a reference price.
+
+At the switch, the single writer replays the queued limits in priority order using normal price-time matching. The service advances the clock automatically. Embedded applications can call `ex.tick()`. Trades use the earlier order's price, fees apply on execution and unfilled orders retain their priority. A buy paying fees in quote currency initially reserves the higher of both fee rates, then releases the excess. The first five minutes of continuous trading cap new orders at 10,000 USD or the configured lower limit. Pre-open produces no call auction result.
+
 ### Per-order amounts
 
 Use `ex.set_order_amounts('BTC-USDT', limit='20000000', market='1000000')` to configure a local USDT listing. Both parameters are required. Use `None` to clear a limit. [The USD fields](https://www.okx.com/docs-v5/log_en/#2023-11-13) are separate from order quantities. Public and account instrument lists return `maxLmtAmt` for priced orders and `maxMktAmt` for spot market orders. Unconfigured amounts are blank. A swap accepts only the limit amount setting.
