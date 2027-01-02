@@ -24,33 +24,49 @@ def price(market: Instrument, px: str) -> int:
     return value
 
 
-def open_pair(ex: Exchange, stop: Trigger, px: str, *, client: str = '') -> None:
+def submit(
+    ex: Exchange,
+    parent: Trigger | Order,
+    px: str,
+    *,
+    stop: Trigger | None = None,
+    client: str = '',
+) -> None:
     """Persist both IDs before matching, so immediate executions see their stop."""
-    market = ex.instrument(stop.symbol)
+    if isinstance(parent, Order):
+        side = 'sell' if parent.buying else 'buy'
+        qty = parent.filled
+        if client and (existing := ex.store.client_order(parent.owner, client)) and existing.active:
+            raise ExchangeError('51016', 'Client ID already in use')
+    else:
+        stop, side, qty = parent, parent.side, parent.size
+    market = ex.instrument(parent.symbol)
     limit = price(market, px)
-    bands.check(ex, market, stop.side, limit, False)
-    account = ex.account(stop.owner)
-    seq = ex.store.sequence + 2
-    stop = replace(stop, linked_take=str(seq))
-    ex.store.put(stop.id, stop, owner=stop.owner, symbol=stop.symbol)
+    bands.check(ex, market, side, limit, False)
+    account = ex.account(parent.owner)
+    seq = ex.store.sequence + (2 if stop else 1)
+    if stop:
+        stop = replace(stop, linked_take=str(seq))
+        ex.store.put(stop.id, stop, owner=stop.owner, symbol=stop.symbol)
+    now = ex.store.clock()
     order = Order(
         str(seq),
-        stop.owner,
-        stop.symbol,
-        stop.side,
+        parent.owner,
+        parent.symbol,
+        side,
         limit,
-        stop.size,
+        qty,
         seq,
-        stop.created,
-        stop.created,
+        now,
+        now,
         client_id=client,
-        mode=stop.mode,
-        pos_side=stop.pos_side,
+        mode=parent.mode,
+        pos_side=parent.pos_side,
         reduce_only=True,
         stp=account.stp_mode,
-        tag=stop.tag,
+        tag=parent.tag,
         tp_limit=True,
-        linked_stop=stop.id,
+        linked_stop=stop.id if stop else '',
     )
     ex._submit(market, order)
 

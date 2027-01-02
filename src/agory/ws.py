@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.concurrency import run_in_threadpool
 
-from agory import algo, iceberg, trailing, twap
+from agory import algo, attached, iceberg, trailing, twap
 from agory.book import Order
 from agory.cash_stream import cash_updates
 from agory.codec import decoder
@@ -124,6 +124,14 @@ def order_changes(
     frames: list[Frame] = []
     for event in rows:
         order = decoder(Order).decode(event['payload'])
+        # Only REST reports attachment activation errors. A metadata-only
+        # revision must not re-emit the terminal parent as a second update.
+        if (
+            order.attachments
+            and attached.resting(order)
+            and any(item.code for item in order.attachments)
+        ):
+            continue
         if arg['instType'] not in ('ANY', inst_type(order.symbol)):
             continue
         if 'instFamily' in arg and order.symbol != arg['instFamily'] + '-SWAP':

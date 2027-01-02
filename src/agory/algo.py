@@ -275,7 +275,7 @@ def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
                 )
             )
         if path == PLACE and order.stops and p.get('tpOrdKind') == 'limit':
-            take_profit.open_pair(ex, order, p['tpOrdPx'])
+            take_profit.submit(ex, order, p['tpOrdPx'])
         elif path == CANCEL and order.ice:
             iceberg.stop(ex, order)
         elif order.kind == chase.KIND:
