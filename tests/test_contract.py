@@ -113,6 +113,7 @@ def test_post_examples_in_order_and_batch_forms():
             oid = send(TRADE + suffix)['ordId']
             send(TRADE + 'amend-' + suffix, oid)
             send(TRADE + 'cancel-' + suffix, oid)
+        assert send(ACCOUNT + 'set-fee-type') == {'feeType': '0'}
         assert send(ACCOUNT + 'set-account-level') == {'acctLv': '2'}
         send(ACCOUNT + 'set-position-mode')
         send(ACCOUNT + 'set-leverage')

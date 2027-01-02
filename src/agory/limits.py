@@ -58,6 +58,7 @@ RULES = {
     'GET /api/v5/account/config': Rule(5),
     'GET /api/v5/account/set-account-switch-precheck': Rule(5),
     'POST /api/v5/account/set-account-level': Rule(5),
+    'POST /api/v5/account/set-fee-type': Rule(5),
     'GET /api/v5/account/instruments': Rule(20, 'instType'),
     'GET /api/v5/account/leverage-info': Rule(20),
     'GET /api/v5/account/max-avail-size': Rule(20),

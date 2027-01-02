@@ -63,6 +63,7 @@ _DESCRIPTIONS = {
 
 _ENUMS = {
     'acctLv': ['1', '2'],
+    'feeType': ['0', '1'],
     'instType': ['SPOT', 'SWAP'],
     'side': ['buy', 'sell'],
     'tdMode': ['cash', 'isolated', 'cross'],
@@ -76,6 +77,7 @@ _ENUMS = {
 _SETTINGS = {
     **algo.BODIES,
     account_mode.SWITCH: ('acctLv', 'acctLv'),
+    account_mode.FEE_TYPE: ('feeType', 'feeType'),
     caa.PATH: ('timeOut tag', 'timeOut'),
     CLOSE: ('instId mgnMode posSide ccy autoCxl clOrdId tag', 'instId mgnMode'),
     ACCOUNT + 'set-position-mode': ('posMode', 'posMode'),
@@ -84,6 +86,7 @@ _SETTINGS = {
 }
 _EXAMPLES = {
     'set-account-level': {'acctLv': '2'},
+    'set-fee-type': {'feeType': '0'},
     'cancel-all-after': {'timeOut': '60', 'tag': 'deskA'},
     'order-algo': {
         'instId': 'BTC-USDT',
@@ -405,7 +408,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'premium-history': 'instId premium ts',
         'max-size': 'instId maxBuy maxSell ccy',
         'max-avail-size': 'instId availBuy availSell',
-        'config': 'uid mainUid acctLv posMode acctStpMode level',
+        'config': 'uid mainUid acctLv posMode acctStpMode level feeType',
+        'set-fee-type': 'feeType',
         'margin-balance': 'instId posSide amt type leverage ccy',
         'close-position': 'instId posSide clOrdId tag',
     }

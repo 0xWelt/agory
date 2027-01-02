@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 PRECHECK = '/api/v5/account/set-account-switch-precheck'
 SWITCH = '/api/v5/account/set-account-level'
+FEE_TYPE = '/api/v5/account/set-fee-type'
 
 type Row = dict[str, Any]
 
@@ -87,3 +88,26 @@ def switch(ex: Exchange, owner: str, body: object) -> Row:
                 )
             ex.store.put(owner, replace(account, level=level), owner=owner)
         return {'acctLv': level}
+
+
+def set_fee_type(ex: Exchange, owner: str, body: object) -> dict[str, str]:
+    if (
+        not isinstance(body, dict)
+        or body.keys() != {'feeType'}
+        or body['feeType'] not in ('0', '1')
+    ):
+        raise ExchangeError('51000', 'Invalid feeType')
+    fee = body['feeType']
+    with ex.store.transaction(write=True):
+        account = ex.account(owner)
+        if account.fee_type != fee:
+            if account.level != '1':
+                raise ExchangeError('59679', 'Unsupported fee currency for this account mode')
+            if ex.orders(owner, limit=1) or ex.store.records(
+                Trigger, owner=owner, active=True, limit=1
+            ):
+                raise ExchangeError(
+                    '59678', 'Cancel pending spot orders before switching fee currency'
+                )
+            ex.store.put(owner, replace(account, spot_fee_type=fee), owner=owner)
+        return {'feeType': fee}

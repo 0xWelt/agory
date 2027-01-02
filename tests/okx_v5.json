@@ -410,6 +410,12 @@
       "reference": "trading-account-rest-api-set-account-mode",
       "params": "!acctLv",
       "data": "acctLv"
+    },
+    "POST /api/v5/account/set-fee-type": {
+      "id": "R64",
+      "reference": "trading-account-rest-api-set-fee-type",
+      "params": "!feeType",
+      "data": "feeType"
     }
   },
   "ws": {

@@ -78,6 +78,11 @@ class Account:
     name: str
     enabled: bool = True
     level: str = '2'
+    spot_fee_type: str = '0'
+
+    @property
+    def fee_type(self) -> str:
+        return self.spot_fee_type if self.level == '1' else '0'
 
     def require_futures(self) -> None:
         if self.level == '1':

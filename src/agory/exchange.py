@@ -436,6 +436,7 @@ class Exchange(swap.SwapLedger):
                 mode=mode,
                 pos_side=pos_side,
                 reduce_only=reduce_only,
+                quote_fee=side == 'buy' and account.fee_type == '1',
             )
             if attachments:
                 order = attached.prepare(self, market, order, attachments)
