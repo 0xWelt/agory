@@ -192,6 +192,10 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         assert moved['code'] == '0'
         ex.create_account('alpha01', master='admin')
         values = {
+            'module': '1',
+            'dateAggrType': 'daily',
+            'begin': '1756656000000',
+            'end': '1756656000000',
             'subAcct': 'alpha01',
             'ccy': 'BTC',
             'ordType': 'trigger',

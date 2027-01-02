@@ -655,6 +655,14 @@
       "reference": "trading-statistics-rest-api-get-top-traders-contract-long-short-ratio-by-position",
       "params": "!instId period end begin limit",
       "data": "ts longShortPosRatio"
+    },
+    "GET /api/v5/public/market-data-history": {
+      "id": "R101",
+      "details": "instId instFamily instType dateRangeStart dateRangeEnd groupSizeMB groupDetails:array",
+      "groupDetails": "filename dateTs sizeMB url",
+      "reference": "public-data-rest-api-get-historical-market-data",
+      "params": "!module !instType instIdList instFamilyList !dateAggrType !begin !end",
+      "data": "ts totalSizeMB dateAggrType details:array"
     }
   },
   "ws": {
