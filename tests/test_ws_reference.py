@@ -134,7 +134,7 @@ def _check_push(frame: Row, case: Case, arg: dict[str, str], *, private: bool) -
     assert isinstance(frame['data'], list)
     assert frame['data']
     envelope = {'arg', 'data'}
-    if name == 'books':
+    if name in ('books', 'books-rpi'):
         envelope.add('action')
         assert frame['action'] == 'snapshot'
     if name in ('account', 'positions'):

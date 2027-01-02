@@ -41,7 +41,7 @@ class Ledger:
         self.next_reprice: int | None = None
         self.premiums: dict[str, tuple[int, int, tuple[int, int]]] = {}
         self.recent: dict[str, RecentTrades] = {}
-        self.depths: defaultdict[tuple[str, int], DepthView] = defaultdict(DepthView)
+        self.depths: defaultdict[tuple[str, str], DepthView] = defaultdict(DepthView)
         self.tickers: defaultdict[str, Ticker] = defaultdict(Ticker)
         self.indices: defaultdict[str, Day] = defaultdict(Day)
 

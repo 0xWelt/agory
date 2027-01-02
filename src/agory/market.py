@@ -6,6 +6,7 @@ from zlib import crc32
 
 from agory import bands, contract_data
 from agory.bars import DAY, interval, number, recent_start
+from agory.depth import DepthView
 from agory.history import months_ago
 from agory.models import ExchangeError, Instrument, Trade, fmt
 from agory.rollups import candles
@@ -30,6 +31,7 @@ PUBLIC_PATHS = (
     '/api/v5/market/tickers',
     '/api/v5/market/books',
     '/api/v5/market/books-full',
+    '/api/v5/market/books-rpi',
     '/api/v5/market/trades',
     '/api/v5/market/history-trades',
     '/api/v5/market/candles',
@@ -51,6 +53,7 @@ PUBLIC_PARAMS = {
     'ticker': '!instId',
     'books': '!instId sz',
     'books-full': '!instId sz',
+    'books-rpi': '!instId sz',
     'trades': '!instId limit',
     'history-trades': '!instId type after before limit',
     'index-tickers': 'instId quoteCcy',
@@ -251,8 +254,7 @@ def trade_candles(
     return rows
 
 
-def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
-    """Return market rows. The transport owns the response envelope."""
+def _validate(path: str, params: Mapping[str, str]) -> None:
     if path not in PUBLIC_PATHS:
         raise ExchangeError('50115', 'Unknown public endpoint')
     fields, required = _FIELDS[path.rsplit('/', 1)[-1]]
@@ -262,6 +264,18 @@ def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]
         raise ExchangeError('51000', 'Missing required market parameter')
     if params.get('bar', '').removesuffix('utc') == '5D':
         raise ExchangeError('51000', 'Invalid bar')
+
+
+def rpi_query(ex: Exchange, params: Mapping[str, str]) -> tuple[str, int]:
+    _validate('/api/v5/market/books-rpi', params)
+    symbol = params['instId']
+    ex.instrument(symbol)
+    return symbol, number(params, 'sz', 1, 400)
+
+
+def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
+    """Return market rows. The transport owns the response envelope."""
+    _validate(path, params)
     if path == bands.PATH:
         return [bands.quote(ex, ex.instrument(params['instId']), ex.store.clock())]
     if path in contract_data.PATHS:
@@ -305,20 +319,30 @@ def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
     ex.instrument(symbol)
     if name == 'ticker':
         return [_ticker(ex, symbol, now)]
-    if name in ('books', 'books-full'):
-        size = number(params, 'sz', 1, 400 if name == 'books' else 5000)
-        book = ex.order_book(symbol, size)
-        padding = ['0'] if name == 'books' else []
-        return [
-            {
-                'ts': str(now),
-                **({'seqId': ex.store.book_sequence(symbol)} if name == 'books' else {}),
-                **{
-                    side: [[fmt(px), fmt(sz), *padding, str(count)] for px, sz, count in levels]
-                    for side, levels in book.items()
-                },
-            }
-        ]
+    if name in ('books', 'books-full', 'books-rpi'):
+        return _book(ex, symbol, name, params, now)
     if name.endswith('trades'):
         return _trades(ex, symbol, params, history=name == 'history-trades')
     return trade_candles(ex, symbol, params, now, history=name == 'history-candles')
+
+
+def _book(ex: Exchange, symbol: str, name: str, params: Mapping[str, str], now: int) -> list[Row]:
+    if name == 'books-rpi':
+        size = number(params, 'sz', 1, 400)
+        with ex.store.transaction():
+            view = DepthView()
+            view.snapshot(ex.store.book(symbol), size, name)
+            return [{'ts': str(now), 'seqId': view.sequence, **view.fields(None)}]
+    size = number(params, 'sz', 1, 400 if name == 'books' else 5000)
+    book = ex.order_book(symbol, size)
+    padding = ['0'] if name == 'books' else []
+    return [
+        {
+            'ts': str(now),
+            **({'seqId': ex.store.book_sequence(symbol)} if name == 'books' else {}),
+            **{
+                side: [[fmt(px), fmt(sz), *padding, str(count)] for px, sz, count in levels]
+                for side, levels in book.items()
+            },
+        }
+    ]

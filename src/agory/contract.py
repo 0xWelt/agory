@@ -563,6 +563,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'tickers': 'Ticker',
         'books': 'Book',
         'books-full': 'FullBook',
+        'books-rpi': 'Book',
         'trades': 'PublicTrade',
         'history-trades': 'PublicTrade',
         'order': 'Order',

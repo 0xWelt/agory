@@ -1,6 +1,8 @@
 """ASGI application factory. Each service owns one serialized exchange."""
 
 import asyncio
+import time
+from asyncio import sleep
 from collections import deque
 from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
@@ -10,13 +12,14 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from agory import Exchange, ExchangeError, __version__, private, ws
 from agory.contract import describe
 from agory.contract_data import COMPONENTS
 from agory.identity import Identity
 from agory.limits import Limits
-from agory.market import PUBLIC_PATHS, public_data
+from agory.market import PUBLIC_PATHS, public_data, rpi_query
 from agory.models import Instrument
 from agory.risk import RiskDriver
 from agory.sessions import router
@@ -94,15 +97,48 @@ def health() -> dict[str, str]:
     return {'status': 'ok'}
 
 
+def _admit(request: Request, ex: Exchange) -> None:
+    if len(request.query_params.multi_items()) != len(request.query_params):
+        raise ExchangeError('51000', 'Duplicate query parameter')
+    ip = request.client.host if request.client else ''
+    request.app.state.market_limits.admit(ex, 'GET ' + request.url.path, ip, request.query_params)
+
+
+def _rpi_admit(request: Request) -> tuple[str, int]:
+    ex: Exchange = request.app.state.market_reader
+    with ex.store.transaction():
+        _admit(request, ex)
+        return rpi_query(ex, request.query_params)
+
+
+RPI_REFRESH_NS = 200_000_000
+
+
+def _rpi_read(request: Request, symbol: str, size: int) -> JSONResponse:
+    ex: Exchange = request.app.state.market_reader
+    with ex.store.transaction():
+        # Readers arriving on the same tick share the same 400-level image.
+        cache = request.app.state.rpi_books
+        tick = time.monotonic_ns() // RPI_REFRESH_NS
+        if symbol not in cache or cache[symbol][0] != tick:
+            (row,) = public_data(ex, request.url.path, {'instId': symbol, 'sz': '400'})
+            assert isinstance(row, dict)
+            cache[symbol] = (tick, row)
+        snapshot = cache[symbol][1]
+    return response([dict(snapshot, bids=snapshot['bids'][:size], asks=snapshot['asks'][:size])])
+
+
+async def rpi_book(request: Request) -> JSONResponse:
+    symbol, size = await run_in_threadpool(_rpi_admit, request)
+    # Do not hold a transaction, the writer or a worker thread until refresh.
+    await sleep((RPI_REFRESH_NS - time.monotonic_ns() % RPI_REFRESH_NS) / 1_000_000_000)
+    return await run_in_threadpool(_rpi_read, request, symbol, size)
+
+
 def public(request: Request) -> JSONResponse:
     ex: Exchange = request.app.state.market_reader
     with ex.store.transaction():
-        if len(request.query_params.multi_items()) != len(request.query_params):
-            raise ExchangeError('51000', 'Duplicate query parameter')
-        ip = request.client.host if request.client else ''
-        request.app.state.market_limits.admit(
-            ex, 'GET ' + request.url.path, ip, request.query_params
-        )
+        _admit(request, ex)
         data = public_data(ex, request.url.path, request.query_params)
     return response(data[0] if request.url.path == COMPONENTS else data)
 
@@ -142,6 +178,7 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             application.state.exchange = ex
             application.state.identity = Identity(ex)
             application.state.login_times = deque()
+            application.state.rpi_books = {}
             application.state.limits = Limits()
             application.state.market_reader = _reader(ex, resources)
             application.state.account_reader = _reader(ex, resources)
@@ -175,7 +212,11 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
     service.add_api_route('/health', health, include_in_schema=False)
     for url in PUBLIC_PATHS:
         service.add_api_route(
-            url, public, methods=['GET'], tags=['Market data'], name=url.rsplit('/', 1)[-1]
+            url,
+            rpi_book if url == '/api/v5/market/books-rpi' else public,
+            methods=['GET'],
+            tags=['Market data'],
+            name=url.rsplit('/', 1)[-1],
         )
     assets = Path(__file__).with_name('static')
     if (assets / 'index.html').is_file():
