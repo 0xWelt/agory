@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MemberKeys } from './MemberKeys';
 import { MemberWallet } from './MemberWallet';
 import type { Credentials, KeyInfo } from './accountApi';
 import { message, useSnapshot } from './market';
@@ -70,6 +71,7 @@ export function Members({ user, access, close }: Gate & { user: string }) {
     [status, choose] = useState('');
   const [fundsVersion, updateFunds] = useState(0);
   const reloadFunds = () => updateFunds((v) => v + 1);
+  const [showKeys, chooseKeys] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pages, setPages] = useState<string[]>([]),
     [selected, select] = useState('');
@@ -83,7 +85,12 @@ export function Members({ user, access, close }: Gate & { user: string }) {
   function refresh() {
     bump((n) => n + 1);
   }
+  function detail(name: string, keys: boolean) {
+    select(selected === name && showKeys === keys ? '' : name);
+    chooseKeys(keys);
+  }
   function reset() {
+    chooseKeys(false);
     setPages([]);
     select('');
     report('');
@@ -244,10 +251,17 @@ export function Members({ user, access, close }: Gate & { user: string }) {
                   <td>
                     <button
                       disabled={!row.enable}
-                      aria-expanded={selected === row.subAcct}
-                      onClick={() => select(selected === row.subAcct ? '' : row.subAcct)}
+                      aria-expanded={!showKeys && selected === row.subAcct}
+                      onClick={() => detail(row.subAcct, false)}
                     >
-                      {selected === row.subAcct ? '收起' : '查看余额'}
+                      {!showKeys && selected === row.subAcct ? '收起' : '查看余额'}
+                    </button>
+                    <button
+                      disabled={!row.enable}
+                      aria-expanded={showKeys && selected === row.subAcct}
+                      onClick={() => detail(row.subAcct, true)}
+                    >
+                      {showKeys && selected === row.subAcct ? '收起密钥' : '成员密钥'}
                     </button>
                   </td>
                 </tr>
@@ -285,7 +299,16 @@ export function Members({ user, access, close }: Gate & { user: string }) {
           </div>
         )}
       </fieldset>
-      {current?.enable && (
+      {current?.enable && showKeys && (
+        <MemberKeys
+          key={current.uid}
+          user={user}
+          name={current.subAcct}
+          canWrite={canCreate}
+          lock={setLocked}
+        />
+      )}
+      {current?.enable && !showKeys && (
         <section key={current.uid} className="member-detail">
           <div className="row">
             <h2>{current.subAcct} · 资产</h2>

@@ -1,7 +1,8 @@
 import { message } from './market';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
-import { Admin, Keys, ProtectedValue, LoginFields } from './Management';
+import { ProtectedValue } from './ProtectedValue';
+import { Admin, Keys, LoginFields } from './Management';
 import {
   creditCurrencies,
   creditId,

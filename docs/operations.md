@@ -76,6 +76,13 @@ or move funds back. Choose both wallets and verify the direction before submitti
 The panel keeps the original request while a receipt is unresolved. Disconnect
 to return to the key list.
 
+Select **成员密钥** on an active member to inspect its key labels, permissions,
+bound addresses and creation times. With an IP-bound master trade key you
+can issue, edit and revoke member keys. A new key starts with read access
+unless you select trading. Save its generated passphrase and secret before
+closing the panel. Edits invalidate existing private connections. Revoking
+a key leaves the member's open orders in place.
+
 ## Health, access and recovery
 
 `GET /health` checks that the HTTP service responds. For market readiness inspect the order book, the latest trade and the `markPx` and `idxPx` price strings. Empty markets have no synthetic counterparties. Two different accounts need to trade spot to establish the first index.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { positive } from './orders';
+import { ProtectedValue } from './ProtectedValue';
 import { Members, Unlock } from './Members';
 import { connectMaster } from './membersApi';
 import { disconnect } from './signing';
@@ -282,33 +283,6 @@ export function Admin({ user }: { user: string }) {
   );
 }
 
-export function ProtectedValue({ label, value }: { label: string; value: string }) {
-  const [visible, toggle] = useState(false),
-    [notice, report] = useState('');
-  return (
-    <div className="protected">
-      <small>{label}</small>
-      <code>{visible ? value : '••••••••' + (label === 'API Key' ? value.slice(-4) : '')}</code>
-      <button type="button" onClick={() => toggle(!visible)}>
-        {visible ? '隐藏' : '显示'}
-      </button>
-      <button
-        type="button"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            report('已复制');
-          } catch {
-            report('请显示后手动复制');
-          }
-        }}
-      >
-        复制
-      </button>
-      <small role="status">{notice}</small>
-    </div>
-  );
-}
 function date(value: string) {
   const created = new Date(/^\d+$/.test(value) ? Number(value) : value);
   return Number.isNaN(created.getTime())
