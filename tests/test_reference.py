@@ -149,7 +149,7 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         mandatory = {p['name'] for p in params if p['required']}
     _schema_fields(case, inputs, 'params', spec)
     expected_required = required(case['params'])
-    if key in ('R07', 'R41'):
+    if key in ('R07', 'R41', 'R65'):
         # For the supported SWAP mode, leverage is set or queried by
         # instrument. The currency alternative belongs to margin borrowing.
         expected_required.add('instId')
@@ -342,6 +342,7 @@ def test_signed_rest_examples() -> None:
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
         values = {
             'index': SPOT,
+            'lever': '5',
             'sz': '1',
             'instId': SWAP,
             'instType': 'SWAP',
@@ -359,7 +360,7 @@ def test_signed_rest_examples() -> None:
                 query['instId'] = SPOT
             if endpoint == 'trade/order':
                 query.update(instId=SPOT, ordId=live)
-            if endpoint == 'account/leverage-info':
+            if endpoint in ('account/leverage-info', 'account/adjust-leverage-info'):
                 query.update(instId=SWAP)
             if endpoint.startswith(('trade/orders-history', 'trade/fills-history')):
                 query.update(instType='SPOT')

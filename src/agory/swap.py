@@ -116,6 +116,12 @@ def ceil_div(n: int, d: int) -> int:
     return -(-n // d)
 
 
+def projected_margin(p: Position, leverage: int) -> int:
+    """Retain manually added isolated collateral across a leverage change."""
+    extra = max(0, p.margin - ceil_div(p.cost, p.leverage)) if p.mode == 'isolated' else 0
+    return ceil_div(p.cost, leverage) + extra
+
+
 @dataclass(frozen=True, slots=True)
 class FundingRate:
     id: str
@@ -415,8 +421,8 @@ class SwapLedger(Ledger):
         )
 
     def _reprice_margin(self, p: Position, leverage: int, status: Status) -> None:
-        extra = max(0, p.margin - ceil_div(p.cost, p.leverage)) if p.mode == 'isolated' else 0
-        margin = ceil_div(p.cost, leverage) + extra
+        margin = projected_margin(p, leverage)
+        extra = margin - ceil_div(p.cost, leverage)
         diff = margin - p.margin
         if diff > 0:
             check_collateral(self, p.owner, diff, require_mark=True)

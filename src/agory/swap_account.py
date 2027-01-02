@@ -1,5 +1,6 @@
 """Owner-specific OKX account and linear contract projections."""
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from agory.bars import number
@@ -8,13 +9,24 @@ from agory.history import months_ago
 from agory.market import public_data
 from agory.models import UNIT, Balance, ExchangeError, fixed, fmt
 from agory.stops import fields as stop_fields
-from agory.swap import CCY, MAINTENANCE, Position, free_collateral, key, retained
+from agory.swap import (
+    CCY,
+    MAINTENANCE,
+    Position,
+    ceil_div,
+    collateral_adjustment,
+    free_collateral,
+    key,
+    projected_margin,
+    retained,
+)
 from agory.swap_prices import signed_div
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agory.book import Order
     from agory.exchange import Exchange
     from agory.models import Instrument
     from agory.swap import PositionClose
@@ -29,6 +41,7 @@ READ = tuple(
         'positions-history',
         'account-position-risk',
         'leverage-info',
+        'adjust-leverage-info',
         'instruments',
     )
 )
@@ -236,9 +249,13 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
         ]
     if p.get('instType', 'SWAP') != 'SWAP':
         raise ExchangeError('51000', 'Expected SWAP')
-    if path == ACCOUNT + 'leverage-info':
+    if path in (ACCOUNT + 'leverage-info', ACCOUNT + 'adjust-leverage-info'):
         ex.account(owner).require_futures()
-        return _leverage(ex, owner, p)
+        return (
+            [_estimate(ex, owner, p)]
+            if path.endswith('/adjust-leverage-info')
+            else _leverage(ex, owner, p)
+        )
     if path == ACCOUNT + 'positions-history':
         return _history(ex, owner, p)
     positions = ex.positions(owner)
@@ -381,6 +398,65 @@ def change_account(ex: Exchange, owner: str, path: str, body: object, token: str
     return {'code': '0', 'msg': '', 'data': [_settings(ex, owner, path, p, token)]}
 
 
+def _capacity(market: Instrument, px: int, available: int, leverage: int) -> str:
+    if not px:
+        return '0'
+    fee = max(market.maker, market.taker)
+    qty = available * UNIT * UNIT * leverage // (px * (UNIT + leverage * fee))
+    return fmt(qty - qty % market.lot) if qty >= market.minimum else '0'
+
+
+def _estimate(ex: Exchange, owner: str, p: Mapping[str, str]) -> Row:
+    _fields(p, {'instType', 'instId', 'lever', 'mgnMode', 'posSide', 'ccy'})
+    symbol = p.get('instId', '')
+    mode = p.get('mgnMode', '')
+    side = p.get('posSide', 'net')
+    if not symbol or p.get('instType') != 'SWAP' or p.get('ccy', CCY) != CCY:
+        raise ExchangeError('51000', 'Expected instType SWAP and instId')
+    key(owner, symbol, mode, side)
+    if side != 'net' and ex.position_mode(owner) == 'net_mode':
+        raise ExchangeError('51000', 'Invalid posSide')
+    leverage = _lever(p.get('lever', ''))
+    status = ex.swap_status(symbol)
+    positions = ex.positions(owner)
+
+    # Cross leverage changes both legs. Isolated leverage changes just the selected leg.
+    def affected(row: Position | Order) -> bool:
+        return (
+            row.mode == mode
+            and row.symbol == symbol
+            and (mode == 'cross' or side in ('net', row.pos_side))
+        )
+
+    changes = {v.key: projected_margin(v, leverage) for v in positions if affected(v)}
+    cash = ex.balance(owner, CCY).available + sum(
+        v.margin - changes[v.key] for v in positions if v.key in changes
+    )
+    after = [replace(v, margin=changes[v.key]) if v.key in changes else v for v in positions]
+    cross = [v for v in after if v.mode == 'cross']
+    available = (
+        max(0, cash + collateral_adjustment(cross)) if all(v.mark_price for v in cross) else 0
+    )
+    selected = [v for v in after if v.key in changes and side in ('net', v.pos_side)]
+    leg = selected[0] if len(selected) == 1 else None
+    liquidation = _liquidation(leg, after, cash) if leg else ''
+    transferable = fmt(available) if mode == 'cross' else ''
+    if leg and mode == 'isolated' and leverage <= leg.leverage and leg.mark_price:
+        transferable = fmt(max(0, leg.margin - ceil_div(leg.cost, leverage) + min(0, leg.upl)))
+    return {
+        'estAvailQuoteTrans': '',
+        'estAvailTrans': transferable,
+        'estLiqPx': liquidation,
+        'estMgn': fmt(sum(ceil_div(v.cost, leverage) for v in selected)),
+        'estQuoteMgn': '',
+        'estMaxAmt': _capacity(ex.instrument(symbol), status.mark_price, available, leverage),
+        'estQuoteMaxAmt': '',
+        'existOrd': any(affected(o) for o in ex.orders(owner, symbol)),
+        'maxLever': '100',
+        'minLever': '1',
+    }
+
+
 def swap_sizes(
     ex: Exchange, owner: str, market: Instrument, name: str, p: Mapping[str, str]
 ) -> Row:
@@ -404,12 +480,7 @@ def swap_sizes(
             if 'leverage' in p
             else ex.leverage(owner, symbol, mode, side if hedge else 'net')
         )
-        if not px:
-            return '0'
-        # Reserve the larger fee for an order that might rest or cross.
-        fee = max(market.maker, market.taker)
-        qty = available * UNIT * UNIT * lev // (px * (UNIT + lev * fee))
-        return fmt(qty - qty % market.lot) if qty >= market.minimum else '0'
+        return _capacity(market, px, available, lev)
 
     return {
         'instId': symbol,

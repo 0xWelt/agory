@@ -416,6 +416,12 @@
       "reference": "trading-account-rest-api-set-fee-type",
       "params": "!feeType",
       "data": "feeType"
+    },
+    "GET /api/v5/account/adjust-leverage-info": {
+      "id": "R65",
+      "reference": "trading-account-rest-api-get-leverage-estimated-info",
+      "params": "!instType !mgnMode !lever instId ccy posSide",
+      "data": "estAvailQuoteTrans estAvailTrans estLiqPx estMgn estQuoteMgn estMaxAmt estQuoteMaxAmt existOrd:boolean maxLever minLever"
     }
   },
   "ws": {
