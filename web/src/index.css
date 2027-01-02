@@ -700,6 +700,38 @@ td input {
 .manage .newkey .field {
   margin: 4px 0;
 }
+.members .member-filter {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: transparent;
+  border: 0;
+  padding: 8px 0;
+}
+.members .member-filter select {
+  margin: 0;
+}
+.members .member-filter .field {
+  width: min(300px, 100%);
+  margin: 0;
+}
+.members .member-filter button,
+.members .row button,
+.manage td button + button {
+  background: #292e36;
+  padding: 8px 12px;
+}
+.members .member-detail {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.members .member-detail .row {
+  margin-bottom: 6px;
+}
+.manage td button + button {
+  margin-left: 8px;
+}
 .manage .newkey button {
   margin: 0;
 }
