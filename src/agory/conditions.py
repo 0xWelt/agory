@@ -19,6 +19,15 @@ CREATE INDEX IF NOT EXISTS by_threshold ON armed(symbol,rising,threshold);
 
 
 @dataclass(frozen=True, slots=True)
+class Stop:
+    name: str
+    threshold: int
+    price: int
+    feed: str
+    rising: bool
+
+
+@dataclass(frozen=True, slots=True)
 class Trigger:
     id: str
     owner: str
@@ -45,6 +54,11 @@ class Trigger:
     pos_side: str = ''
     feed: str = 'last'
     leverage: int = 0
+    kind: str = 'trigger'
+    stops: tuple[Stop, ...] = ()
+    actual_side: str = ''
+    reduce_only: bool = False
+    target: str = ''
 
 
 def level(price: int) -> str:
@@ -59,13 +73,26 @@ def stream(symbol: str, feed: str) -> str:
 
 
 def update(db: sqlite3.Connection, order: Trigger) -> None:
-    if order.state == 'live':
-        db.execute(
-            'INSERT OR REPLACE INTO armed VALUES(?,?,?,?)',
-            (int(order.id), stream(order.symbol, order.feed), order.rising, level(order.threshold)),
-        )
+    key = int(order.id)
+    # Positive IDs address the ordinary trigger or take-profit level. A negative
+    # key is a second, private index entry for the stop-loss of the same order.
+    # The journal and all client-facing IDs always use the original positive ID.
+    db.execute('DELETE FROM armed WHERE id IN (?,?)', (key, -key))
+    if order.state != 'live':
+        return
+    if order.stops:
+        rows = [
+            (
+                key if leg.name == 'tp' else -key,
+                stream(order.symbol, leg.feed),
+                leg.rising,
+                level(leg.threshold),
+            )
+            for leg in order.stops
+        ]
     else:
-        db.execute('DELETE FROM armed WHERE id=?', (int(order.id),))
+        rows = [(key, stream(order.symbol, order.feed), order.rising, level(order.threshold))]
+    db.executemany('INSERT INTO armed VALUES(?,?,?,?)', rows)
 
 
 def rebuild(db: sqlite3.Connection) -> None:
@@ -79,11 +106,14 @@ def rebuild(db: sqlite3.Connection) -> None:
 def crossed(db: sqlite3.Connection, symbol: str, price: int) -> list[int]:
     bound = level(price)
     return sorted(
-        row[0]
-        for row in db.execute(
-            """SELECT id FROM armed WHERE symbol=? AND rising=1 AND threshold<=?
+        (
+            row[0]
+            for row in db.execute(
+                """SELECT id FROM armed WHERE symbol=? AND rising=1 AND threshold<=?
            UNION ALL
            SELECT id FROM armed WHERE symbol=? AND rising=0 AND threshold>=?""",
-            (symbol, bound, symbol, bound),
-        )
+                (symbol, bound, symbol, bound),
+            )
+        ),
+        key=abs,
     )

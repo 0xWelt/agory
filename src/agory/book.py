@@ -45,6 +45,7 @@ class Order:
     leverage: int = 0
     algo_id: str = ''
     algo_client: str = ''
+    source: str = ''
 
     @property
     def active(self) -> bool:

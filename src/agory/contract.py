@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from agory import algo
+from agory import algo, stops
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -163,18 +163,50 @@ def _instructions(path: str) -> Schema:
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
     if path == algo.PLACE:
-        item['properties']['ordType']['enum'] = ['trigger']
+        item['properties']['ordType']['enum'] = ['trigger', *stops.KINDS]
         item['allOf'] = [
             {
-                'if': {'properties': {'tdMode': {'enum': ['isolated', 'cross']}}},
+                'if': {'properties': {'ordType': {'const': 'trigger'}}},
+                'then': {'required': ['triggerPx', 'orderPx']},
+            },
+            {
+                'if': {'properties': {'ordType': {'const': 'oco'}}},
+                'then': {'required': ['tpTriggerPx', 'tpOrdPx', 'slTriggerPx', 'slOrdPx']},
+            },
+            {
+                'if': {'properties': {'ordType': {'const': 'conditional'}}},
+                'then': {
+                    'anyOf': [
+                        {'required': ['tpTriggerPx', 'tpOrdPx']},
+                        {'required': ['slTriggerPx', 'slOrdPx']},
+                    ]
+                },
+            },
+            {
+                'if': {
+                    'properties': {
+                        'tdMode': {'enum': ['isolated', 'cross']},
+                        'ordType': {'const': 'trigger'},
+                    }
+                },
                 'then': {
                     'required': ['posSide'],
                     'properties': {'posSide': {'enum': ['long', 'short']}},
                 },
-                'else': {'properties': {'triggerPxType': {'const': 'last'}}},
-            }
+            },
+            {
+                'if': {'properties': {'tdMode': {'const': 'cash'}}},
+                'then': {
+                    'properties': {
+                        k: {'const': 'last'}
+                        for k in ('triggerPxType', 'tpTriggerPxType', 'slTriggerPxType')
+                    }
+                },
+            },
         ]
-        item['properties']['triggerPxType']['enum'] = ['last', 'mark', 'index']
+        for key in ('triggerPxType', 'tpTriggerPxType', 'slTriggerPxType'):
+            item['properties'][key]['enum'] = ['last', 'mark', 'index']
+        item['properties']['tpOrdKind']['enum'] = ['condition']
         item['properties']['advanceOrdType']['enum'] = ['', 'ioc', 'fok']
     elif path in (algo.CANCEL, algo.AMEND):
         item.update(_choices('algoId', 'algoClOrdId'))
@@ -243,7 +275,7 @@ def _components() -> dict[str, Schema]:
         'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
         'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
         'StrategyOrder': _object(
-            'instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
+            'tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
             ordIdList=_array({'type': 'string'}),
             subAlgoIdList=_array({'type': 'string'}),
             attachAlgoOrds=_array({'type': 'object'}),
@@ -366,7 +398,7 @@ def describe(doc: Schema) -> None:
 def _strategy_query(operation: Schema, path: str) -> None:
     for param in operation['parameters']:
         if param['name'] == 'ordType':
-            param['schema']['enum'] = ['trigger']
+            param['schema']['enum'] = ['trigger', *stops.KINDS]
     if path == algo.PLACE:
         operation['description'] += ' Supply algoId or algoClOrdId.'
     elif path == algo.HISTORY:

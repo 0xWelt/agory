@@ -5,6 +5,7 @@ from dataclasses import replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
+from agory import stops
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
@@ -38,12 +39,14 @@ QUERIES = {
 }
 BODIES = {
     PLACE: (
-        'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType',
-        'instId tdMode side ordType sz triggerPx orderPx',
+        'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType reduceOnly tgtCcy '
+        + stops.FIELDS,
+        'instId tdMode side ordType sz',
     ),
     AMEND: (
-        'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType',
-        'instId newTriggerPx newOrdPx',
+        'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType '
+        + stops.CHANGES,
+        'instId',
     ),
     CANCEL: ('instId algoId algoClOrdId', 'instId'),
 }
@@ -55,11 +58,12 @@ def _text(p: Row, name: str) -> str:
 
 
 def _validate(p: Row, path: str) -> None:
-    if path == PLACE and 'tgtCcy' in p:
+    if path == PLACE and p.get('ordType') == 'trigger' and 'tgtCcy' in p:
         raise ExchangeError('51281', 'Trigger orders do not support tgtCcy')
     allowed, _ = BODIES[path]
     if p.keys() - set(allowed.split()) or any(
-        not isinstance(value, bool if key == 'cxlOnFail' else str) for key, value in p.items()
+        not isinstance(value, bool if key in ('cxlOnFail', 'reduceOnly') else str)
+        for key, value in p.items()
     ):
         raise ExchangeError('51000', 'Invalid strategy order parameter')
     for name, length in (('algoClOrdId', 32), ('reqId', 32), ('tag', 16)):
@@ -91,19 +95,25 @@ def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int:
 
 def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     market = ex.instrument(p['instId'])
-    if p.get('ordType') != 'trigger' or p.get('side') not in ('buy', 'sell'):
+    if p.get('ordType') not in ('trigger', *stops.KINDS) or p.get('side') not in ('buy', 'sell'):
         raise ExchangeError('51000', 'Invalid ordType or side')
+    client = p.get('algoClOrdId', '')
+    if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
+        raise ExchangeError('51065', 'algoClOrdId already exists')
+    if p['ordType'] in stops.KINDS:
+        return stops.place(ex, owner, market, p)
+    if p.keys() & set(stops.FIELDS.split() + ['reduceOnly']):
+        raise ExchangeError('51000', 'Invalid trigger parameters')
     leverage = _mode(ex, owner, p, market)
     feed = p.get('triggerPxType', 'last')
     last, ref = reference(ex, market, feed)
     advanced = p.get('advanceOrdType', '')
     if advanced not in ('', 'ioc', 'fok') or (advanced and p.get('orderPx') == '-1'):
         raise ExchangeError('51000', 'Invalid advanceOrdType')
-    client = p.get('algoClOrdId', '')
-    if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
-        raise ExchangeError('51065', 'algoClOrdId already exists')
     count = ex.store.db.execute(
-        "SELECT count(*) FROM latest WHERE kind='Trigger' AND owner=? AND owner<>'' AND active=1",
+        """SELECT count(*) FROM latest l JOIN events e USING(seq)
+        WHERE l.kind='Trigger' AND l.owner=? AND l.owner<>'' AND l.active=1
+        AND COALESCE(json_extract(e.payload,'$.kind'),'trigger')='trigger'""",
         (owner,),
     ).fetchone()[0]
     if count >= 500:
@@ -136,6 +146,10 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
 
 
 def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
+    if old.stops:
+        return stops.amend(ex, old, p)
+    if p.keys() & set(stops.CHANGES.split()):
+        raise ExchangeError('51000', 'Invalid trigger amendment')
     market = ex.instrument(old.symbol)
     feed = p.get('newTriggerPxType', 'last')
     _, ref = reference(ex, market, feed)
@@ -262,7 +276,7 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'lever': str(order.leverage) if order.leverage else '',
         'side': order.side,
         'sz': fmt(order.size),
-        'ordType': 'trigger',
+        'ordType': order.kind,
         'state': order.state,
         'triggerPx': fmt(order.threshold),
         'triggerPxType': order.feed,
@@ -270,7 +284,7 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'advanceOrdType': order.advanced,
         'actualSz': fmt(order.submitted) if order.child else '',
         'actualPx': px if order.child else '',
-        'actualSide': '',
+        'actualSide': order.actual_side,
         'triggerTime': str(order.triggered) if order.triggered else '',
         'tag': order.tag,
         'last': fmt(order.last) if order.last else '',
@@ -280,6 +294,15 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'uTime': str(order.updated),
         'attachAlgoOrds': [],
     }
+    if order.stops:
+        value.update(stops.fields(order))
+        value.update(
+            triggerPx='',
+            triggerPxType='',
+            ordPx='',
+            reduceOnly='true' if order.reduce_only else 'false',
+            tgtCcy=stops.target_currency(order),
+        )
     if event:
         value.update(reqId=order.request, amendResult=order.amendment)
     return value
@@ -295,7 +318,7 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
         if not found:
             raise ExchangeError('51603', 'Order does not exist')
         return [row(found)]
-    if p.get('ordType') != 'trigger':
+    if p.get('ordType') not in ('trigger', *stops.KINDS):
         raise ExchangeError('51000', 'Invalid ordType')
     state = p.get('state', '')
     if path == HISTORY:
@@ -323,7 +346,8 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
     matches = (
         order
         for order in orders
-        if order.updated >= since
+        if order.kind == p['ordType']
+        and order.updated >= since
         and (not oid or oid == order.id)
         and (not state or state == order.state)
         and p.get('instType', inst_type(order.symbol)) == inst_type(order.symbol)

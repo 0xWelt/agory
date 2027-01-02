@@ -120,7 +120,7 @@ def algo_changes(
     for change in rows:
         order = decoder(Trigger).decode(change['payload'])
         # OKX documents this exact exception to trigger-order failure pushes.
-        if order.failure == '51008':
+        if order.kind == 'trigger' and order.failure == '51008':
             continue
         if arg['instType'] not in ('ANY', inst_type(order.symbol)):
             continue
