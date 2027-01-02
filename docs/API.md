@@ -1,6 +1,6 @@
 # Trading API
 
-This guide describes the **source checkout**. See the [0.2.0 API guide](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md) for that distribution or [migrate an existing agent](upgrade-from-0.2.0.md).
+This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
 Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 49 REST operations, 19 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 

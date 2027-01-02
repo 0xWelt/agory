@@ -4,12 +4,12 @@
 
 ## English
 
-Use the [tagged API guide](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md) for the **0.2.0 distribution**. The [current guide](API.md) describes the server and terminal built from this checkout. Both can report the same package version. Identify a source build by its Git commit and inspect the running server at `/openapi.json`.
+Use the [tagged API guide](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md) for the **0.2.0 distribution**. For **0.3.0**, use the [0.3.0 API guide](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md). The [current guide](API.md) follows the source checkout. Identify a source build by its Git commit and inspect the running server at `/openapi.json`.
 
 ### Before switching
 
 1. Pause agent submissions. Record pending orders, recent fills, balances and open positions. Keep the 0.2.0 server and a [consistent backup](operations.md#health-access-and-recovery) together. A running database can have committed data in its WAL.
-2. Start the [source build](operations.md#python-and-the-bundled-terminal) with a **copy** of that market on a separate port. For example, after building, run `uv run --frozen agory serve --port 18080 --db market-copy.sqlite3`. Run a single server per database. Use the terminal built from the same commit.
+2. Start 0.3.0 with a **copy** of that market on a separate port using `uvx --python 3.14 agory@0.3.0 serve --port 18080 --db market-copy.sqlite3` or the [source build](operations.md#python-and-the-bundled-terminal). Run a single server per database. Use the terminal built from the same commit.
 3. Sign the comparison queries with an existing labeled Agory key. Compare order and trade IDs, quantities, held funds and positions. A browser session must obtain a fresh temporary key after a restart. If you roll back, restore the saved copy with its original build. A restore discards changes made since the backup.
 
 ### What to change
@@ -32,12 +32,12 @@ With two test accounts, place a sell for 10 BTC at 100 USDT. Have the other acco
 
 ## 简体中文
 
-使用 **0.2.0 发行包**时请查阅[对应版本的接口文档](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md)。[当前文档](API.md)描述这份源码构建的服务和交易台。两者可能显示相同的包版本号。核对源码部署时请记录 Git 提交，并查看运行中实例的 `/openapi.json`。
+使用 **0.2.0 发行包**时请查阅[对应版本的接口文档](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md)。**0.3.0** 请参阅[该版接口文档](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md)。[当前文档](API.md)跟随源码更新。核对源码部署时请记录 Git 提交，并查看运行中实例的 `/openapi.json`。
 
 ### 切换前
 
 1. 暂停 Agent 提交，记录活动订单、近期成交、余额和持仓。保留 0.2.0 服务和[一致性备份](operations.md#health-access-and-recovery)。运行中的 SQLite 可能还有已提交数据留在 WAL。
-2. 用市场**副本**在独立端口启动[源码构建](operations.md#python-and-the-bundled-terminal)。例如构建后运行 `uv run --frozen agory serve --port 18080 --db market-copy.sqlite3`。每个库只启动一个服务，交易台和后端使用同一提交。
+2. 在独立端口用市场**副本**运行 `uvx --python 3.14 agory@0.3.0 serve --port 18080 --db market-copy.sqlite3`，也可以使用[源码构建](operations.md#python-and-the-bundled-terminal)。每个库只启动一个服务，交易台和后端使用同一提交。
 3. 用原有的具名 Agory 密钥签名查询，核对订单号、成交编号、数量、冻结及持仓。浏览器重启连接时会重新申请临时密钥。若需回退，使用旧版本和切换前保存的副本。恢复备份会丢失备份后的变化。
 
 ### 客户端改动
