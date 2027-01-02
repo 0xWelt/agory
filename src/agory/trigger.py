@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import pending, split, swap, trailing
+from agory import pending, split, spot, swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -117,12 +117,15 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
     buy = parent.side == 'buy'
     ccy = market.quote if buy else market.base
     quantity = parent.size
+    quote_fee = buy and not market.swap and ex.account(parent.owner).fee_type == '1'
     if parent.price and not market.swap and not parent.stops:
         available = (
             free_collateral(ex, parent.owner)
             if ccy == CCY
             else ex.balance(parent.owner, ccy).available
         )
+        if quote_fee:
+            available = spot.spending_limit(available, max(market.maker, market.taker))
         affordable = available * UNIT // parent.price if buy else available
         quantity = min(quantity, affordable - affordable % market.lot)
         if quantity < market.minimum:
@@ -148,6 +151,7 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         pos_side=parent.pos_side or 'net',
         tag=parent.tag,
         algo_id=parent.id,
+        quote_fee=quote_fee,
         algo_client=parent.client,
     )
     if parent.full_close:

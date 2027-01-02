@@ -58,6 +58,7 @@ class Order:
     algo_client: str = ''
     source: str = ''
     attachments: tuple[Attachment, ...] = ()
+    quote_fee: bool = False
 
     @property
     def active(self) -> bool:

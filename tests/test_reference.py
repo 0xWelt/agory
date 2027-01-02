@@ -296,6 +296,17 @@ def _strategies(wire: Wire) -> None:
     send('trade/orders-algo-history', {'ordType': 'trigger', 'state': 'canceled'})
 
 
+def _settings_and_spot(wire: Wire) -> None:
+    send = wire.send
+    send('account/set-account-switch-precheck', {'acctLv': '1'})
+    send('account/set-account-level', {'acctLv': '1'}, post=True)
+    send('account/set-fee-type', {'feeType': '1'}, post=True)
+    _spot_orders(wire)
+    send('account/set-account-level', {'acctLv': '2'}, post=True)
+    send('trade/cancel-all-after', {'timeOut': '0'}, post=True)
+    send('account/set-position-mode', {'posMode': 'net_mode'}, post=True)
+
+
 def test_signed_rest_examples() -> None:
     app = create_app()
     with TestClient(app) as web:
@@ -308,12 +319,7 @@ def test_signed_rest_examples() -> None:
         creds = app.state.identity.new_key('maker', 'wire', trade=True)
         wire = Wire(web, creds)
         send = wire.send
-        send('account/set-account-switch-precheck', {'acctLv': '1'})
-        send('account/set-account-level', {'acctLv': '1'}, post=True)
-        _spot_orders(wire)
-        send('account/set-account-level', {'acctLv': '2'}, post=True)
-        send('trade/cancel-all-after', {'timeOut': '0'}, post=True)
-        send('account/set-position-mode', {'posMode': 'net_mode'}, post=True)
+        _settings_and_spot(wire)
         isolated = {'instId': SWAP, 'mgnMode': 'isolated'}
         send('account/set-leverage', isolated | {'lever': '5'}, post=True)
         ex.place_order('maker', SPOT, side='sell', price='100', size='1')

@@ -1,4 +1,4 @@
-"""Spot reservations and two-sided settlement in the incoming asset."""
+"""Spot reservations and balanced settlement with per-account fee currency."""
 
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -13,6 +13,20 @@ if TYPE_CHECKING:
     from agory.models import Instrument, Trade
 
 
+def spending_limit(funds: int, rate: int) -> int:
+    """Largest notional whose value plus the truncated fee fits this balance."""
+    return ((funds + 1) * UNIT - 1) // (UNIT + rate)
+
+
+def _hold_fee(market: Instrument, order: Order, matched: Plan) -> int:
+    # A crossing limit can take first and then rest at a different fee rate.
+    taken = sum(multiply(m.maker.price, m.size) * market.taker // UNIT for m in matched.actions)
+    if matched.cancel_reason or not order.price:
+        return taken
+    remaining = multiply(order.price, order.remaining - matched.filled)
+    return taken + remaining * market.maker // UNIT
+
+
 def fit_market_order(
     ledger: swap.SwapLedger, market: Instrument, order: Order, matched: Plan
 ) -> Order:
@@ -23,6 +37,8 @@ def fit_market_order(
         if ccy == swap.CCY
         else ledger.balance(order.owner, ccy).available
     )
+    if order.quote_fee:
+        funds = spending_limit(funds, market.taker)
     if not funds:
         if ccy == swap.CCY:
             swap.check_collateral(ledger, order.owner, 0, require_mark=True)
@@ -62,6 +78,14 @@ def reserve(ledger: Ledger, market: Instrument, order: Order, plan: Plan) -> Ord
         funds = (order.budget or cost) if order.buying else order.size
     else:
         funds = multiply(order.price, order.remaining) if order.buying else order.remaining
+    if order.quote_fee:
+        fee = _hold_fee(market, order, plan)
+        available = ledger.balance(order.owner, ccy).available
+        if funds <= available < funds + fee:
+            raise ExchangeError(
+                '51008', 'Insufficient balance for the spot fee in quote currency', sub_code='1020'
+            )
+        funds += fee
     if ccy == swap.CCY:
         swap.check_collateral(ledger, order.owner, funds, require_mark=True)
     ledger._post('reserve', order.id, [Movement(order.owner, ccy, -funds, funds)])
@@ -88,22 +112,36 @@ def settle(
     qty = trade.size
     cost = multiply(trade.price, qty)
     reserved = multiply(buy.price, qty) if buy.price else cost
-    if reserved < cost or buy.held < reserved or sell.held < qty:
+    buyer_rate = market.maker if maker.buying else market.taker
+    quote_fee = cost * buyer_rate // UNIT if buy.quote_fee else 0
+    base_fee = 0 if buy.quote_fee else qty * buyer_rate // UNIT
+    if buy.quote_fee:
+        if maker.buying:
+            # Keep exactly the maker reserve on the remainder, releasing rounding dust.
+            remaining = multiply(buy.price, buy.remaining - qty)
+            reserved = buy.held - remaining - remaining * market.maker // UNIT
+        else:
+            reserved += quote_fee
+    if reserved < cost + quote_fee or buy.held < reserved or sell.held < qty:
         raise ExchangeError('51008', 'Insufficient order reservation')
-    buyer_fee = qty * (market.maker if maker.buying else market.taker) // UNIT
     seller_fee = cost * (market.taker if maker.buying else market.maker) // UNIT
     ledger._post(
         'trade',
         trade.id,
         [
-            Movement(buy.owner, market.quote, reserved - cost, -reserved),
+            Movement(buy.owner, market.quote, reserved - cost - quote_fee, -reserved),
             Movement(sell.owner, market.quote, cost - seller_fee),
-            Movement(FEES, market.quote, seller_fee),
+            Movement(FEES, market.quote, seller_fee + quote_fee),
             Movement(sell.owner, market.base, 0, -qty),
-            Movement(buy.owner, market.base, qty - buyer_fee),
-            Movement(FEES, market.base, buyer_fee),
+            Movement(buy.owner, market.base, qty - base_fee),
+            Movement(FEES, market.base, base_fee),
         ],
     )
-    buy = replace(buy, held=buy.held - reserved, fee=buy.fee + buyer_fee, fee_ccy=market.base)
+    buy = replace(
+        buy,
+        held=buy.held - reserved,
+        fee=buy.fee + base_fee + quote_fee,
+        fee_ccy=market.quote if buy.quote_fee else market.base,
+    )
     sell = replace(sell, held=sell.held - qty, fee=sell.fee + seller_fee, fee_ccy=market.quote)
     return (buy, sell) if maker.buying else (sell, buy)

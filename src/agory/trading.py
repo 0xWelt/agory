@@ -4,7 +4,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import account_mode, algo, attached, caa, swap_account
+from agory import account_mode, algo, attached, caa, spot, swap_account
 from agory.bars import number
 from agory.book import Order
 from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
@@ -48,7 +48,12 @@ SINGLE_ORDERS = tuple(TRADE + n for n in ('order', 'cancel-order', 'amend-order'
 ORDER_POST = SINGLE_ORDERS + tuple(
     TRADE + n for n in ('batch-orders', 'cancel-batch-orders', 'amend-batch-orders')
 )
-PRIVATE_POST = ORDER_POST + swap_account.WRITE + algo.WRITE + (caa.PATH, account_mode.SWITCH)
+PRIVATE_POST = (
+    ORDER_POST
+    + swap_account.WRITE
+    + algo.WRITE
+    + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE)
+)
 SYMBOL = {'instId'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
 PLACE = SYMBOL | {
@@ -260,8 +265,12 @@ def trade_request(
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST:
         raise ExchangeError('50115', 'Unknown trading endpoint')
-    if path in (caa.PATH, account_mode.SWITCH):
-        operation = caa.configure if path == caa.PATH else account_mode.switch
+    if path in (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE):
+        operation = {
+            caa.PATH: caa.configure,
+            account_mode.SWITCH: account_mode.switch,
+            account_mode.FEE_TYPE: account_mode.set_fee_type,
+        }[path]
         return {'code': '0', 'msg': '', 'data': [operation(ex, owner, body)]}
     if path in algo.WRITE:
         return _result(algo.execute(ex, owner, path, body))
@@ -679,6 +688,9 @@ def _market_size(ex: Exchange, owner: str, m: Instrument, name: str, p: Mapping[
             raise _invalid('Price required without a local quote')
         price = trades[0].price
 
+    if ex.account(owner).fee_type == '1':
+        buy = spot.spending_limit(buy, max(m.maker, m.taker))
+
     def lots(size: int) -> int:
         return size - size % m.lot if size >= m.minimum else 0
 
@@ -773,11 +785,13 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
         )
     if name == 'config':
         _fields(params, set())
+        account = ex.account(owner)
         return [
             {
                 'uid': owner,
                 'mainUid': owner,
-                'acctLv': ex.account(owner).level,
+                'acctLv': account.level,
+                'feeType': account.fee_type,
                 'posMode': ex.position_mode(owner),
                 'acctStpMode': 'cancel_maker',
                 'level': 'Lv1',
