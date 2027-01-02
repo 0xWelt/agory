@@ -22,10 +22,11 @@ if TYPE_CHECKING:
 type Row = dict[str, Any]
 TRADE = '/api/v5/trade/'
 ACCOUNT = '/api/v5/account/'
+ACCOUNT_ORDER_LIMIT = 1000
 PRIVATE_GET = (
     algo.READ
     + swap_account.READ
-    + (ACCOUNT + 'bills-archive',)
+    + (ACCOUNT + 'bills-archive', TRADE + 'account-rate-limit', ACCOUNT + 'max-withdrawal')
     + tuple(
         TRADE + n
         for n in (
@@ -441,23 +442,44 @@ def fill_row(ex: Exchange, fill: Fill) -> Row:
     return row
 
 
-def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
-    ex.account(owner)
-    now = str(ex.store.clock())
+def _balances(ex: Exchange, owner: str, ccy: str) -> list[Balance]:
     if ccy:
         codes = ccy.split(',')
         if len(codes) > 20:
             raise _invalid('Too many currencies')
-        balances = [
+        return [
             b
             for code in dict.fromkeys(codes)
             if (b := ex.store.get(Balance, f'{owner}:{asset_code(code)}')) is not None
         ]
-    else:
-        balances = ex.store.records(Balance, owner=owner)
+    return [b for b in ex.store.records(Balance, owner=owner) if b.total]
+
+
+def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
+    ex.account(owner)
+    now = str(ex.store.clock())
+    balances = _balances(ex, owner, ccy)
     positions = ex.positions(owner)
-    details = [swap_account.balance_row(ex, b, now, positions) for b in balances if ccy or b.total]
+    details = [swap_account.balance_row(ex, b, now, positions) for b in balances]
     return {'uTime': now, 'totalEq': '', 'adjEq': '', 'ordFroz': '', 'details': details}
+
+
+def _withdrawals(ex: Exchange, owner: str, ccy: str) -> list[Row]:
+    result = []
+    for b in _balances(ex, owner, ccy):
+        # No borrowing or portfolio offset in the local futures account mode.
+        funds = free_collateral(ex, owner) if b.currency == CCY else b.available
+        amount = fmt(funds)
+        result.append(
+            {
+                'ccy': b.currency,
+                'maxWd': amount,
+                'maxWdEx': amount,
+                'spotOffsetMaxWd': '',
+                'spotOffsetMaxWdEx': '',
+            }
+        )
+    return result
 
 
 def _bill_details(ex: Exchange, b: Bill) -> Row | None:
@@ -710,6 +732,17 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
         isinstance(v, str) for v in params.values()
     ):
         raise _invalid('Expected SPOT or SWAP query')
+    if path == TRADE + 'account-rate-limit':
+        _fields(params, set())
+        return [
+            {
+                'fillRatio': '',
+                'mainFillRatio': '',
+                'accRateLimit': str(ACCOUNT_ORDER_LIMIT),
+                'nextAccRateLimit': '',
+                'ts': str(ex.store.clock()),
+            }
+        ]
     if path in algo.READ:
         return algo.query(ex, owner, path, params)
     if path in swap_account.READ:
@@ -722,9 +755,14 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
     if name == 'order':
         _fields(params, IDENTITY)
         return [order_row(ex, _lookup(ex, owner, _symbol(ex, params), params))]
-    if name == 'balance':
+    if name in ('balance', 'max-withdrawal'):
         _fields(params, {'ccy'})
-        return [account_row(ex, owner, params.get('ccy', ''))]
+        ccy = params.get('ccy', '')
+        return (
+            _withdrawals(ex, owner, ccy)
+            if name == 'max-withdrawal'
+            else [account_row(ex, owner, ccy)]
+        )
     if name == 'config':
         _fields(params, set())
         return [
