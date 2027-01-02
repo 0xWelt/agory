@@ -93,7 +93,7 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',
         'W31': 'asks bids ts seqId prevSeqId',
-        'W05': 'asks bids ts seqId prevSeqId checksum',
+        'W05 W33 W34': 'asks bids ts seqId prevSeqId checksum',
         'W13': 'instType instId details',
         'W17': 'instId fillSz fillPx side ts ordId clOrdId tradeId execType count',
         'W19': 'pTime eventType',

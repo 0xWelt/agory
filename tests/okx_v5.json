@@ -783,6 +783,18 @@
       "reference": "order-book-trading-market-data-ws-order-book-channel",
       "params": "!channel !instId",
       "data": "asks:array bids:array ts seqId:integer"
+    },
+    "/ws/v5/public channel books-l2-tbt": {
+      "id": "W33",
+      "reference": "order-book-trading-market-data-ws-order-book-channel",
+      "params": "!channel !instId",
+      "data": "asks:array bids:array ts checksum:integer prevSeqId:integer seqId:integer"
+    },
+    "/ws/v5/public channel books50-l2-tbt": {
+      "id": "W34",
+      "reference": "order-book-trading-market-data-ws-order-book-channel",
+      "params": "!channel !instId",
+      "data": "asks:array bids:array ts checksum:integer prevSeqId:integer seqId:integer"
     }
   }
 }

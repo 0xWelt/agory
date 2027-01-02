@@ -19,10 +19,12 @@ if TYPE_CHECKING:
 
 type Frame = dict[str, Any]
 # In the documented delivery order for one symbol on one connection.
-DEPTH = {'bbo-tbt': 1, 'bbo-rpi-tbt': 1, 'books': 400, 'books-rpi': 400, 'books5': 5}
+FAST_DEPTH = {'books-l2-tbt': 400, 'books50-l2-tbt': 50}
+DEPTH = {'bbo-tbt': 1, 'bbo-rpi-tbt': 1, **FAST_DEPTH, 'books': 400, 'books-rpi': 400, 'books5': 5}
 DEPTH_PRIORITY = {channel: i for i, channel in enumerate(DEPTH)}
 # Milliseconds between pushes, independent of how often the client sends data.
 MIN_PERIOD = {
+    **dict.fromkeys(FAST_DEPTH, 10),
     'books': 100,
     'books-rpi': 100,
     'bbo-rpi-tbt': 10,
@@ -76,13 +78,13 @@ def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame
     idle = cursor.book == book
     if idle and not cursor.repeat(channel, now):
         return []
-    incremental = channel in ('books', 'books-rpi')
+    incremental = channel in ('books', 'books-rpi') or channel in FAST_DEPTH
     update = incremental and cursor.book is not None
     seq = cursor.sequence if idle else view.sequence
     row: Frame = {'ts': str(now), 'seqId': seq}
     if incremental:
         row['prevSeqId'] = cursor.sequence
-    if channel == 'books':
+    if channel == 'books' or channel in FAST_DEPTH:
         row['checksum'] = 0
     row.update(view.fields(cursor.book if update else None))
     cursor.book = book
