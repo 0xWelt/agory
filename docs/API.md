@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 69 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 70 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -71,6 +71,7 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | `GET /api/v5/market/mark-price-candles` | Mark samples for a swap, up to 100 bars |
 | `GET /api/v5/market/history-mark-price-candles` | Earlier mark bars |
 | `GET /api/v5/public/price-limit` | Active highest bid and lowest ask. When no internal reference is available, `enabled` is false and both prices are empty |
+| `GET /api/v5/public/insurance-fund` | USDT perpetual security fund, by `instFamily`, over the last 30 days |
 | `GET /api/v5/public/position-tiers` | SWAP risk tiers for one to five comma-separated families in cross or isolated mode. Filter by `tier` |
 | `GET /api/v5/public/open-interest` | Contracts counted once per matched pair |
 | `GET /api/v5/public/funding-rate` | Current simulated rate and settlement time |
@@ -137,6 +138,34 @@ The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-p
 [Pagination](https://www.okx.com/docs-v5/trick_en/) uses exclusive `after` (older) and `before` (newer) cursors. Orders use `ordId`, fills and bills use their own `billId` cursors, and position history uses `uTime`. Use `tradeId` and `ordId` to match executions to ledger entries. Results are newest first. With only `before`, the closest newer IDs are returned. Position history instead returns the most recent entries and keeps equal timestamps together. Private pages default to 100 records. The activity table shows the latest page.
 
 Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
+
+## Security fund
+
+Request [security fund history](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-security-fund)
+with `instType=SWAP&instFamily=BTC-USDT`. Local `total` is the current signed balance
+across all swap families, valuing one simulated USDT at one USD. A shortfall can
+leave it negative. Each detail shows the family's closing balance across all types,
+including movements before the 30-day window. The local ledger groups movements at
+the next 08:00 UTC boundary. It reports signed losses from liquidation or funding,
+and omits days with zero net transfers. An empty ledger gives an empty `details` list.
+
+An operator can allocate simulated reserves in Python on the exchange instance.
+
+```python
+from agory import fund
+
+fund.rebalance(ex, 'BTC-USDT-SWAP', '1000', command_id='initial-reserve')
+```
+
+Use `add=False` to take back available reserves for that family. This is a local
+operation. No customer endpoint moves reserve funds.
+
+The response follows the documented field table and the
+[30-day retention update](https://www.okx.com/docs-v5/log_en/#2026-12-01).
+The simulator applies strict `before` and `after` timestamp bounds and returns up
+to `limit` rows, newest first. Public samples also showed a top-level `ccy` and
+did not consistently honor the pagination parameters. That extra field, live
+pagination behavior and the sign of reported bankruptcy losses remain unverified.
 
 ## Retail price improvement
 

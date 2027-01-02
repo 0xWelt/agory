@@ -4,7 +4,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 from zlib import crc32
 
-from agory import bands, contract_data
+from agory import bands, contract_data, fund
 from agory.bars import DAY, interval, number, recent_start
 from agory.depth import DepthView
 from agory.history import months_ago
@@ -24,6 +24,7 @@ PUBLIC_PATHS = (
     *SWAP_PATHS,
     bands.PATH,
     *contract_data.PATHS,
+    fund.PATH,
     '/api/v5/public/time',
     '/api/v5/public/instruments',
     '/api/v5/system/status',
@@ -43,6 +44,7 @@ type Row = dict[str, object] | list[str]
 _BARS = '!instId bar after before limit'
 PUBLIC_PARAMS = {
     'time': '',
+    'insurance-fund': '!instType !instFamily type before after limit',
     'price-limit': '!instId',
     'underlying': '!instType',
     'convert-contract-coin': '!instId !sz type px unit opType',
@@ -260,6 +262,10 @@ def _validate(path: str, params: Mapping[str, str]) -> None:
     fields, required = _FIELDS[path.rsplit('/', 1)[-1]]
     if params.keys() - fields:
         raise ExchangeError('51000', 'Unsupported market parameter')
+    if path == fund.PATH:
+        for key in ('instType', 'instFamily'):
+            if not params.get(key):
+                raise ExchangeError('50014', f'Parameter {key} can not be empty.')
     if any(not params.get(k) for k in required):
         raise ExchangeError('51000', 'Missing required market parameter')
     if params.get('bar', '').removesuffix('utc') == '5D':
@@ -276,6 +282,8 @@ def rpi_query(ex: Exchange, params: Mapping[str, str]) -> tuple[str, int]:
 def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
     """Return market rows. The transport owns the response envelope."""
     _validate(path, params)
+    if path == fund.PATH:
+        return [fund.snapshot(ex, params)]
     if path == bands.PATH:
         return [bands.quote(ex, ex.instrument(params['instId']), ex.store.clock())]
     if path in contract_data.PATHS:
