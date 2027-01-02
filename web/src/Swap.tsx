@@ -112,6 +112,7 @@ export function SwapTicket({
   const hedged = s.mode === 'long_short_mode';
   const { side, posSide } = direction(hedged, buy, closing);
   const id = m.instId;
+  const postOnly = m.state === 'post_only';
   const lev = useSnapshot<Row>(
     'account/leverage-info?instId=' + encodeURIComponent(id) + '&mgnMode=' + tdMode,
     epoch,
@@ -171,6 +172,7 @@ export function SwapTicket({
   const configured = hedged || s.mode === 'net_mode';
   const valid =
     configured &&
+    (!postOnly || kind === 'post_only') &&
     !options.conflict &&
     !protect.error &&
     validPrice &&
@@ -219,23 +221,30 @@ export function SwapTicket({
             <option value="long_short_mode">双向持仓</option>
           </select>
         </div>
-        <Leverage
-          id={id}
-          mode={tdMode}
-          side={posSide}
-          value={input}
-          edit={set}
-          current={configured ? lever : undefined}
-          epoch={epoch}
-          apply={() =>
-            void command.run(
-              'account/set-leverage',
-              { ...leverageBody, lever: input },
-              '杠杆已设置',
-              reset,
-            )
-          }
-        />
+        {postOnly ? (
+          <div className="row">
+            <small>当前杠杆</small>
+            <span>{lever ? lever + '×' : '—'}</span>
+          </div>
+        ) : (
+          <Leverage
+            id={id}
+            mode={tdMode}
+            side={posSide}
+            value={input}
+            edit={set}
+            current={configured ? lever : undefined}
+            epoch={epoch}
+            apply={() =>
+              void command.run(
+                'account/set-leverage',
+                { ...leverageBody, lever: input },
+                '杠杆已设置',
+                reset,
+              )
+            }
+          />
+        )}
         {lev.error && <small role="alert">{lev.error}</small>}
         {hedged ? (
           <div className="tools">
@@ -282,20 +291,22 @@ export function SwapTicket({
           ))}
         </div>
         <div className="tools kinds swap-types">
-          {Object.entries(swapKinds).map(([key, v]) => (
-            <button
-              key={key}
-              className={kind === key ? 'on' : ''}
-              onClick={() => {
-                command.clear();
-                options.reset();
-                setKind(key);
-                setQty('');
-              }}
-            >
-              {v}
-            </button>
-          ))}
+          {Object.entries(swapKinds)
+            .filter(([key]) => !postOnly || key === 'post_only')
+            .map(([key, v]) => (
+              <button
+                key={key}
+                className={kind === key ? 'on' : ''}
+                onClick={() => {
+                  command.clear();
+                  options.reset();
+                  setKind(key);
+                  setQty('');
+                }}
+              >
+                {v}
+              </button>
+            ))}
         </div>
         <label className="field">
           价格
@@ -406,7 +417,9 @@ function PositionActions({
   refresh,
   close,
   closing,
+  postOnly,
 }: {
+  postOnly: boolean;
   row: Row;
   refresh: () => void;
   close: (row: Row) => void;
@@ -420,6 +433,7 @@ function PositionActions({
     <fieldset disabled={busy || closing}>
       {mgnMode === 'isolated' && <button onClick={() => toggle(!edit)}>调整保证金</button>}
       <button
+        disabled={postOnly}
         onClick={() => {
           if (window.confirm('确认按市价平掉该仓位？')) close(r);
         }}
@@ -438,7 +452,7 @@ function PositionActions({
           {['add', 'reduce'].map((type) => (
             <button
               key={type}
-              disabled={!positive(amount)}
+              disabled={!positive(amount) || (postOnly && type === 'reduce')}
               onClick={() =>
                 void run(
                   'account/position/margin-balance',
@@ -472,12 +486,14 @@ export function PositionReturn({ row, last }: { row: Row; last: boolean }) {
 }
 
 export function Positions({
+  postOnly = false,
   id,
   state,
   epoch,
   refresh,
 }: {
   id: string;
+  postOnly?: boolean;
   state: SwapState;
   epoch: number;
   refresh: () => void;
@@ -598,6 +614,7 @@ export function Positions({
                     <td>{r.liqPx || '—'}</td>
                     <td>
                       <PositionActions
+                        postOnly={postOnly}
                         row={r}
                         refresh={refresh}
                         closing={!!pending}

@@ -62,6 +62,7 @@ export class ApiError extends Error {
 
 export function message(error: unknown) {
   if (error instanceof ApiError) {
+    if (error.code === '54012') return '该合约深度不足，目前只能挂单、撤单或追加保证金。';
     if (error.code === '54044') return '该交易对已关闭价格改善，请刷新盘口。';
     if (error.code === '54046') return '该账户暂时无法使用价格改善流动性。';
     if (error.code === '51006') return '委托价格超出当前限价，请核对最新边界。';
@@ -362,6 +363,12 @@ export function subscribe(
     socket?.close();
   };
 }
+export function availableMarkets(data: Row[] | undefined, swap: boolean) {
+  return (data || [])
+    .filter((m) => !m.state || m.state === 'live' || (swap && m.state === 'post_only'))
+    .sort((a, b) => a.instId.localeCompare(b.instId));
+}
+
 export type Depth = 'books' | 'books-rpi';
 export function depthChannel(m: Row): Depth {
   // A zero spacing is still a configured market. Blank fields mean disabled.
@@ -376,6 +383,7 @@ type Channel =
   | 'index-tickers'
   | 'funding-rate'
   | 'open-interest'
+  | 'instruments'
   | 'orders'
   | 'orders-algo'
   | 'algo-advance'
@@ -475,5 +483,5 @@ export function channels(
       { channel: 'open-interest', instId: id },
       { channel: 'index-tickers', instId: id.replace(/-SWAP$/, '') },
     );
-  return args;
+  return swap ? [...args, { channel: 'instruments', instType }] : args;
 }

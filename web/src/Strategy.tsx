@@ -158,30 +158,41 @@ export function StrategyTicket({
       refresh();
     }
   }
+  const picker = (
+    <select
+      aria-label="策略类型"
+      value={kind}
+      onChange={(e) => {
+        protect.reset();
+        pick(e.target.value as Kind);
+        const next = changeKind(d);
+        if (slicing(e.target.value) && c.mode === 'net_mode') next.closing = false;
+        set(next);
+        report('');
+      }}
+    >
+      {Object.entries(kinds)
+        .filter(([k]) => swap || k !== 'chase')
+        .map(([k, v]) => (
+          <option key={k} value={k}>
+            {v}
+          </option>
+        ))}
+    </select>
+  );
+  if (c.instrument.state === 'post_only')
+    return (
+      <section className="box ticket strategy">
+        <div className="strategy-head">{picker}</div>
+        <p>仅限挂单期间可查看和撤销已有策略单。</p>
+        {notice && <div role="status">{notice}</div>}
+      </section>
+    );
   return (
     <section className="box ticket strategy">
       <fieldset disabled={busy}>
         <div className="strategy-head">
-          <select
-            aria-label="策略类型"
-            value={kind}
-            onChange={(e) => {
-              protect.reset();
-              pick(e.target.value as Kind);
-              const next = changeKind(d);
-              if (slicing(e.target.value) && c.mode === 'net_mode') next.closing = false;
-              set(next);
-              report('');
-            }}
-          >
-            {Object.entries(kinds)
-              .filter(([k]) => swap || k !== 'chase')
-              .map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-          </select>
+          {picker}
           {swap ? (
             <select
               aria-label="策略保证金模式"
@@ -686,7 +697,8 @@ function StrategyLine({
 }) {
   const show = active === r.algoId;
   const sliced = slicing(r.ordType);
-  const adjustable = !sliced && !['move_order_stop', 'chase'].includes(r.ordType);
+  const adjustable =
+    market.state !== 'post_only' && !sliced && !['move_order_stop', 'chase'].includes(r.ordType);
   const spawned = spawnId(r);
   const cover = attachments(r.attachAlgoOrds, true);
   const action = r.actualSide === 'tp' ? '止盈' : r.actualSide === 'sl' ? '止损' : '';
@@ -766,7 +778,7 @@ function StrategyLine({
           )}
         </td>
       </tr>
-      {show && (
+      {show && ((live && adjustable) || r.ordId) && (
         <tr>
           <td colSpan={7}>
             {live && adjustable ? (

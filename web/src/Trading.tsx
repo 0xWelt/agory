@@ -12,6 +12,7 @@ import { api, number, message, product, useSnapshot, type Epoch, type Row } from
 import {
   aligned,
   billLabel,
+  canAmend,
   kinds,
   swapKinds,
   payload,
@@ -348,6 +349,7 @@ function Actions({
   const original = attachments(r.attachAlgoOrds);
   const [pending, update] = useState<Row[]>([]);
   const local = r.instId === instrument.instId;
+  const editable = canAmend(r, local ? instrument : products?.find((p) => p.instId === r.instId));
   const { error, attachAlgoOrds } =
     edit && local && original.length
       ? protectionChanges(original, pending, {
@@ -369,7 +371,7 @@ function Actions({
       ? !aligned(px, instrument.tickSz) || !aligned(sz, instrument.lotSz, instrument.minSz)
       : !positive(px) || !positive(sz));
   async function change(amend: boolean) {
-    if (busy || (amend && invalid)) return;
+    if (busy || (amend && (!editable || invalid))) return;
     lock(true);
     report('');
     try {
@@ -393,7 +395,7 @@ function Actions({
   }
   return (
     <fieldset disabled={busy}>
-      {edit ? (
+      {edit && editable ? (
         <>
           <input aria-label="新价格" value={px} onChange={(e) => price(e.target.value)} />
           <input aria-label="新总数量" value={sz} onChange={(e) => quantity(e.target.value)} />
@@ -423,7 +425,7 @@ function Actions({
         </>
       ) : (
         <>
-          {r.ordType !== 'market' && !['13', '34'].includes(r.source) && (
+          {editable && (
             <button
               onClick={() => {
                 allow(false);

@@ -1,12 +1,65 @@
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { expect, test } from 'vite-plus/test';
 import { Terminal } from './App';
+import { StrategyTicket } from './Strategy';
 import { PositionReturn, Positions } from './Swap';
-import { channels } from './market';
-import { aligned, direction, size, swapOrder, tradeFee, closable, pendingOrders } from './orders';
+import { ApiError, availableMarkets, channels, message } from './market';
+import {
+  aligned,
+  canAmend,
+  direction,
+  size,
+  swapOrder,
+  tradeFee,
+  closable,
+  pendingOrders,
+} from './orders';
 import { openPositions, usable } from './useSwap';
 
 const id = 'BTC-USDT-SWAP';
+const restricted = {
+  instId: id,
+  state: 'post_only',
+  tickSz: '0.01',
+  lotSz: '0.000001',
+  minSz: '0.000001',
+};
+
+test('a restricted swap remains selectable and uses the instruments channel for updates', () => {
+  const live = { instId: 'ETH-USDT-SWAP', state: 'live' };
+  const markets = [live, restricted, { instId: 'SOL-USDT-SWAP', state: 'suspend' }];
+  expect(availableMarkets(markets, true)).toEqual([restricted, live]);
+  expect(availableMarkets(markets, false)).toEqual([live]);
+  expect(channels('public', id, true)).toContainEqual({ channel: 'instruments', instType: 'SWAP' });
+  expect(message(new ApiError('54012', ''))).toContain('深度不足');
+});
+test('the restricted ticket only places post-only orders and supports strategy lookup', () => {
+  const html = render(<Terminal instrument={restricted} user="demo" />);
+  expect(html).toContain('仅限挂单');
+  expect(html).toContain('>只挂单</button>');
+  for (const caption of ['市价', '限价', 'IOC', 'FOK', '最优 IOC'])
+    expect(html).not.toContain('>' + caption + '</button>');
+  expect(html).not.toContain('新杠杆倍数');
+  const view = render(
+    <StrategyTicket
+      kind="trigger"
+      context={{ instrument: restricted, last: '100', mode: 'long_short_mode' }}
+      pick={() => {}}
+      refresh={() => {}}
+    />,
+  );
+  expect(view).toContain('策略类型');
+  expect(view).toContain('撤销已有策略单');
+  expect(view).not.toContain('class="submit');
+});
+test('legacy orders may only be amended after recovery except for independent post-only orders', () => {
+  expect(canAmend({ ordType: 'post_only' }, restricted)).toBe(true);
+  expect(canAmend({ ordType: 'limit' }, restricted)).toBe(false);
+  expect(canAmend({ ordType: 'post_only', source: '13' }, restricted)).toBe(false);
+  expect(canAmend({ ordType: 'limit' }, { state: 'live' })).toBe(true);
+  expect(canAmend({ ordType: 'market' }, { state: 'live' })).toBe(false);
+});
+
 test('swap cold start offers spot discovery, risk controls and no invented quotes', () => {
   const html = render(
     <Terminal
