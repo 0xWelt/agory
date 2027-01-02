@@ -83,6 +83,13 @@ unless you select trading. Save its generated passphrase and secret before
 closing the panel. Edits invalidate existing private connections. Revoking
 a key leaves the member's open orders in place.
 
+Choose **组内划转** on a sending member to manage its right to send to
+siblings, or to transfer as the master yourself. The permission affects
+the member's own requests. A master transfer is independent of that flag.
+Look up the exact recipient before choosing wallets. Check the transfer ID
+and both balances. If the response is lost, reconcile both accounts before
+initiating a new request. This operation has no client request ID.
+
 ## Health, access and recovery
 
 `GET /health` checks that the HTTP service responds. For market readiness inspect the order book, the latest trade and the `markPx` and `idxPx` price strings. Empty markets have no synthetic counterparties. Two different accounts need to trade spot to establish the first index.
