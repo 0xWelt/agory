@@ -128,6 +128,7 @@ class Trigger:
     slices: Slices | None = None
     ice: Ice | None = None
     cover: Attachment | None = None
+    linked_take: str = ''
 
     @property
     def active(self) -> bool:

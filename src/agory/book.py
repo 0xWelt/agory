@@ -63,6 +63,8 @@ class Order:
     quote_fee: bool = False
     rpi_access: bool = False
     rpi_rounded: bool = False
+    tp_limit: bool = False
+    linked_stop: str = ''
 
     @property
     def active(self) -> bool:

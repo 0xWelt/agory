@@ -383,6 +383,8 @@ def _cancel_source(order: Order) -> str:
         'fok': '13',
         'post_only': '31',
         'rpi_price': '45',
+        'sl_triggered': '36',
+        'sl_canceled': '37',
         'price_limit': '15',
         'price_protection': '27',
         'liquidation': '3',
@@ -436,6 +438,12 @@ def _order_fields(order: Order, *, event: bool = False) -> Row:
             if order.algo_id
             else {}
         ),
+        'isTpLimit': 'true' if order.tp_limit else 'false',
+        **(
+            {'linkedAlgoOrd': {'algoId': order.linked_stop}}
+            if order.linked_stop and not event
+            else {}
+        ),
         'attachAlgoOrds': attached.projection(order, event=event) if order.attachments else [],
         'cancelSource': _cancel_source(order),
     }
@@ -453,6 +461,10 @@ def order_row(ex: Exchange, order: Order) -> Row:
         reason = 'The maximum chase distance was reached'
     elif order.reason == 'self_trade':
         reason = 'Self trade prevention'
+    elif order.reason == 'sl_triggered':
+        reason = 'TP limit canceled when its linked stop loss triggered'
+    elif order.reason == 'sl_canceled':
+        reason = 'TP limit canceled with its linked stop loss'
     elif order.reason == 'rpi_price':
         reason = 'Order cancelled because RPI order price verification failed'
     elif order.reason == 'price_limit':
