@@ -316,7 +316,7 @@
     "POST /api/v5/trade/order-algo": {
       "id": "R50",
       "reference": "order-book-trading-algo-trading-post-place-algo-order",
-      "params": "!instId !tdMode ccy !side posSide !ordType sz tag tgtCcy algoClOrdId closeFraction tradeQuoteCcy !triggerPx orderPx advanceOrdType advChaseParams:array triggerPxType attachAlgoOrds:array",
+      "params": "!instId !tdMode ccy !side posSide !ordType sz tag tgtCcy algoClOrdId closeFraction tradeQuoteCcy tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx cxlOnClosePos:boolean reduceOnly:boolean triggerPx orderPx advanceOrdType advChaseParams:array triggerPxType attachAlgoOrds:array",
       "data": "algoId clOrdId algoClOrdId sCode sMsg tag"
     },
     "POST /api/v5/trade/cancel-algos": {
@@ -328,7 +328,7 @@
     "POST /api/v5/trade/amend-algos": {
       "id": "R52",
       "reference": "order-book-trading-algo-trading-post-amend-algo-order",
-      "params": "!instId algoId algoClOrdId cxlOnFail:boolean reqId newSz !newTriggerPx !newOrdPx newTriggerPxType attachAlgoOrds:array advChaseParams:array",
+      "params": "!instId algoId algoClOrdId cxlOnFail:boolean reqId newSz newTpTriggerPx newTpOrdPx newSlTriggerPx newSlOrdPx newTpTriggerPxType newSlTriggerPxType newTriggerPx newOrdPx newTriggerPxType attachAlgoOrds:array advChaseParams:array",
       "data": "algoId algoClOrdId reqId sCode sMsg"
     },
     "GET /api/v5/trade/order-algo": {

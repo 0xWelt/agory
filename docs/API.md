@@ -81,12 +81,12 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
-| `POST /api/v5/trade/order-algo` | Submit a spot or long/short perpetual trigger order |
-| `POST /api/v5/trade/amend-algos` | Amend a live trigger with `newTriggerPx`, `newOrdPx` and optional `newSz` |
+| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL or OCO order |
+| `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
 | `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
-| `GET /api/v5/trade/orders-algo-pending` | Active triggers by `ordType`, optionally filtered by instrument or strategy ID |
-| `GET /api/v5/trade/orders-algo-history` | Terminal triggers from the past three months. Supply `ordType` and either `state` or `algoId` |
+| `GET /api/v5/trade/orders-algo-pending` | Active strategies by `ordType`, optionally filtered by instrument or strategy ID |
+| `GET /api/v5/trade/orders-algo-history` | Terminal strategies from the past three months. Supply `ordType` and either `state` or `algoId` |
 | `POST /api/v5/trade/order` | Place a cash or perpetual order |
 | `POST /api/v5/trade/batch-orders` | Place 1–20 orders with one result per input |
 | `POST /api/v5/trade/amend-order` | Change price or total quantity. An increase or price change loses queue priority |
@@ -139,6 +139,16 @@ The local implementation requires a trigger distinct from the last trade. An unp
 For a perpetual trigger, use `tdMode` of `cross` or `isolated`, and `posSide` of `long` or `short`. Size is in contracts. Net mode rejects trigger orders with [51298](https://www.okx.com/docs-v5/en/#error-code). Select `triggerPxType` of `last` for perpetual prints, `index` for the underlying spot index, or `mark` for the perpetual mark. A valid local index or mark can arm a trigger before the first perpetual trade. Specify the desired source again in `newTriggerPxType` when amending. Check pending strategies before changing position mode.
 
 When a trigger fires, the engine checks current collateral or the remaining size of the leg after other closing orders. A closing trigger cannot reverse the position. An expired index cannot open fresh exposure. Use `instType` of `SWAP` or `ANY` for these strategy events on the business socket.
+
+## Take profit and stop loss
+
+Use `ordType=conditional` with `tpTriggerPx` and `tpOrdPx` for a take-profit order, or `slTriggerPx` and `slOrdPx` for a stop loss. A net conditional instruction containing both executes only the stop loss. To arm both legs use `oco`. The first activation disarms the other leg, even when the child order is still pending.
+
+```json
+{"instId":"BTC-USDT","tdMode":"cash","ordType":"oco","side":"sell","sz":"2","tpTriggerPx":"105","tpOrdPx":"104","slTriggerPx":"95","slOrdPx":"-1"}
+```
+
+Each leg takes a limit price or `-1` for a market execution. A spot market buy with `conditional` can select `tgtCcy`. Perpetual legs can select `last`, `mark` or `index` independently using `tpTriggerPxType` and `slTriggerPxType`. These strategies support net perpetual positions and long/short positions. Use `reduceOnly` for a net close. Use the corresponding `newTp…` or `newSl…` fields to modify a leg. Zeroing a price removes that leg. Keep at least one leg active. The strategy reports `actualSide` and the ordinary child reports `source` of `7`. Up to 100 TP/SL strategies may be pending per account and instrument.
 
 ## Order rules
 

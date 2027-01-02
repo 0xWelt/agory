@@ -349,7 +349,11 @@ def _order_fields(order: Order) -> Row:
         'category': 'full_liquidation' if order.liquidation else 'normal',
         'reduceOnly': 'true' if order.reduce_only else 'false',
         **(
-            {'algoId': order.algo_id, 'algoClOrdId': order.algo_client, 'source': '6'}
+            {
+                'algoId': order.algo_id,
+                'algoClOrdId': order.algo_client,
+                'source': order.source or '6',
+            }
             if order.algo_id
             else {}
         ),

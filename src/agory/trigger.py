@@ -73,7 +73,11 @@ def prices(
 def _swap_size(ex: Exchange, market: Instrument, order: Order) -> Order:
     """Recheck the hedge leg and collateral when activating, not when arming."""
     position = swap.position(ex, order)
-    if (order.pos_side == 'short') == order.buying:
+    if order.reduce_only or (
+        order.pos_side != 'net' and (order.pos_side == 'short') == order.buying
+    ):
+        if not swap.closing(position, order):
+            raise ExchangeError('51058', 'No available position for this algo order')
         locked = sum(
             o.remaining
             for o in ex.orders(owner=order.owner, symbol=market.symbol)
@@ -83,6 +87,8 @@ def _swap_size(ex: Exchange, market: Instrument, order: Order) -> Order:
         if qty < market.minimum:
             raise ExchangeError('51058', 'No available position for this algo order')
         return replace(order, size=qty)
+    if order.pos_side == 'net':
+        return order
     funds = min(free_collateral(ex, order.owner), ex.balance(order.owner, CCY).available)
     if funds <= 0:
         raise ExchangeError('51008', 'Insufficient available margin')
@@ -111,7 +117,7 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
     buy = parent.side == 'buy'
     ccy = market.quote if buy else market.base
     quantity = parent.size
-    if parent.price and not market.swap:
+    if parent.price and not market.swap and not parent.stops:
         available = (
             free_collateral(ex, parent.owner)
             if ccy == CCY
@@ -133,7 +139,11 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         now,
         now,
         kind=parent.advanced or ('limit' if parent.price else 'market'),
-        budget=quantity if buy and not parent.price and not market.swap else 0,
+        budget=quantity
+        if buy and not parent.price and not market.swap and parent.target != 'base_ccy'
+        else 0,
+        reduce_only=parent.reduce_only,
+        source='7' if parent.stops else '6',
         mode=parent.mode,
         pos_side=parent.pos_side or 'net',
         tag=parent.tag,
@@ -213,9 +223,16 @@ def _drain(ex: Exchange, points: deque[tuple[str, str, int]]) -> None:
     while points:
         symbol, feed, price = points.popleft()
         for oid in crossed(ex.store.db, stream(symbol, feed), price):
-            item = ex.store.get(Trigger, str(oid))
-            if not item or item.state != 'live':
+            item = ex.store.get(Trigger, str(abs(oid)))
+            if not item:
                 raise RuntimeError('Invalid live strategy index')
+            if item.state != 'live':
+                # Another leg in this batch can have consumed the same OCO order.
+                continue
+            if item.stops:
+                side = 'sl' if oid < 0 else 'tp'
+                leg = next(part for part in item.stops if part.name == side)
+                item = replace(item, price=leg.price, actual_side=side)
             start = ex.store.sequence
             child = _place_child(ex, ex.instrument(symbol), item)
             if child and child.actions:

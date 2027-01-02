@@ -146,8 +146,8 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         # instrument. The currency alternative belongs to margin borrowing.
         expected_required.add('instId')
     if key == 'R50':
-        # Fixed size with market or limit children, without closeFraction or chase.
-        expected_required.update(('sz', 'orderPx'))
+        # Fixed quantity in the current subset. Price fields depend on ordType.
+        expected_required.add('sz')
     assert mandatory == expected_required, key
     result = api['responses']['200']['content']['application/json']['schema']
     envelope = result['properties']
