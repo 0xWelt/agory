@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { linkedId } from './strategies';
 import { useExecution, type LiveRules } from './execution';
 import { Execution } from './ExecutionControls';
 import { EditProtection, ProtectionSummary, ProtectionForm } from './Attached';
@@ -308,7 +309,11 @@ function cell(r: Row, key: string) {
     return <span className={v === 'buy' ? 'pos' : 'neg'}>{v === 'buy' ? '买入' : '卖出'}</span>;
   if (key === 'type') return billLabel(v, r.subType);
   if (key === 'cancelSource') return cancelReasons[v] || r.cancelSourceReason || v;
-  if (key === 'ordType') return r.isTpLimit === 'true' ? '限价止盈' : swapKinds[v] || v;
+  if (key === 'ordType' && r.isTpLimit === 'true') {
+    const id = linkedId(r.linkedAlgoOrd, 'algoId');
+    return <>限价止盈{id && <small className="child-size">关联止损 {id}</small>}</>;
+  }
+  if (key === 'ordType') return swapKinds[v] || v;
   if (key === 'state') return states[v] || v;
   if (key === 'sz' && r.tgtCcy === 'quote_ccy') return v + ' ' + r.instId.split('-')[1];
   return v;
