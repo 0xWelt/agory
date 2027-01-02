@@ -960,3 +960,74 @@ td input {
     padding-inline: 4px;
   }
 }
+
+.protection {
+  border-top: 1px solid var(--line);
+  padding: 9px 0 3px;
+  margin-top: 10px;
+}
+.protection .row.strategy-head {
+  margin: 0;
+}
+.protection .strategy-head span {
+  color: var(--sub);
+  font-size: 12px;
+}
+.protection .strategy-head select {
+  font-size: 12px;
+  max-width: 70%;
+}
+.protection > small {
+  display: block;
+  line-height: 1.5;
+  margin: 6px 0;
+}
+.profit-level {
+  padding: 5px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.profit-level label.field {
+  padding-block: 6px;
+  margin: 7px 0;
+}
+.profit-level button {
+  color: var(--sub);
+}
+.protection .add-level {
+  color: var(--up);
+  margin-top: 8px;
+}
+.attached-info summary {
+  cursor: pointer;
+  color: var(--up);
+}
+.attached-info summary.neg {
+  color: var(--down);
+}
+.attached-info > div {
+  font-size: 12px;
+  margin-top: 8px;
+  line-height: 1.65;
+}
+.edit-protection {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+  margin-block: 10px;
+}
+.edit-protection label.field {
+  width: 220px;
+  margin: 4px 0 0 auto;
+  padding-block: 6px;
+}
+.edit-protection input {
+  font-size: 13px;
+  background: none;
+  padding: 0;
+}
+
+.child-size {
+  display: block;
+  margin-top: 4px;
+}
