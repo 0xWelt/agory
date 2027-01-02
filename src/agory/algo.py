@@ -75,7 +75,7 @@ def _validate(p: Row, path: str) -> None:
         raise ExchangeError('51000', 'Missing instId')
 
 
-def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int:
+def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int | str:
     if market.swap:
         if ex.position_mode(owner) == 'net_mode':
             raise ExchangeError('51298', 'Trigger orders are not available in net mode')

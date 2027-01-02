@@ -13,10 +13,12 @@ from agory.swap import (
     CCY,
     MAINTENANCE,
     Position,
-    ceil_div,
     collateral_adjustment,
     free_collateral,
+    initial_margin,
     key,
+    leverage_units,
+    leverage_value,
     projected_margin,
     retained,
 )
@@ -313,17 +315,6 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
     ]
 
 
-def _lever(raw: str) -> int:
-    if not raw.isascii() or not raw.isdecimal() or len(raw) > 20:
-        raise ExchangeError('51000', 'Expected integer leverage from 1 to 100')
-    value = int(raw)
-    if value < 1:
-        raise ExchangeError('59105', 'Leverage must be at least 1')
-    if value > 100:
-        raise ExchangeError('59102', 'Leverage exceeds the maximum')
-    return value
-
-
 def _margin(ex: Exchange, owner: str, p: dict[str, str], token: str | None) -> Row:
     _fields(p, {'instId', 'posSide', 'type', 'amt'})
     symbol = p.get('instId', '')
@@ -353,7 +344,7 @@ def _settings(ex: Exchange, owner: str, path: str, p: dict[str, str], token: str
         return dict(p)
     if path == ACCOUNT + 'set-leverage':
         _fields(p, {'instId', 'posSide', 'lever', 'mgnMode'})
-        lever = _lever(p.get('lever', ''))
+        lever = leverage_value(p.get('lever', ''))
         ex.set_leverage(owner, symbol, lever, mode=mode, pos_side=side, command_id=token)
         return {'instId': symbol, 'posSide': side, 'mgnMode': mode, 'lever': str(lever)}
     if path == ACCOUNT + 'position/margin-balance':
@@ -398,11 +389,12 @@ def change_account(ex: Exchange, owner: str, path: str, body: object, token: str
     return {'code': '0', 'msg': '', 'data': [_settings(ex, owner, path, p, token)]}
 
 
-def _capacity(market: Instrument, px: int, available: int, leverage: int) -> str:
+def _capacity(market: Instrument, px: int, available: int, leverage: int | str) -> str:
     if not px:
         return '0'
     fee = max(market.maker, market.taker)
-    qty = available * UNIT * UNIT * leverage // (px * (UNIT + leverage * fee))
+    units = leverage_units(leverage)
+    qty = available * UNIT**2 * units // (px * (UNIT**2 + units * fee))
     return fmt(qty - qty % market.lot) if qty >= market.minimum else '0'
 
 
@@ -416,7 +408,7 @@ def _estimate(ex: Exchange, owner: str, p: Mapping[str, str]) -> Row:
     key(owner, symbol, mode, side)
     if side != 'net' and ex.position_mode(owner) == 'net_mode':
         raise ExchangeError('51000', 'Invalid posSide')
-    leverage = _lever(p.get('lever', ''))
+    leverage = leverage_value(p.get('lever', ''))
     status = ex.swap_status(symbol)
     positions = ex.positions(owner)
 
@@ -441,19 +433,26 @@ def _estimate(ex: Exchange, owner: str, p: Mapping[str, str]) -> Row:
     leg = selected[0] if len(selected) == 1 else None
     liquidation = _liquidation(leg, after, cash) if leg else ''
     transferable = fmt(available) if mode == 'cross' else ''
-    if leg and mode == 'isolated' and leverage <= leg.leverage and leg.mark_price:
-        transferable = fmt(max(0, leg.margin - ceil_div(leg.cost, leverage) + min(0, leg.upl)))
+    if (
+        leg
+        and mode == 'isolated'
+        and leverage_units(leverage) <= leverage_units(leg.leverage)
+        and leg.mark_price
+    ):
+        transferable = fmt(
+            max(0, leg.margin - initial_margin(leg.cost, leverage) + min(0, leg.upl))
+        )
     return {
         'estAvailQuoteTrans': '',
         'estAvailTrans': transferable,
         'estLiqPx': liquidation,
-        'estMgn': fmt(sum(ceil_div(v.cost, leverage) for v in selected)),
+        'estMgn': fmt(sum(initial_margin(v.cost, leverage) for v in selected)),
         'estQuoteMgn': '',
         'estMaxAmt': _capacity(ex.instrument(symbol), status.mark_price, available, leverage),
         'estQuoteMaxAmt': '',
         'existOrd': any(affected(o) for o in ex.orders(owner, symbol)),
         'maxLever': '100',
-        'minLever': '1',
+        'minLever': '0.01',
     }
 
 
@@ -476,7 +475,7 @@ def swap_sizes(
 
     def size(side: str) -> str:
         lev = (
-            _lever(p['leverage'])
+            leverage_value(p['leverage'])
             if 'leverage' in p
             else ex.leverage(owner, symbol, mode, side if hedge else 'net')
         )

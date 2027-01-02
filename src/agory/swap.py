@@ -9,7 +9,7 @@ from agory.book import Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
 from agory.ledger import CLEARING, FEES, INSURANCE, Ledger
-from agory.models import UNIT, ExchangeError, Instrument, Movement, Receipt, fixed, multiply
+from agory.models import UNIT, ExchangeError, Instrument, Movement, Receipt, fixed, fmt, multiply
 from agory.swap_prices import MAX_AGE, MAX_RATE, RATE, IndexTrade, observe, prices
 
 
@@ -48,7 +48,7 @@ class PositionMode:
 
 @dataclass(frozen=True, slots=True)
 class Leverage:
-    value: int
+    value: int | str
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +57,7 @@ class Position:
     symbol: str
     mode: str
     pos_side: str
-    leverage: int
+    leverage: int | str
     size: int = 0
     cost: int = 0
     margin: int = 0
@@ -116,10 +116,32 @@ def ceil_div(n: int, d: int) -> int:
     return -(-n // d)
 
 
-def projected_margin(p: Position, leverage: int) -> int:
+def leverage_units(value: int | str) -> int:
+    """Old journal entries store whole multiples as integers, fractions use decimal text."""
+    return value * UNIT if isinstance(value, int) else fixed(value, zero=True)
+
+
+def leverage_value(value: int | str) -> int | str:
+    if isinstance(value, bool):
+        raise ExchangeError('51000', 'Invalid leverage')
+    units = leverage_units(value)
+    if units < UNIT // 100:
+        raise ExchangeError('59105', 'Leverage must be at least 0.01')
+    if units > 100 * UNIT:
+        raise ExchangeError('59102', 'Leverage exceeds the maximum')
+    return fmt(units) if units % UNIT else units // UNIT
+
+
+def initial_margin(cost: int, leverage: int | str) -> int:
+    if isinstance(leverage, int):
+        return ceil_div(cost, leverage)
+    return ceil_div(cost * UNIT, leverage_units(leverage))
+
+
+def projected_margin(p: Position, leverage: int | str) -> int:
     """Retain manually added isolated collateral across a leverage change."""
-    extra = max(0, p.margin - ceil_div(p.cost, p.leverage)) if p.mode == 'isolated' else 0
-    return ceil_div(p.cost, leverage) + extra
+    extra = max(0, p.margin - initial_margin(p.cost, p.leverage)) if p.mode == 'isolated' else 0
+    return initial_margin(p.cost, leverage) + extra
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +184,7 @@ class PositionClose:
     close_price: int
     realized_pnl: int
     fee: int
-    leverage: int
+    leverage: int | str
     trade_id: str
     liquidation: bool
     remaining: int
@@ -242,7 +264,7 @@ class SwapLedger(Ledger):
                 check_collateral(self, owner, units, require_mark=True)
             else:
                 status = self.swap_status(symbol)
-                floor = ceil_div(p.cost, p.leverage)
+                floor = initial_margin(p.cost, p.leverage)
                 if (
                     not status.valid
                     or p.margin - units + min(0, unrealized(p, status.mark_price)) < floor
@@ -376,7 +398,7 @@ class SwapLedger(Ledger):
 
         return self.store.execute(owner, command_id, ['position_mode', mode], change)
 
-    def leverage(self, owner: str, symbol: str, mode: str, pos_side: str = 'net') -> int:
+    def leverage(self, owner: str, symbol: str, mode: str, pos_side: str = 'net') -> int | str:
         self.swap_status(symbol)
         k = key(owner, symbol, mode, 'net' if mode == 'cross' else pos_side)
         return (self.store.get(Leverage, k) or Leverage(1)).value
@@ -385,12 +407,14 @@ class SwapLedger(Ledger):
         self,
         owner: str,
         symbol: str,
-        leverage: int,
+        leverage: int | str,
         *,
         mode: str = 'cross',
         pos_side: str = 'net',
         command_id: str | None = None,
     ) -> Receipt:
+        leverage = leverage_value(leverage)
+
         def change() -> str:
             self.account(owner).require_futures()
             status = self.swap_status(symbol)
@@ -398,8 +422,6 @@ class SwapLedger(Ledger):
             hedge = self.position_mode(owner) == 'long_short_mode'
             if (pos_side != 'net') != (hedge and mode == 'isolated'):
                 raise ExchangeError('51000', 'Invalid leverage side for this account')
-            if type(leverage) is not int or not 1 <= leverage <= 100:
-                raise ExchangeError('51000', 'Invalid leverage')
             sides = ('long', 'short') if hedge and mode == 'cross' else (pos_side,)
             if any(
                 o.mode == mode and o.pos_side in sides
@@ -420,9 +442,9 @@ class SwapLedger(Ledger):
             owner, command_id, ['leverage', symbol, leverage, mode, pos_side], change
         )
 
-    def _reprice_margin(self, p: Position, leverage: int, status: Status) -> None:
+    def _reprice_margin(self, p: Position, leverage: int | str, status: Status) -> None:
         margin = projected_margin(p, leverage)
-        extra = margin - ceil_div(p.cost, leverage)
+        extra = margin - initial_margin(p.cost, leverage)
         diff = margin - p.margin
         if diff > 0:
             check_collateral(self, p.owner, diff, require_mark=True)
@@ -544,7 +566,9 @@ def _check_reduction(p: Position, order: Order, others: list[Order]) -> None:
         raise ExchangeError('51112', 'Pending reversal')
 
 
-def margin_cost(market: Instrument, order: Order, plan: Plan, leverage: int, to_close: int) -> int:
+def margin_cost(
+    market: Instrument, order: Order, plan: Plan, leverage: int | str, to_close: int
+) -> int:
     # Only charge executable quantities for IOC/market orders. Sweep each
     # level at its own price, closing the old exposure before opening the rest.
     value = 0
@@ -559,7 +583,7 @@ def margin_cost(market: Instrument, order: Order, plan: Plan, leverage: int, to_
         resting = multiply(order.price, max(0, order.remaining - plan.filled - to_close))
         value += resting
         fees += resting * market.maker // UNIT
-    return ceil_div(value, leverage) + fees
+    return initial_margin(value, leverage) + fees
 
 
 def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Order:
@@ -648,7 +672,11 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
     fee = multiply(t.price, t.size) * rate // UNIT
     value = multiply(t.price, opened)
     cost = p.cost - basis + value
-    margin = ceil_div(cost, p.leverage) - ceil_div(p.cost - basis, p.leverage) if opened else 0
+    margin = (
+        initial_margin(cost, p.leverage) - initial_margin(p.cost - basis, p.leverage)
+        if opened
+        else 0
+    )
     size = p.size + (t.size if o.buying else -t.size)
     updated = replace(
         p,

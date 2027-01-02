@@ -74,7 +74,7 @@ def amount(market: Instrument, side: str, target: str, parts: tuple[Stop, ...], 
         market.validate(market.tick, qty)
 
 
-def mode_for(ex: Exchange, owner: str, market: Instrument, p: Row) -> tuple[str, int]:
+def mode_for(ex: Exchange, owner: str, market: Instrument, p: Row) -> tuple[str, int | str]:
     if not market.swap:
         if (
             p.get('tdMode') != 'cash'

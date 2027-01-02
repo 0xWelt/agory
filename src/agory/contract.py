@@ -54,7 +54,7 @@ _DESCRIPTIONS = {
     'sz': 'Order size in base units or contracts. A spot market buy defaults to quote notional.',
     'newSz': 'New total size including previously executed quantity.',
     'newPx': 'New limit price aligned to tickSz.',
-    'lever': 'Integer string from 1 to 100.',
+    'lever': 'Decimal string from 0.01 to 100.',
     'amt': 'Positive amount in simulated USDT.',
     'tgtCcy': 'Spot market order sizing only.',
     'banAmend': 'Spot market orders only. Set true to reject insufficient funds. Defaults to false.',

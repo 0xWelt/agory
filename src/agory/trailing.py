@@ -25,7 +25,9 @@ def update(item: Trigger, price: int, now: int) -> Trigger:
     return replace(item, extreme=price, threshold=threshold, rising=buy, updated=now)
 
 
-def place(ex: Exchange, owner: str, market: Instrument, p: Row, pos: str, lever: int) -> Trigger:
+def place(
+    ex: Exchange, owner: str, market: Instrument, p: Row, pos: str, lever: int | str
+) -> Trigger:
     if ('callbackRatio' in p) == ('callbackSpread' in p):
         raise ExchangeError('51000', 'Specify one trailing distance')
     ratio = fixed(p['callbackRatio']) if 'callbackRatio' in p else 0
