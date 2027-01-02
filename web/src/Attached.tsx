@@ -20,6 +20,7 @@ export function ProtectionForm({
 }) {
   const swap = instrument.instId.endsWith('-SWAP');
   const quote = instrument.instId.split('-')[1];
+  const selected = p.resting ? '限价止盈' : p.dynamic ? '涨跌幅' : '触发价格';
   const change = (fields: Partial<Protection>) => update({ ...p, ...fields });
   const prices = (key: 'tp' | 'sl') =>
     p.dynamic ? (
@@ -61,24 +62,25 @@ export function ProtectionForm({
       {swap && (p.mode === 'stops' || p.mode === 'split') && (
         <>
           <div className="tools">
-            {[false, true].map((v) => (
+            {['触发价格', '涨跌幅', ...(trigger ? [] : ['限价止盈'])].map((label) => (
               <button
-                key={String(v)}
+                key={label}
                 type="button"
-                aria-pressed={p.dynamic === v}
-                className={p.dynamic === v ? 'on' : ''}
+                aria-pressed={selected === label}
+                className={selected === label ? 'on' : ''}
                 onClick={() => {
-                  if (v !== p.dynamic)
+                  if (label !== selected)
                     update({
                       ...protection(),
                       mode: p.mode,
-                      dynamic: v,
+                      dynamic: label === '涨跌幅',
+                      resting: label === '限价止盈',
                       breakEven: p.breakEven,
                       levels: p.levels.map((row) => ({ ...row, trigger: '' })),
                     });
                 }}
               >
-                {v ? '涨跌幅' : '触发价格'}
+                {label}
               </button>
             ))}
           </div>
@@ -92,9 +94,22 @@ export function ProtectionForm({
       )}
       {p.mode === 'stops' && (
         <>
-          {prices('tp')}
+          {p.resting ? (
+            <Field
+              name="止盈限价"
+              unit={quote}
+              value={p.tp.px}
+              change={(px) => change({ tp: { ...p.tp, px } })}
+            />
+          ) : (
+            prices('tp')
+          )}
           {prices('sl')}
-          <small>可单独填写。两侧同时设置时，任一触发即取消另一侧。</small>
+          <small>
+            {p.resting
+              ? '主单成交后挂出限价止盈，可同时设置关联止损。'
+              : '可单独填写。两侧同时设置时，任一触发即取消另一侧。'}
+          </small>
         </>
       )}
       {p.mode === 'trailing' && (
@@ -127,7 +142,7 @@ export function ProtectionForm({
       )}
       {p.mode === 'split' && (
         <>
-          {!p.dynamic && (
+          {!p.dynamic && !p.resting && (
             <div className="row">
               <strong>市价止盈</strong>
               <select
@@ -160,7 +175,7 @@ export function ProtectionForm({
                   )}
                 </div>
                 <Field
-                  name={(p.dynamic ? '止盈幅度 ' : '止盈价 ') + (i + 1)}
+                  name={(p.dynamic ? '止盈幅度 ' : p.resting ? '止盈限价 ' : '止盈价 ') + (i + 1)}
                   value={level.trigger}
                   unit={p.dynamic ? '%' : quote}
                   change={(trigger) => set({ trigger })}
@@ -189,7 +204,9 @@ export function ProtectionForm({
               checked={p.breakEven}
               onChange={(e) => change({ breakEven: e.target.checked })}
             />
-            首次止盈触发后，止损价移到主单成交均价
+            {p.resting
+              ? '首笔止盈成交后，止损价移到主单成交均价'
+              : '首次止盈触发后，止损价移到主单成交均价'}
           </label>
           <small>分批止盈需主单全部成交才生效。</small>
         </>
@@ -220,17 +237,22 @@ export function ProtectionSummary({ rows }: { rows: Row[] }) {
         {failed ? '未生效 · ' : ''}
         {rows.length > 1
           ? '分批止盈'
-          : rows[0].callbackRatio || rows[0].callbackSpread
-            ? '移动止损'
-            : (rows[0].tpTriggerPx || rows[0].tpTriggerRatio) &&
-                (rows[0].slTriggerPx || rows[0].slTriggerRatio)
-              ? '止盈止损'
-              : rows[0].tpTriggerPx || rows[0].tpTriggerRatio
-                ? '止盈'
-                : '止损'}
+          : rows[0].tpOrdKind === 'limit'
+            ? rows[0].slTriggerPx
+              ? '限价止盈与止损'
+              : '限价止盈'
+            : rows[0].callbackRatio || rows[0].callbackSpread
+              ? '移动止损'
+              : (rows[0].tpTriggerPx || rows[0].tpTriggerRatio) &&
+                  (rows[0].slTriggerPx || rows[0].slTriggerRatio)
+                ? '止盈止损'
+                : rows[0].tpTriggerPx || rows[0].tpTriggerRatio
+                  ? '止盈'
+                  : '止损'}
       </summary>
       {rows.map((row) => (
         <div key={row.attachAlgoId || 'trigger'}>
+          {rows.length > 1 && row.tpOrdKind === 'limit' && <small>限价止盈</small>}
           {row.attachAlgoId && <small>附带单号 {row.attachAlgoId}</small>}
           {Object.entries(labels)
             .filter(([key]) => row[key])
