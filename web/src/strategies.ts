@@ -1,5 +1,6 @@
 import { aligned, direction, positive } from './orders';
 import { chaseChanges, chaseDraft, chaseParams } from './chase';
+import { sliceDraft, sliceParams, slicing } from './slices';
 import type { Row } from './market';
 
 export const kinds = {
@@ -8,6 +9,8 @@ export const kinds = {
   oco: 'OCO',
   move_order_stop: '移动止损',
   chase: '追逐限价',
+  twap: '时间加权',
+  smart_iceberg: '智能冰山',
 };
 export type Kind = keyof typeof kinds;
 export const feeds = { last: '最新价', mark: '标记价', index: '指数价' };
@@ -21,6 +24,7 @@ export const draft = () => ({
   mode: 'isolated',
   advanced: '',
   ...chaseDraft(),
+  ...sliceDraft(),
   qty: '',
   stop: 'sl',
   entry: leg(),
@@ -43,7 +47,7 @@ export function changeKind(d: Draft): Draft {
   return { ...draft(), mode: d.mode, buy: d.buy, closing: d.closing };
 }
 export function quoteSize(d: Draft, kind: Kind, swap: boolean) {
-  if (swap || !d.buy || kind === 'chase') return false;
+  if (swap || !d.buy || kind === 'chase' || slicing(kind)) return false;
   if (kind === 'move_order_stop') return true;
   if (kind === 'trigger') return d.entry.market;
   if (kind === 'oco') return d.tp.market && d.sl.market;
@@ -66,6 +70,8 @@ export function strategy(kind: Kind, d: Draft, c: Context): { error?: string; or
   const { side, posSide, reduceOnly } = direction(hedge, d.buy, d.closing);
   const chasing =
     kind === 'chase' || (kind === 'trigger' && !d.entry.market && d.advanced === 'chase');
+  if (slicing(kind) && swap && d.closing && !hedge)
+    return { error: '单向持仓的分批委托不支持只减仓' };
   if (chasing && !swap) return { error: '追逐限价仅支持永续' };
   if (swap && !c.mode) return { error: '正在读取持仓模式' };
   if (swap && kind === 'trigger' && !hedge)
@@ -102,6 +108,10 @@ export function strategy(kind: Kind, d: Draft, c: Context): { error?: string; or
             : '请输入委托数量',
       };
     order.sz = d.qty;
+  }
+  if (slicing(kind)) {
+    const { error, data } = sliceParams(kind, d, m, c.last);
+    return data ? { order: { ...order, ...data } } : { error };
   }
   if (chasing) {
     const params = chaseParams(d);
@@ -173,7 +183,7 @@ export function sizeUnit(row: Row) {
 
 export function amendments(row: Row, values: Row, market: Row): Request | undefined {
   const body: Request = { instId: row.instId, algoId: row.algoId };
-  if (['move_order_stop', 'chase'].includes(row.ordType)) return;
+  if (slicing(row.ordType) || ['move_order_stop', 'chase'].includes(row.ordType)) return;
   if (!row.closeFraction && values.sz !== row.sz) {
     const quote = quoteOrder(row);
     if (

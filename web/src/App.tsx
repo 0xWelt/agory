@@ -71,6 +71,7 @@ export function Terminal({
     account = useStream('private', user, swap);
   const [advanced, toggle] = useState(false);
   const [strategy, selectStrategy] = useState<Kind>('trigger');
+  const [lastStrategy, placed] = useState('');
   const business = useStream('business', advanced ? id : '', swap);
   const [changing, lock] = useState(false);
   const [revision, advance] = useState(0);
@@ -193,6 +194,7 @@ export function Terminal({
                 <StrategyTicket
                   kind={strategy}
                   pick={selectStrategy}
+                  onPlaced={placed}
                   context={{ instrument: m, last: t.last, ...state }}
                   refresh={refresh}
                 />
@@ -238,7 +240,7 @@ export function Terminal({
       </div>
       {advanced && (
         <StrategyActivity
-          key={strategy}
+          key={strategy + ':' + lastStrategy}
           kind={strategy}
           market={m}
           epoch={business.epoch('orders-algo', 'algo-advance') + account.epoch('orders')}

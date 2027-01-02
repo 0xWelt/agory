@@ -19,6 +19,22 @@ export function payload(instId: string, side: string, ordType: string, px: strin
     ...(ordType === 'market' ? { tgtCcy: side === 'buy' ? 'quote_ccy' : 'base_ccy' } : { px }),
   };
 }
+// Move the decimal point as text so re-opening an edit cannot change the offset.
+export function scaled(amount: string, places: number) {
+  const [whole, fraction = ''] = amount.split('.');
+  const digits = whole + fraction;
+  const end = whole.length + places;
+  const integer =
+    end <= 0
+      ? '0'
+      : digits
+          .padEnd(end, '0')
+          .slice(0, end)
+          .replace(/^0+(?=\d)/, '');
+  const tail = ('0'.repeat(Math.max(0, -end)) + digits.slice(Math.max(0, end))).replace(/0+$/, '');
+  return integer + (tail ? '.' + tail : '');
+}
+
 // Work in integer lots so a full-balance shortcut cannot round up past available funds.
 function fraction(value: string) {
   const digits = value.split('.')[1]?.length || 0;
