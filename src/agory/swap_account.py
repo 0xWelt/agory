@@ -13,6 +13,7 @@ from agory.stops import fields as stop_fields
 from agory.swap import (
     CCY,
     Position,
+    ceil_div,
     collateral_adjustment,
     free_collateral,
     initial_margin,
@@ -21,6 +22,7 @@ from agory.swap import (
     leverage_value,
     projected_margin,
     retained,
+    unrealized,
 )
 from agory.swap_prices import signed_div
 
@@ -99,9 +101,30 @@ def close_orders(ex: Exchange, p: Position) -> list[Row]:
     return result
 
 
+def _notional_usd(p: Position) -> str:
+    if not p.size:
+        return '0'
+    return fmt(abs(p.size) * p.mark_price // UNIT) if p.mark_price else ''
+
+
+def _initial(p: Position) -> int:
+    if p.mode == 'isolated':
+        # Additional collateral affects risk, not the opening cost of this position.
+        return initial_margin(p.cost, p.leverage)
+    return ceil_div(abs(p.size) * p.mark_price, leverage_units(p.leverage))
+
+
+def last_price(ex: Exchange, symbol: str) -> int:
+    prints = ex.trades(symbol, limit=1)
+    return prints[0].price if prints else 0
+
+
 def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
     net = p.pos_side == 'net'
     status = ex.swap_status(p.symbol)
+    last = last_price(ex, p.symbol)
+    latest = unrealized(p, last) if last and p.size else 0
+    initial = _initial(p) if p.size else 0
     valid = p.mark_price and (
         p.mode == 'isolated' or all(q.mark_price for q in positions if q.mode == 'cross')
     )
@@ -120,9 +143,14 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
         'avgPx': fmt(p.avg_price) if p.size else '',
         'markPx': fmt(p.mark_price) if p.mark_price else '',
         'idxPx': fmt(status.index_price) if status.valid else '',
-        'upl': fmt(p.upl) if p.mark_price else '',
-        'uplRatio': fmt(signed_div(p.upl * UNIT, p.margin)) if p.mark_price and p.margin else '',
-        'imr': fmt(p.margin) if p.mode == 'cross' else '',
+        'last': fmt(last) if last else '',
+        'notionalUsd': _notional_usd(p),
+        'usdPx': '1',
+        'upl': fmt(p.upl) if p.mark_price or not p.size else '',
+        'uplLastPx': fmt(latest) if last or not p.size else '',
+        'uplRatio': fmt(signed_div(p.upl * UNIT, initial)) if p.mark_price and initial else '',
+        'uplRatioLastPx': fmt(signed_div(latest * UNIT, initial)) if last and initial else '',
+        'imr': fmt(initial) if p.mode == 'cross' and initial else '',
         'margin': fmt(p.margin) if p.mode == 'isolated' else '',
         'mmr': fmt(p.mmr) if p.mark_price else '',
         'mgnRatio': fmt(p.margin_ratio) if valid else '',
@@ -190,11 +218,10 @@ def balance_row(
         isoUpl=fmt(sum(p.upl for p in positions if p.mode == 'isolated')) if isolated else '',
         isoEq=isolated,
     )
-    if cross:
-        result['imr'] = fmt(sum(p.margin for p in cross))
-        if all(p.mark_price for p in cross):
-            result['mmr'] = fmt(sum(p.mmr for p in cross))
-            result['mgnRatio'] = fmt(cross[0].margin_ratio)
+    if cross and all(p.mark_price for p in cross):
+        result['imr'] = fmt(sum(_initial(p) for p in cross))
+        result['mmr'] = fmt(sum(p.mmr for p in cross))
+        result['mgnRatio'] = fmt(cross[0].margin_ratio)
     return result
 
 
@@ -333,7 +360,7 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
                         'baseBal': '',
                         'quoteBal': '',
                         'notionalCcy': fmt(abs(pos.size)),
-                        'notionalUsd': '',
+                        'notionalUsd': _notional_usd(pos),
                     }
                     for pos in positions
                 ],

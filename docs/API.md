@@ -166,6 +166,17 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 
 Prices and fees come from the simulator. Spot size estimates use the last trade when `px` is absent. Before the first trade supply an explicit price for a single instrument. Swap estimates use the internal mark in place of live price limits. The first ordinary spot fee schedules use groups 12–14, zero-fee spot uses 11, and ordinary swaps use 4–5. These are local assignments within the [instrument group definitions](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments). Additional schedules have no group and can be queried by pair or family. Agory does not estimate USD account equity or simulate VIP tiers.
 
+The position REST and private WS views distinguish the latest trade
+(`last`, `uplLastPx`, `uplRatioLastPx`) from the mark used in risk and
+equity (`markPx`, `upl`, `uplRatio`). The [PnL denominator](https://www.okx.com/help/futures-pnl-calculation-rules)
+uses opening margin for isolated legs and the marked initial requirement
+for cross legs. Adding isolated collateral changes risk without changing
+that ratio. `notionalUsd` uses absolute marked exposure. The simulated
+settlement currency has `usdPx` of one. Without a fresh mark the last trade
+can still be shown, but cross ratios and marked requirements are unavailable.
+The internal ledger reserves collateral at entry. The displayed cross
+requirement moves with the mark and does not itself move funds.
+
 The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-positions) identifies a leg by account, instrument, margin mode, side and settlement currency. Reopening within 30 days of a full close reuses the ID. The same ID can appear in several history rows. A net reversal can change the sign of `pos` without changing the ID. The terminal derives closable size from nonzero positions and pending orders.
 
 [Pagination](https://www.okx.com/docs-v5/trick_en/) uses exclusive `after` (older) and `before` (newer) cursors. Orders use `ordId`, fills and bills use their own `billId` cursors, and position history uses `uTime`. Use `tradeId` and `ordId` to match executions to ledger entries. Results are newest first. With only `before`, the closest newer IDs are returned. Position history instead returns the most recent entries and keeps equal timestamps together. Private pages default to 100 records. The activity table shows the latest page.
