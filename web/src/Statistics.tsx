@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MarketArchive } from './ArchivePanels';
 import { useSnapshot, type Row, type Level } from './market';
 import {
   metrics,
@@ -289,6 +290,7 @@ export function Statistics({ id, epoch, width }: { id: string; epoch: number; wi
           </>
         )}
       </div>
+      <MarketArchive key={id} id={id} />
     </section>
   );
 }
