@@ -4,6 +4,7 @@ from collections import deque
 from itertools import islice, takewhile
 from typing import TYPE_CHECKING
 
+from agory import tiers
 from agory.bars import DAY, interval, number, recent_start
 from agory.history import months_ago, nearest_newer
 from agory.models import ExchangeError, Instrument, fmt
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 
 
 SWAP_PATHS = (
+    '/api/v5/public/position-tiers',
     '/api/v5/public/mark-price',
     '/api/v5/public/funding-rate',
     '/api/v5/public/funding-rate-history',
@@ -142,6 +144,18 @@ def reference_candles(
 def swap_data(ex: Exchange, path: str, p: Mapping[str, str]) -> list[Row]:
     name = path.rsplit('/', 1)[-1]
     symbol = p.get('instId', '')
+    if name == 'position-tiers':
+        families = p.get('instFamily', '').split(',')
+        if p.get('instType') != 'SWAP' or p.get('tdMode') not in ('cross', 'isolated'):
+            raise ExchangeError('51000', 'Expected SWAP and tdMode')
+        if not all(families) or len(families) > 5:
+            raise ExchangeError('51000', 'Expected up to five instrument families')
+        tier = number(p, 'tier', 0)
+        return [
+            row
+            for family in dict.fromkeys(families)
+            for row in tiers.response(ex.instrument(family + '-SWAP'), tier)
+        ]
     if name == 'index-tickers':
         quote = p.get('quoteCcy', '')
         if not symbol and not quote:

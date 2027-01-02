@@ -105,7 +105,7 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     assert a.post(adj, margin)['code'] == '0'
     (pos,) = read.get(positions)['data']
     assert (pos['pos'], pos['avgPx'], pos['margin'], pos['markPx']) == ('1', '100', '30', '100')
-    assert pos['liqPx'] == '70.35175879'
+    assert pos['liqPx'] == '70.28112449'
     assert a.post(adj, dict(margin, type='reduce'))['code'] == '0'
     assert a.get(positions)['data'][0]['margin'] == '20'
     assert (

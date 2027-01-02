@@ -162,6 +162,7 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         values = {
             'ordType': 'trigger',
             'acctLv': '1',
+            'instFamily': SPOT,
             'index': SPOT,
             'lever': '5',
             'sz': '1',

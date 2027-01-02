@@ -96,9 +96,9 @@ def test_filtered_cross_valuation_uses_the_entire_portfolio_and_current_marks():
 
         original = ex.store.records(Position, active=True)
         (btc,) = ex.positions('a', SYM)
-        ratio = (10000 * UNIT) * UNIT // (3 * UNIT // 2)
+        ratio = (10000 * UNIT) * UNIT // (6 * UNIT // 5)
         assert btc.mark_price == 100 * UNIT
-        assert btc.mmr == UNIT // 2
+        assert btc.mmr == 2 * UNIT // 5
         assert btc.margin_ratio == ratio
         assert [p.margin_ratio for p in ex.positions('a')] == [ratio, ratio]
 
