@@ -397,7 +397,7 @@ function Actions({
         </>
       ) : (
         <>
-          {r.ordType !== 'market' && (
+          {r.ordType !== 'market' && !['13', '34'].includes(r.source) && (
             <button
               onClick={() => {
                 allow(false);

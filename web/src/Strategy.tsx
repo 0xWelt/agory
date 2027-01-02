@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { chaseValues, chaseSummary, nestedChase, spawnId } from './chase';
 import { api, message, clock, useSnapshot, type Row } from './market';
 import {
   draft,
@@ -45,6 +46,7 @@ export function Prices({
   update,
   swap,
   full,
+  chasing = false,
   quote,
 }: {
   name: string;
@@ -52,6 +54,7 @@ export function Prices({
   update: (value: Leg) => void;
   swap: boolean;
   full: boolean;
+  chasing?: boolean;
   quote: string;
 }) {
   return (
@@ -90,7 +93,7 @@ export function Prices({
         value={value.trigger}
         change={(trigger) => update({ ...value, trigger })}
       />
-      {!value.market && !full && (
+      {!value.market && !full && !chasing && (
         <Field
           name={name + '委托价'}
           unit={quote}
@@ -101,6 +104,45 @@ export function Prices({
     </div>
   );
 }
+function ChaseTicket({
+  d,
+  quote,
+  change,
+}: {
+  d: Draft;
+  quote: string;
+  change: (fields: Partial<Draft>) => void;
+}) {
+  return (
+    <div className="leg">
+      {(['chaseVal', 'maxChaseVal'] as const).map((key) => {
+        const cap = key === 'maxChaseVal';
+        const percentage = cap ? 'maxChasePercent' : 'chasePercent';
+        const title = cap ? '最大追价' : '追价间距';
+        return (
+          <div key={key} className="chase-row">
+            <Field
+              name={title}
+              value={d[key]}
+              unit={d[percentage] ? '%' : quote}
+              hint={cap ? '不设上限' : '跟随最优价'}
+              change={(v) => change({ [key]: v })}
+            />
+            <select
+              aria-label={title + '单位'}
+              value={d[percentage] ? 'ratio' : 'distance'}
+              onChange={(e) => change({ [percentage]: e.target.value === 'ratio', [key]: '' })}
+            >
+              <option value="distance">价差</option>
+              <option value="ratio">比例</option>
+            </select>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function StrategyTicket({
   kind,
   pick,
@@ -118,6 +160,8 @@ export function StrategyTicket({
   const swap = c.instrument.instId.endsWith('-SWAP');
   const [asset, quote] = c.instrument.instId.split('-');
   const stops = kind === 'oco' || kind === 'conditional';
+  const chasing =
+    kind === 'chase' || (kind === 'trigger' && !d.entry.market && d.advanced === 'chase');
   const all = swap && stops && d.closing && d.full;
   const amount = quoteSize(d, kind, swap);
   const { order, error } = strategy(kind, d, c);
@@ -133,8 +177,13 @@ export function StrategyTicket({
       swap={swap}
       quote={quote}
       full={all}
+      chasing={chasing}
       update={(v) =>
-        change({ [id]: v, ...(d.buy && !swap && d[id].market !== v.market ? { qty: '' } : {}) })
+        change({
+          [id]: v,
+          ...(id === 'entry' && v.market ? { advanced: '' } : {}),
+          ...(d.buy && !swap && d[id].market !== v.market ? { qty: '' } : {}),
+        })
       }
     />
   );
@@ -177,11 +226,13 @@ export function StrategyTicket({
               report('');
             }}
           >
-            {Object.entries(kinds).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
+            {Object.entries(kinds)
+              .filter(([k]) => swap || k !== 'chase')
+              .map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
           </select>
           {swap ? (
             <select
@@ -251,17 +302,18 @@ export function StrategyTicket({
         {kind === 'trigger' && leg('entry', '触发')}
         {kind === 'trigger' && !d.entry.market && (
           <div className="tools">
-            {['', 'ioc', 'fok'].map((v, i) => (
+            {(swap ? ['', 'ioc', 'fok', 'chase'] : ['', 'ioc', 'fok']).map((v, i) => (
               <button
                 key={v}
                 className={v === d.advanced ? 'on' : ''}
                 onClick={() => change({ advanced: v })}
               >
-                {['限价', 'IOC', 'FOK'][i]}
+                {['限价', 'IOC', 'FOK', '追逐'][i]}
               </button>
             ))}
           </div>
         )}
+        {chasing && <ChaseTicket d={d} quote={quote} change={change} />}
         {(kind === 'oco' || (kind === 'conditional' && d.stop === 'tp')) && leg('tp', '止盈')}
         {(kind === 'oco' || (kind === 'conditional' && d.stop === 'sl')) && leg('sl', '止损')}
         {kind === 'move_order_stop' && (
@@ -335,7 +387,13 @@ export function StrategyTicket({
         <div role="status">
           {notice ||
             error ||
-            (kind === 'oco' ? '任一条件触发后，另一侧失效。' : '触发后生成普通委托。')}
+            (chasing
+              ? kind === 'trigger'
+                ? '触发后启动追逐限价。'
+                : '只挂单，跟随同侧最优价。'
+              : kind === 'oco'
+                ? '任一条件触发后，另一侧失效。'
+                : '触发后生成普通委托。')}
         </div>
       </fieldset>
     </section>
@@ -349,6 +407,9 @@ const states: Row = {
   order_failed: '触发失败',
 };
 function description(r: Row) {
+  if (r.ordType === 'chase') return chaseSummary(r) + (r.actualPx ? ' · 委托价 ' + r.actualPx : '');
+  if (r.advanceOrdType === 'chase')
+    return feeds[r.triggerPxType as Feed] + ' ' + r.triggerPx + ' → ' + chaseSummary(r);
   if (r.ordType === 'move_order_stop')
     return (
       (r.callbackRatio
@@ -407,7 +468,9 @@ function Edit({
   submit: (body: object) => void;
   cancel: () => void;
 }) {
-  const [editing, set] = useState(row);
+  const [editing, set] = useState(() => chaseValues(row));
+  const original = chaseValues(row);
+  const chase = nestedChase(row);
   const fields: Row = {
     triggerPx: '触发价',
     ordPx: '委托价',
@@ -415,18 +478,27 @@ function Edit({
     tpOrdPx: '止盈委托价',
     slTriggerPx: '止损价',
     slOrdPx: '止损委托价',
+    ...(chase && Number(chase.chaseVal) > 0 ? { chaseVal: '追价间距' } : {}),
+    ...(chase?.maxChaseVal ? { maxChaseVal: '最大追价' } : {}),
     sz: '数量',
   };
   const changes = amendments(row, editing, market);
   return (
     <fieldset disabled={busy} className="amend-strategy">
       {Object.keys(fields)
-        .filter((k) => row[k] && row[k] !== '-1')
+        .filter((k) => original[k] && original[k] !== '-1')
         .map((k) => (
           <Field
             key={k}
             name={'新' + fields[k]}
-            unit={k === 'sz' ? sizeUnit(row) : row.instId.split('-')[1]}
+            unit={
+              k === 'sz'
+                ? sizeUnit(row)
+                : (k === 'chaseVal' && chase?.chaseType === 'ratio') ||
+                    (k === 'maxChaseVal' && chase?.maxChaseType === 'ratio')
+                  ? '%'
+                  : row.instId.split('-')[1]
+            }
             value={editing[k]}
             change={(v) => set({ ...editing, [k]: v })}
           />
@@ -497,7 +569,7 @@ export function StrategyActivity({
             }}
             className={k === filter ? 'pick' : ''}
           >
-            {v}
+            {kind === 'chase' && k === 'effective' ? '已成交' : v}
           </button>
         ))}
         <button onClick={refresh}>刷新 · {status}</button>
@@ -526,7 +598,14 @@ export function StrategyActivity({
         {!data?.length && !error && (
           <div className="empty">
             {data
-              ? '暂无' + (live ? '待触发' : states[filter]) + '的' + kinds[kind]
+              ? '暂无' +
+                (live
+                  ? '进行中'
+                  : kind === 'chase' && filter === 'effective'
+                    ? '已成交'
+                    : states[filter]) +
+                '的' +
+                kinds[kind]
               : '读取策略中…'}
           </div>
         )}
@@ -567,6 +646,8 @@ function StrategyLine({
   act: (edit: boolean, body: object) => Promise<void>;
 }) {
   const show = active === r.algoId;
+  const adjustable = !['move_order_stop', 'chase'].includes(r.ordType);
+  const spawned = spawnId(r);
   const action = r.actualSide === 'tp' ? '止盈' : r.actualSide === 'sl' ? '止损' : '';
   return (
     <>
@@ -588,6 +669,7 @@ function StrategyLine({
         <td>{description(r)}</td>
         <td>
           {r.failCode ||
+            (spawned && '追逐策略单 ' + spawned) ||
             (r.ordId
               ? (action ? action + ' · ' : '') + '子单 ' + r.ordId
               : live
@@ -603,7 +685,12 @@ function StrategyLine({
               >
                 撤单
               </button>
-              {r.ordType !== 'move_order_stop' && (
+              {!adjustable && r.ordId && (
+                <button onClick={() => open(show ? '' : r.algoId)}>
+                  {show ? '收起' : '查子单'}
+                </button>
+              )}
+              {adjustable && (
                 <button disabled={busy} onClick={() => open(show ? '' : r.algoId)}>
                   {show ? '收起' : '修改'}
                 </button>
@@ -619,7 +706,7 @@ function StrategyLine({
       {show && (
         <tr>
           <td colSpan={7}>
-            {live ? (
+            {live && adjustable ? (
               <Edit
                 key={r.uTime}
                 row={r}
