@@ -164,7 +164,7 @@ export function Terminal({
         <SwapQuotes futures={settings?.acctLv === '2'} state={state} spot={() => spot?.()} />
       )}
       <div className="cols">
-        <Chart id={id} epoch={market.epoch('trades')} book={book} />
+        <Chart id={id} epoch={market.epoch} book={book} />
         <OrderBook
           id={id}
           epoch={market.epoch('trades')}

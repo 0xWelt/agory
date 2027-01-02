@@ -66,6 +66,24 @@ test('full reconciliation survives a queued account update and reaches every rea
   batch.stop();
 });
 
+test('statistic changes share a budget within an operation only', async () => {
+  const read = vi.fn().mockResolvedValue([['1', '2', '0']]);
+  const base = 'rubik/stat/taker-volume-contract?instId=BTC-USDT-SWAP&period=';
+  const a = snapshotReader(base + '5m', read, vi.fn());
+  a.refresh();
+  a.stop();
+  const b = snapshotReader(base + '1H', read, vi.fn());
+  const platform = snapshotReader('market/platform-24-volume', read, vi.fn());
+  b.refresh();
+  platform.refresh();
+  await vi.advanceTimersByTimeAsync(421);
+  expect(read).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(30);
+  expect(read).toHaveBeenLastCalledWith(base + '1H');
+  b.stop();
+  platform.stop();
+});
+
 test('switching units or reopening a wallet shares the one-second valuation budget', async () => {
   const read = vi.fn().mockResolvedValue([{ totalBal: '2' }]);
   const publish = vi.fn();

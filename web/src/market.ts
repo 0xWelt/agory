@@ -148,10 +148,15 @@ export function snapshotReader<T>(
 ) {
   const operation = path.split('?')[0];
   const shared =
-    operation === 'asset/asset-valuation' || operation === 'account/move-positions-history';
+    operation === 'asset/asset-valuation' ||
+    operation === 'account/move-positions-history' ||
+    operation === 'market/platform-24-volume' ||
+    operation.startsWith('rubik/stat/');
   const gap =
     shared || operation === 'asset/bills-history'
-      ? 1100
+      ? operation.startsWith('rubik/stat/')
+        ? 450
+        : 1100
       : [
             'account/config',
             'account/trade-fee',
@@ -368,6 +373,7 @@ type Channel =
   | 'mark-price'
   | 'index-tickers'
   | 'funding-rate'
+  | 'open-interest'
   | 'orders'
   | 'orders-algo'
   | 'algo-advance'
@@ -464,6 +470,7 @@ export function channels(
     args.push(
       { channel: 'mark-price', instId: id },
       { channel: 'funding-rate', instId: id },
+      { channel: 'open-interest', instId: id },
       { channel: 'index-tickers', instId: id.replace(/-SWAP$/, '') },
     );
   return args;
