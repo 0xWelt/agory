@@ -223,8 +223,16 @@ class Exchange(swap.SwapLedger):
         )
 
     def _submit(self, market: Instrument, order: Order, *, ban_amend: bool = False) -> None:
+        first = self.store.sequence
         matched = self._match(market, order, ban_amend=ban_amend)
-        trigger.on_trades(self, market, matched)
+        if matched.actions:
+            self._check_triggers(first)
+
+    def _check_triggers(self, first: int | None = None) -> None:
+        if first is None:
+            trigger.reprice(self)
+        else:
+            trigger.on_trades(self, first)
 
     def _match(self, market: Instrument, order: Order, *, ban_amend: bool) -> Plan:
         # If a resting order lost its collateral, roll back the whole attempted

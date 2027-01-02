@@ -164,8 +164,17 @@ def _instructions(path: str) -> Schema:
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
     if path == algo.PLACE:
         item['properties']['ordType']['enum'] = ['trigger']
-        item['properties']['tdMode']['enum'] = ['cash']
-        item['properties']['triggerPxType']['enum'] = ['last']
+        item['allOf'] = [
+            {
+                'if': {'properties': {'tdMode': {'enum': ['isolated', 'cross']}}},
+                'then': {
+                    'required': ['posSide'],
+                    'properties': {'posSide': {'enum': ['long', 'short']}},
+                },
+                'else': {'properties': {'triggerPxType': {'const': 'last'}}},
+            }
+        ]
+        item['properties']['triggerPxType']['enum'] = ['last', 'mark', 'index']
         item['properties']['advanceOrdType']['enum'] = ['', 'ioc', 'fok']
     elif path in (algo.CANCEL, algo.AMEND):
         item.update(_choices('algoId', 'algoClOrdId'))

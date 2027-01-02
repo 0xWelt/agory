@@ -81,7 +81,7 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
-| `POST /api/v5/trade/order-algo` | Submit a spot trigger order |
+| `POST /api/v5/trade/order-algo` | Submit a spot or long/short perpetual trigger order |
 | `POST /api/v5/trade/amend-algos` | Amend a live trigger with `newTriggerPx`, `newOrdPx` and optional `newSz` |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
 | `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
@@ -124,7 +124,7 @@ The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-p
 
 Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
 
-## Spot triggers
+## Trigger orders
 
 After a spot trade establishes a last price, sign [a trigger instruction](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-post-place-algo-order) as you would a regular order. For a market last traded at 100, this example submits a limit buy at 104 once the last trade reaches or exceeds 105.
 
@@ -135,6 +135,10 @@ After a spot trade establishes a last price, sign [a trigger instruction](https:
 A live trigger holds no funds. On a crossing trade, available funds can reduce the child size. Set `orderPx` to `-1` for a market child, or set a limit price and optionally select `advanceOrdType` of `ioc` or `fok`. The child uses regular order-book priority. Reconcile an `effective` strategy using `ordIdList` and the regular orders channel. A child may still be open, partly filled or canceled. Its `source` is `6`. A failed placement records `order_failed` and `failCode` on the strategy.
 
 The local implementation requires a trigger distinct from the last trade. An unpriced book and an exact initial tie have no verified exchange equivalent. Spot triggers use `last` and the local quote currency. Listings and accounts with live triggers must drain them before suspension. Queries accept up to 100 records and page by strategy ID. The three writes have separate limits of 20 per two seconds per account and instrument, counting each cancellation. Each query allows 20 per two seconds per account.
+
+For a perpetual trigger, use `tdMode` of `cross` or `isolated`, and `posSide` of `long` or `short`. Size is in contracts. Net mode rejects trigger orders with [51298](https://www.okx.com/docs-v5/en/#error-code). Select `triggerPxType` of `last` for perpetual prints, `index` for the underlying spot index, or `mark` for the perpetual mark. A valid local index or mark can arm a trigger before the first perpetual trade. Specify the desired source again in `newTriggerPxType` when amending. Check pending strategies before changing position mode.
+
+When a trigger fires, the engine checks current collateral or the remaining size of the leg after other closing orders. A closing trigger cannot reverse the position. An expired index cannot open fresh exposure. Use `instType` of `SWAP` or `ANY` for these strategy events on the business socket.
 
 ## Order rules
 

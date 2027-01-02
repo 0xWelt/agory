@@ -10,13 +10,14 @@ from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
 from agory.market import inst_type
 from agory.models import ExchangeError, fixed, fmt
-from agory.trigger import lookup, prices, save
+from agory.trigger import lookup, prices, reference, save
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from agory.exchange import Exchange
+    from agory.models import Instrument
 
 
 type Row = dict[str, Any]
@@ -37,7 +38,7 @@ QUERIES = {
 }
 BODIES = {
     PLACE: (
-        'instId tdMode side ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType',
+        'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType',
         'instId tdMode side ordType sz triggerPx orderPx',
     ),
     AMEND: (
@@ -68,20 +69,33 @@ def _validate(p: Row, path: str) -> None:
         raise ExchangeError('51000', 'Missing instId')
 
 
+def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int:
+    if market.swap:
+        if ex.position_mode(owner) == 'net_mode':
+            raise ExchangeError('51298', 'Trigger orders are not available in net mode')
+        if (
+            p.get('tdMode') not in ('cross', 'isolated')
+            or p.get('posSide') not in ('long', 'short')
+            or 'tradeQuoteCcy' in p
+        ):
+            raise ExchangeError('51000', 'Expected a margin mode and long or short posSide')
+        return ex.leverage(owner, market.symbol, p['tdMode'], p['posSide'])
+    if (
+        p.get('tdMode') != 'cash'
+        or 'posSide' in p
+        or p.get('tradeQuoteCcy', market.quote) != market.quote
+    ):
+        raise ExchangeError('51000', 'Invalid instrument or trade mode')
+    return 0
+
+
 def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     market = ex.instrument(p['instId'])
     if p.get('ordType') != 'trigger' or p.get('side') not in ('buy', 'sell'):
         raise ExchangeError('51000', 'Invalid ordType or side')
-    if market.swap and ex.position_mode(owner) == 'net_mode':
-        raise ExchangeError('51298', 'Trigger orders are not available in net mode')
-    if (
-        market.swap
-        or p.get('tdMode') != 'cash'
-        or p.get('tradeQuoteCcy', market.quote) != market.quote
-    ):
-        raise ExchangeError('51000', 'Invalid instrument or trade mode')
-    if p.get('triggerPxType', 'last') != 'last':
-        raise ExchangeError('51415', 'Only last price is available for spot trading')
+    leverage = _mode(ex, owner, p, market)
+    feed = p.get('triggerPxType', 'last')
+    last, ref = reference(ex, market, feed)
     advanced = p.get('advanceOrdType', '')
     if advanced not in ('', 'ioc', 'fok') or (advanced and p.get('orderPx') == '-1'):
         raise ExchangeError('51000', 'Invalid advanceOrdType')
@@ -95,8 +109,8 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     if count >= 500:
         raise ExchangeError('51261', 'Too many pending stop orders')
     qty = fixed(p.get('sz', ''))
-    threshold, limit, last = prices(
-        ex, market, p['side'], qty, p.get('triggerPx', ''), p.get('orderPx', '')
+    threshold, limit = prices(
+        market, p['side'], qty, p.get('triggerPx', ''), p.get('orderPx', ''), ref
     )
     now = ex.store.clock()
     return Trigger(
@@ -108,35 +122,41 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         threshold,
         limit,
         last,
-        threshold > last,
+        threshold > ref,
         now,
         now,
         client,
         p.get('tag', ''),
         advanced=advanced,
+        mode=p['tdMode'],
+        pos_side=p.get('posSide', ''),
+        feed=feed,
+        leverage=leverage,
     )
 
 
 def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
-    if p.get('newTriggerPxType', 'last') != 'last':
-        raise ExchangeError('51415', 'Only last price is available for spot trading')
+    market = ex.instrument(old.symbol)
+    feed = p.get('newTriggerPxType', 'last')
+    _, ref = reference(ex, market, feed)
     if old.advanced and p.get('newOrdPx') == '-1':
         raise ExchangeError('51000', 'Invalid newOrdPx')
     qty = fixed(p['newSz']) if 'newSz' in p else old.size
-    threshold, limit, last = prices(
-        ex,
-        ex.instrument(old.symbol),
+    threshold, limit = prices(
+        market,
         old.side,
         qty,
         p.get('newTriggerPx', ''),
         p.get('newOrdPx', ''),
+        ref,
     )
     return replace(
         old,
         size=qty,
         threshold=threshold,
         price=limit,
-        rising=threshold > last,
+        rising=threshold > ref,
+        feed=feed,
         updated=ex.store.clock(),
         request=p.get('reqId', ''),
         amendment='0',
@@ -236,16 +256,16 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'ordId': order.child,
         'ordIdList': [order.child] if order.child else [],
         'subAlgoIdList': [],
-        'tdMode': 'cash',
+        'tdMode': order.mode,
         'ccy': '',
-        'posSide': '',
-        'lever': '',
+        'posSide': order.pos_side,
+        'lever': str(order.leverage) if order.leverage else '',
         'side': order.side,
         'sz': fmt(order.size),
         'ordType': 'trigger',
         'state': order.state,
         'triggerPx': fmt(order.threshold),
-        'triggerPxType': 'last',
+        'triggerPxType': order.feed,
         'ordPx': px,
         'advanceOrdType': order.advanced,
         'actualSz': fmt(order.submitted) if order.child else '',
@@ -253,9 +273,9 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'actualSide': '',
         'triggerTime': str(order.triggered) if order.triggered else '',
         'tag': order.tag,
-        'last': fmt(order.last),
+        'last': fmt(order.last) if order.last else '',
         'failCode': order.failure,
-        'tradeQuoteCcy': order.symbol.partition('-')[2],
+        'tradeQuoteCcy': order.symbol.partition('-')[2] if order.mode == 'cash' else '',
         'cTime': str(order.created),
         'uTime': str(order.updated),
         'attachAlgoOrds': [],

@@ -1,13 +1,16 @@
-"""Single-price spot trigger orders. The parent and child share one journal transaction."""
+"""Single-price spot and perpetual trigger orders. The parent and child share one journal transaction."""
 
 from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory.book import Order
-from agory.conditions import Trigger, crossed
-from agory.models import UNIT, ExchangeError, fixed
+from agory import swap
+from agory.book import Order, plan
+from agory.codec import decoder
+from agory.conditions import Trigger, crossed, stream
+from agory.models import UNIT, ExchangeError, Trade, fixed
 from agory.swap import CCY, free_collateral
+from agory.swap_prices import PricePoint
 
 
 if TYPE_CHECKING:
@@ -36,28 +39,79 @@ def lookup(ex: Exchange, owner: str, oid: str, client: str) -> Trigger | None:
     return ex.store.get(Trigger, row[0]) if row else None
 
 
+def reference(ex: Exchange, market: Instrument, feed: str) -> tuple[int, int]:
+    if feed not in ('last', 'mark', 'index'):
+        raise ExchangeError('51000', 'Invalid triggerPxType')
+    if feed != 'last' and not market.swap:
+        raise ExchangeError('51415', 'Only last price is available for spot trading')
+    trades = ex.trades(market.symbol, limit=1)
+    last = trades[0].price if trades else 0
+    if feed == 'last':
+        price = last
+    else:
+        status = ex.swap_status(market.symbol)
+        price = status.mark_price if feed == 'mark' else status.index_price
+    if not price:
+        raise ExchangeError('51000', 'No reference for triggerPx')
+    return last, price
+
+
 def prices(
-    ex: Exchange, market: Instrument, side: str, qty: int, threshold: str, price: str
-) -> tuple[int, int, int]:
+    market: Instrument, side: str, qty: int, threshold: str, price: str, ref: int
+) -> tuple[int, int]:
     trigger = fixed(threshold)
     limit = 0 if price == '-1' else fixed(price)
-    quote = not limit and side == 'buy'
+    quote = not market.swap and not limit and side == 'buy'
     market.validate(trigger, market.minimum if quote else qty)
     if limit:
         market.validate(limit, qty)
-    trades = ex.trades(market.symbol, limit=1)
-    if not trades:
-        raise ExchangeError('51000', 'No last price for triggerPx')
-    if trades[0].price == trigger:
-        raise ExchangeError('51000', 'Expected triggerPx above or below last')
-    return trigger, limit, trades[0].price
+    if ref == trigger:
+        raise ExchangeError('51000', 'Expected triggerPx distinct from reference')
+    return trigger, limit
+
+
+def _swap_size(ex: Exchange, market: Instrument, order: Order) -> Order:
+    """Recheck the hedge leg and collateral when activating, not when arming."""
+    position = swap.position(ex, order)
+    if (order.pos_side == 'short') == order.buying:
+        locked = sum(
+            o.remaining
+            for o in ex.orders(owner=order.owner, symbol=market.symbol)
+            if (o.mode, o.pos_side) == (order.mode, order.pos_side) and o.buying == order.buying
+        )
+        qty = min(order.size, abs(position.size) - locked)
+        if qty < market.minimum:
+            raise ExchangeError('51058', 'No available position for this algo order')
+        return replace(order, size=qty)
+    funds = min(free_collateral(ex, order.owner), ex.balance(order.owner, CCY).available)
+    if funds <= 0:
+        raise ExchangeError('51008', 'Insufficient available margin')
+    book = ex.store.book(market.symbol)
+
+    def enough(quantity: int) -> bool:
+        candidate = replace(order, size=quantity)
+        matched = plan(candidate, book, market.lot)
+        return swap.margin_cost(market, candidate, matched, position.leverage, 0) <= funds
+
+    if enough(order.size):
+        return order
+    lo, hi = 0, order.size // market.lot
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if enough(mid * market.lot):
+            lo = mid
+        else:
+            hi = mid
+    if lo * market.lot < market.minimum:
+        raise ExchangeError('51008', 'Insufficient available margin')
+    return replace(order, size=lo * market.lot)
 
 
 def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order:
     buy = parent.side == 'buy'
     ccy = market.quote if buy else market.base
     quantity = parent.size
-    if parent.price:
+    if parent.price and not market.swap:
         available = (
             free_collateral(ex, parent.owner)
             if ccy == CCY
@@ -68,7 +122,7 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         if quantity < market.minimum:
             raise ExchangeError('51008', 'Insufficient balance')
     seq = ex.store.sequence + 1
-    return Order(
+    order = Order(
         str(seq),
         parent.owner,
         parent.symbol,
@@ -79,11 +133,14 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         now,
         now,
         kind=parent.advanced or ('limit' if parent.price else 'market'),
-        budget=quantity if buy and not parent.price else 0,
+        budget=quantity if buy and not parent.price and not market.swap else 0,
+        mode=parent.mode,
+        pos_side=parent.pos_side or 'net',
         tag=parent.tag,
         algo_id=parent.id,
         algo_client=parent.client,
     )
+    return _swap_size(ex, market, order) if market.swap else order
 
 
 def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | None:
@@ -93,6 +150,8 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
     db.execute('SAVEPOINT trigger_child')
     try:
         ex.account(parent.owner)
+        if market.swap:
+            swap.fund(ex, ex.swap_status(market.symbol), now)
         order = _child(ex, market, parent, now)
         matched = ex._match(market, order, ban_amend=False)
         actual = ex.get_order(parent.owner, order.id)
@@ -113,17 +172,51 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
             db.execute('RELEASE trigger_child')
 
 
-def on_trades(ex: Exchange, market: Instrument, trades: Plan) -> None:
-    """Inspect each fill in order, including child fills, without recursive matching."""
-    if market.swap or not trades.actions:
+def _points(ex: Exchange, first: int) -> list[tuple[str, str, int]]:
+    """Consume actual prints and accepted price changes, not rejected index candidates."""
+    events = ex.store.db.execute(
+        """SELECT symbol,kind,payload FROM events WHERE seq>? AND kind IN ('Trade','PricePoint')
+           ORDER BY seq""",
+        (first,),
+    )
+    points = []
+    for symbol, kind, raw in events:
+        if kind == 'Trade':
+            points.append((symbol, 'last', decoder(Trade).decode(raw).price))
+        elif symbol.endswith('-SWAP'):
+            points.append((symbol, 'mark', decoder(PricePoint).decode(raw).price))
+        else:
+            points.append((symbol + '-SWAP', 'index', decoder(PricePoint).decode(raw).price))
+    return points
+
+
+def on_trades(ex: Exchange, first: int) -> None:
+    """Visit accepted inputs and child executions once, in original journal order."""
+    if not ex.store.db.execute('SELECT 1 FROM armed LIMIT 1').fetchone():
         return
-    fills = deque(action.maker.price for action in trades.actions if action.size)
-    while fills:
-        price = fills.popleft()
-        for oid in crossed(ex.store.db, market.symbol, price):
+    _drain(ex, deque(_points(ex, first)))
+
+
+def reprice(ex: Exchange) -> None:
+    """An expiring premium can move the mark while the underlying stays fresh."""
+    symbols = ex.store.db.execute(
+        "SELECT DISTINCT symbol FROM armed WHERE symbol GLOB '*/mark'"
+    ).fetchall()
+    for (key,) in symbols:
+        symbol = key.removesuffix('/mark')
+        status = ex.swap_status(symbol)
+        if status.valid:
+            _drain(ex, deque([(symbol, 'mark', status.mark_price)]))
+
+
+def _drain(ex: Exchange, points: deque[tuple[str, str, int]]) -> None:
+    while points:
+        symbol, feed, price = points.popleft()
+        for oid in crossed(ex.store.db, stream(symbol, feed), price):
             item = ex.store.get(Trigger, str(oid))
             if not item or item.state != 'live':
                 raise RuntimeError('Invalid live strategy index')
-            child = _place_child(ex, market, item)
-            if child:
-                fills.extend(a.maker.price for a in child.actions if a.size)
+            start = ex.store.sequence
+            child = _place_child(ex, ex.instrument(symbol), item)
+            if child and child.actions:
+                points.extend(_points(ex, start))

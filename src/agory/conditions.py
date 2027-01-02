@@ -41,6 +41,10 @@ class Trigger:
     advanced: str = ''
     request: str = ''
     amendment: str = ''
+    mode: str = 'cash'
+    pos_side: str = ''
+    feed: str = 'last'
+    leverage: int = 0
 
 
 def level(price: int) -> str:
@@ -49,11 +53,16 @@ def level(price: int) -> str:
     return f'{price:024d}'
 
 
+def stream(symbol: str, feed: str) -> str:
+    # Last trades already use the instrument ID in earlier databases.
+    return symbol if feed == 'last' else f'{symbol}/{feed}'
+
+
 def update(db: sqlite3.Connection, order: Trigger) -> None:
     if order.state == 'live':
         db.execute(
             'INSERT OR REPLACE INTO armed VALUES(?,?,?,?)',
-            (int(order.id), order.symbol, order.rising, level(order.threshold)),
+            (int(order.id), stream(order.symbol, order.feed), order.rising, level(order.threshold)),
         )
     else:
         db.execute('DELETE FROM armed WHERE id=?', (int(order.id),))
