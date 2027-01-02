@@ -96,6 +96,7 @@ class Account:
     spot_fee_type: str = '0'
     stp_mode: str = 'cancel_maker'
     master: str = ''
+    vip: int = 0
 
     @property
     def main_uid(self) -> str:

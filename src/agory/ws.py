@@ -16,6 +16,7 @@ from agory.book import Order
 from agory.cash_stream import cash_updates
 from agory.codec import decoder
 from agory.conditions import Trigger
+from agory.fill_stream import fill_changes, revisions
 from agory.limits import Limits, Rule, Window
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
@@ -59,6 +60,7 @@ OPS = {
 JOURNAL_DRIVEN = frozenset(
     {
         'orders',
+        'fills',
         'balance_and_position',
         *DEPTH,
         'tickers',
@@ -75,12 +77,22 @@ def invalid() -> ExchangeError:
     return ExchangeError('60012', 'Invalid WebSocket request')
 
 
+def validate_fills(ex: Exchange, owner: str, arg: dict[str, str]) -> None:
+    if ex.vip_tier(owner) < 4:
+        raise ExchangeError('64003', 'Trading fee tier does not meet the channel requirement')
+    if 'instId' in arg:
+        try:
+            ex.instrument(arg['instId'])
+        except ExchangeError as exc:
+            raise ExchangeError('60018', 'Invalid instrument') from exc
+
+
 def _validate(arg: dict[str, str]) -> None:
     channel = arg.get('channel')
     if channel == 'fills':
-        # The simulator exposes Lv1 accounts only. No credential can opt into VIP4.
-        raise ExchangeError('64003', 'Trading fee tier does not meet the channel requirement')
-    if channel == 'account':
+        if set(arg) - {'channel', 'instId'}:
+            raise ExchangeError('60018', 'Invalid channel or parameters')
+    elif channel == 'account':
         if set(arg) - {'channel', 'ccy', 'extraParams'}:
             raise invalid()
     elif channel == 'balance_and_position':
@@ -112,15 +124,7 @@ def order_changes(
     end = ex.store.sequence
     if since < 0:
         return [], end
-    # _record_fill writes Order followed by Fill. Join before limiting the page
-    # so a fill on the boundary stays attached to the right order revision.
-    rows = ex.store.db.execute(
-        """SELECT o.seq,o.payload, f.payload AS execution
-           FROM events o LEFT JOIN events f
-           ON f.seq=o.seq+1 AND f.kind='Fill' AND f.owner=o.owner
-           WHERE o.seq>? AND o.owner=? AND o.kind='Order' ORDER BY o.seq LIMIT ?""",
-        (since, owner, PAGE),
-    ).fetchall()
+    rows = revisions(ex, owner, since, PAGE).fetchall()
     frames: list[Frame] = []
     for event in rows:
         order = decoder(Order).decode(event['payload'])
@@ -230,6 +234,8 @@ class Subscription:
             return []
         if not owner:
             frames = market_update(ex, self.arg, self.cursor)
+        elif channel == 'fills':
+            frames, seq = fill_changes(ex, owner, self.arg, self.seen)
         elif channel == 'balance_and_position':
             frames, seq = cash_updates(ex, owner, self.seen)
         else:
@@ -336,6 +342,8 @@ class Socket:
                 raise ExchangeError('60011', 'Login required')
             _validate(arg)
         elif self.actor and self.stream == 'private':
+            if channel == 'fills':
+                validate_fills(self.exchange, self.actor.owner, arg)
             _validate(arg)
         elif self.stream == 'business' and not business_channel(channel):
             raise ExchangeError('64002', 'Channel not available on the business URL')
@@ -355,11 +363,15 @@ class Socket:
         if self.actor and self.stream == 'private':
             before = {sub.arg['channel'] for sub in self.subs.values()}
             after = {sub.arg['channel'] for sub in pending.values()}
-            self.limits.replace_channels(self.actor.owner, self.id, before, after)
+            self.limits.replace_channels(
+                self.actor.owner, self.id, before - {'fills'}, after - {'fills'}
+            )
             self.auth.store.listen(
                 self.actor.owner,
                 self.wake,
-                enabled=bool(after & {'orders', 'balance_and_position', 'liquidation-warning'}),
+                enabled=bool(
+                    after & {'orders', 'fills', 'balance_and_position', 'liquidation-warning'}
+                ),
             )
         if self.stream == 'public' and len(pending) > 1:
             keys = sorted(
@@ -406,7 +418,7 @@ class Socket:
                 if key in pending and pending[key].arg == arg:
                     continue
                 sub, initial = self.prepare(arg)
-                if self.actor and self.stream == 'private':
+                if self.actor and self.stream == 'private' and arg['channel'] != 'fills':
                     channel = arg['channel']
                     count, accepted = self.limits.subscription(self.actor.owner, self.id, channel)
                     frames.append(
@@ -570,7 +582,7 @@ class Socket:
             for sub in self.subs.values():
                 frames.extend(sub.read(self.exchange, self.actor.owner if self.actor else ''))
                 if (
-                    sub.arg['channel'] in ('orders', 'balance_and_position')
+                    sub.arg['channel'] in ('orders', 'fills', 'balance_and_position')
                     and sub.seen < self.auth.store.sequence
                 ):
                     self.wake()

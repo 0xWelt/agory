@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Self
 
 from agory.depth import DepthView
+from agory.history import DAY
 from agory.journal import Journal, milliseconds
 from agory.models import (
     Account,
@@ -103,12 +104,16 @@ class Ledger:
             raise ExchangeError('51001', 'Unknown instrument')
         return market
 
-    def create_account(self, name: str, *, master: str = '', label: str = '') -> Account:
+    def create_account(
+        self, name: str, *, master: str = '', label: str = '', vip: int = 0
+    ) -> Account:
         if not re.fullmatch('[a-zA-Z0-9_-]{1,48}', name):
             raise ExchangeError('51000', 'Invalid account name')
         if label and not master:
             raise ExchangeError('51000', 'Expected a sub-account')
-        account = Account(name, master=master)
+        if type(vip) is not int or not 0 <= vip <= 9 or (master and vip):
+            raise ValueError('Set the simulated VIP tier on a master account only (0-9)')
+        account = Account(name, master=master, vip=vip)
         with self.store.transaction(write=True):
             if master:
                 parent = self.account(master)
@@ -136,6 +141,21 @@ class Ledger:
             if account.stp_mode != master.stp_mode:
                 return replace(account, stp_mode=master.stp_mode)
         return account
+
+    def vip_tier(self, owner: str) -> int:
+        """Sub-accounts inherit the master's tier at the next UTC+8 midnight."""
+        account = self.account(owner)
+        if not account.master:
+            return account.vip
+        link = self.store.get(SubAccount, owner)
+        offset = 8 * 60 * 60 * 1000
+        if not link or (self.store.clock() + offset) // DAY <= (link.created + offset) // DAY:
+            return 0
+        return self.account(account.master).vip
+
+    def fee_level(self, owner: str) -> str:
+        tier = self.vip_tier(owner)
+        return f'VIP{tier}' if tier else 'Lv1'
 
     def balance(self, owner: str, currency: str) -> Balance:
         return self.store.get(Balance, f'{owner}:{currency}') or Balance(owner, currency)

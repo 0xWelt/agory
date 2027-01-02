@@ -844,7 +844,7 @@ def _market_size(ex: Exchange, owner: str, m: Instrument, name: str, p: Mapping[
     }
 
 
-def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
+def _fees(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[Row]:
     kind = p.get('instType')
     if kind not in ('SPOT', 'SWAP'):
         raise _invalid('Expected SPOT or SWAP')
@@ -877,7 +877,7 @@ def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
     return [
         {
             'instType': kind,
-            'level': 'Lv1',
+            'level': ex.fee_level(owner),
             'ts': str(ex.store.clock()),
             'feeGroup': [r for k, r in schedules.items() if k],
             'maker': single.get('maker', '') if kind == 'SPOT' else '',
@@ -973,12 +973,12 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
                 'liquidationGear': GEAR,
                 'posMode': ex.position_mode(owner),
                 'acctStpMode': account.stp_mode,
-                'level': 'Lv1',
+                'level': ex.fee_level(owner),
                 'autoLoan': False,
             }
         ]
     if name == 'trade-fee':
-        return _fees(ex, params)
+        return _fees(ex, owner, params)
     if name.startswith('max-'):
         return _sizes(ex, owner, name, params)
     return _history(ex, owner, name, params)
