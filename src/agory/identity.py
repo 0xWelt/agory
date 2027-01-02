@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (
     digest BLOB PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS statement_links (
+    digest BLOB PRIMARY KEY, application INTEGER NOT NULL,
+    api_key TEXT NOT NULL, revision INTEGER NOT NULL, issued INTEGER NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS statement_expiry ON statement_links(expires);
 CREATE TABLE IF NOT EXISTS api_keys (
     key TEXT PRIMARY KEY, owner TEXT NOT NULL, label TEXT NOT NULL, trade INTEGER NOT NULL,
     secret TEXT NOT NULL, passphrase BLOB NOT NULL, created INTEGER NOT NULL,

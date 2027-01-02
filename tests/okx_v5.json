@@ -663,6 +663,19 @@
       "reference": "public-data-rest-api-get-historical-market-data",
       "params": "!module !instType instIdList instFamilyList !dateAggrType !begin !end",
       "data": "ts totalSizeMB dateAggrType details:array"
+    },
+    "POST /api/v5/account/bills-history-archive": {
+      "id": "R102",
+      "reference": "trading-account-rest-api-apply-bills-details-since-2021",
+      "params": "!year !quarter type",
+      "data": "result ts"
+    },
+    "GET /api/v5/account/bills-history-archive": {
+      "id": "R103",
+      "reference": "trading-account-rest-api-get-bills-details-since-2021",
+      "params": "!year !quarter type",
+      "data": "fileHref ts state",
+      "csv": "instType billId subType ts balChg posBalChg bal posBal sz px ccy pnl fee mgnMode instId ordId execType interest tag fillTime tradeId clOrdId fillIdxPx fillMarkPx fillPxVol fillPxUsd fillMarkVol fillFwdPx"
     }
   },
   "ws": {

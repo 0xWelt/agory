@@ -14,7 +14,16 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from agory import Exchange, ExchangeError, __version__, archive_index, private, stats, ws
+from agory import (
+    Exchange,
+    ExchangeError,
+    __version__,
+    archive_index,
+    private,
+    statement_links,
+    stats,
+    ws,
+)
 from agory.contract import describe
 from agory.contract_data import COMPONENTS
 from agory.identity import Identity
@@ -22,7 +31,7 @@ from agory.limits import Limits
 from agory.market import PUBLIC_PATHS, public_data, rpi_query
 from agory.models import Instrument
 from agory.risk import RiskDriver
-from agory.sessions import router
+from agory.sessions import COOKIE, router
 from agory.speed import SpeedBump
 from agory.trading import PRIVATE_GET, PRIVATE_POST
 from agory.writer import CommandWriter
@@ -170,6 +179,31 @@ def _chunks(stream: BinaryIO) -> Iterator[bytes]:
             yield chunk
 
 
+async def statement_file(request: Request) -> Response:
+    state = request.app.state
+    token = request.path_params['ticket']
+    # Keep the bearer link out of Uvicorn's HTTP access log.
+    request.scope.update(
+        path='/download/[redacted]', raw_path=b'/download/[redacted]', query_string=b''
+    )
+    peer = request.client.host if request.client else ''
+    headers = {'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer'}
+    async with state.archive_gate:
+        stream = await run_in_threadpool(
+            statement_links.build,
+            state.identity,
+            state.archive_catalog.ex,
+            token,
+            peer,
+            request.cookies.get(COOKIE, ''),
+            request.headers.get('OK-ACCESS-KEY', ''),
+        )
+    if stream is None:
+        return Response(status_code=404, headers=headers)
+    headers['Content-Disposition'] = 'attachment; filename="bills.zip"'
+    return StreamingResponse(_chunks(stream), media_type='application/zip', headers=headers)
+
+
 async def historical_file(request: Request) -> Response:
     state = request.app.state
     path = '/cdn/okex/traderecords/' + request.path_params['location']
@@ -260,6 +294,12 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
     private.install(service)
     ws.install(service)
     service.add_api_route('/health', health, include_in_schema=False)
+    service.add_api_route(
+        statement_links.PREFIX + '{ticket}.zip',
+        statement_file,
+        methods=['GET'],
+        include_in_schema=False,
+    )
     service.add_api_route(
         '/cdn/okex/traderecords/{location:path}',
         historical_file,

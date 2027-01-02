@@ -38,9 +38,10 @@ if TYPE_CHECKING:
 type Row = dict[str, Any]
 TRADE = '/api/v5/trade/'
 ACCOUNT = '/api/v5/account/'
+STATEMENTS = ACCOUNT + 'bills-history-archive'
 ACCOUNT_ORDER_LIMIT = 1000
 PRIVATE_GET = (
-    (account_mode.PRECHECK, subaccounts.LIST, subkeys.APIKEY)
+    (account_mode.PRECHECK, subaccounts.LIST, subkeys.APIKEY, STATEMENTS)
     + algo.READ
     + funding.READ
     + (asset_bills.MEMBERS, valuation.PATH, move_api.HISTORY)
@@ -77,7 +78,8 @@ ORDER_POST = SINGLE_ORDERS + tuple(
     TRADE + n for n in ('batch-orders', 'cancel-batch-orders', 'amend-batch-orders')
 )
 PRIVATE_POST = (
-    ORDER_POST
+    (STATEMENTS,)
+    + ORDER_POST
     + swap_account.WRITE
     + algo.WRITE
     + subaccounts.WRITE
@@ -334,7 +336,12 @@ def trade_request(
     admission: Admission | None = None,
 ) -> Row:
     """Execute each batch item independently, preserving input order and per-item errors."""
-    if path not in PRIVATE_POST or path in subaccounts.WRITE or path in subkeys.WRITE:
+    if (
+        path not in PRIVATE_POST
+        or path == STATEMENTS
+        or path in subaccounts.WRITE
+        or path in subkeys.WRITE
+    ):
         raise ExchangeError('50115', 'Unknown trading endpoint')
     if path in (
         caa.PATH,
@@ -953,7 +960,8 @@ _READERS = {
 def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> list[Row]:
     """Translate an authenticated query into the data array for an OKX response."""
     ex.account(owner)
-    if path not in PRIVATE_GET:
+    # Statement downloads require a verified key and an origin on the HTTP transport.
+    if path not in PRIVATE_GET or path == STATEMENTS:
         raise ExchangeError('50115', 'Unknown private endpoint')
     if params.get('instType', 'SPOT') not in ('SPOT', 'SWAP') or not all(
         isinstance(v, str) for v in params.values()

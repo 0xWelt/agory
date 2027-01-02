@@ -126,6 +126,7 @@ def test_post_examples_in_order_and_batch_forms():
             oid = send(TRADE + suffix)['ordId']
             send(TRADE + 'amend-' + suffix, oid)
             send(TRADE + 'cancel-' + suffix, oid)
+        assert send(ACCOUNT + 'bills-history-archive')['result'] == 'false'
         assert send(ACCOUNT + 'set-fee-type') == {'feeType': '0'}
         assert send(ACCOUNT + 'set-account-level') == {'acctLv': '2'}
         send(ACCOUNT + 'set-position-mode')
@@ -191,7 +192,15 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         moved = web.post(transfer, content=raw, headers=signed(key, 'POST', transfer, raw)).json()
         assert moved['code'] == '0'
         ex.create_account('alpha01', master='admin')
+        report = ACCOUNT + 'bills-history-archive'
+        quarter = {'year': '2023', 'quarter': 'Q1'}
+        raw = json.dumps(quarter).encode()
+        assert (
+            web.post(report, content=raw, headers=signed(key, 'POST', report, raw)).json()['code']
+            == '0'
+        )
         values = {
+            **quarter,
             'module': '1',
             'dateAggrType': 'daily',
             'begin': '1756656000000',

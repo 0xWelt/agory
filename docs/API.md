@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 101 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 103 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -191,6 +191,8 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | `GET /api/v5/account/subtypes` | [Bill types](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-bill-types) and subtypes emitted by the local ledger. Optional comma-separated `type` filters transfers, trades, liquidations, margin transfers and funding fees |
 | `GET /api/v5/account/bills` | Transfers, trades, margin changes, liquidations and funding from the last 7 days |
 | `GET /api/v5/account/bills-archive` | Account bills from the last 3 months |
+| `POST /api/v5/account/bills-history-archive` | Request a past quarter with read access using `year`, `quarter` (Q1–Q4) and optional comma-separated `type`. One request per user every 10 seconds per the [rate change](https://www.okx.com/docs-v5/log_en/#2026-06-11-apply-bills-details-since-2021-rate-limit-relaxed). The simulation uses UTC quarters from February 2021, a two-hour processing window and 30-day reuse |
+| `GET /api/v5/account/bills-history-archive` | Query the same selection. A finished request yields a private ZIP link valid for 5½ hours. Treat the URL as a credential and exclude `/download/` from proxy access logs. Key revocation, expiry or changed key permissions invalidate the grant. The CSV contains available trading bill data at application time, newest bill ID first. Unrecorded historical fields are blank |
 | `GET /api/v5/account/trade-fee` | Fee groups by `instType`. Optionally select `instId` for spot, `instFamily` for swaps, or `groupId` alone within a type |
 | `GET /api/v5/account/max-size` | Up to five instruments. Spot `maxBuy` in base and `maxSell` in quote. Swap sizes in contracts |
 | `GET /api/v5/account/max-withdrawal` | Transferable balance for up to 20 comma-separated currencies in `ccy`, or all owned currencies. This read-only estimate excludes holds and reserves for cross losses. Local accounts do not borrow |
