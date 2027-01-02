@@ -61,6 +61,8 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R58': 'ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx',
         'R60': 'type instId px sz unit',
         'R61': 'index last ts components',
+        'R62': 'sCode curAcctLv acctLv riskOffsetType unmatchedInfoCheck posList posTierCheck mgnBf mgnAft',
+        'R63': 'acctLv',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',
@@ -98,6 +100,13 @@ def check_row(case: Case, row: Row, section: str = 'data') -> set[str]:
     for name, value in row.items():
         if name not in schema:
             extra.add(name)
+            continue
+        if case['id'] == 'R62' and name in ('mgnBf', 'mgnAft') and value is None:
+            assert row['sCode'] == '1'
+            continue
+        if section == 'unmatchedInfoCheck' and name == 'posList':
+            assert isinstance(value, list)
+            assert all(isinstance(v, str) for v in value)
             continue
         assert type(value) is types[schema[name]], (case['id'], section, name, value)
         if name in ('asks', 'bids'):

@@ -227,9 +227,11 @@ def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
 
     def apply() -> str:
         nonlocal previous
-        ex.account(owner)
+        account = ex.account(owner)
         _validate(p, path)
         if path == PLACE:
+            if p['instId'].endswith('-SWAP'):
+                account.require_futures()
             order = _place(ex, owner, p)
         else:
             previous = _current(ex, owner, p, path)

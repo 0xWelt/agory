@@ -227,8 +227,8 @@ def _leverage(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[Row]:
 def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row]:
     if path == ACCOUNT + 'instruments':
         _fields(p, {'instType', 'instFamily', 'instId'})
-        # All enabled local accounts can access the same listings. Only the
-        # account response includes the permitted quote currencies.
+        if p.get('instType') == 'SWAP' and ex.account(owner).level == '1':
+            return []
         return [
             dict(r, tradeQuoteCcyList=[r['quoteCcy']] if r['instType'] == 'SPOT' else [])
             for r in public_data(ex, '/api/v5/public/instruments', p)
@@ -237,6 +237,7 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
     if p.get('instType', 'SWAP') != 'SWAP':
         raise ExchangeError('51000', 'Expected SWAP')
     if path == ACCOUNT + 'leverage-info':
+        ex.account(owner).require_futures()
         return _leverage(ex, owner, p)
     if path == ACCOUNT + 'positions-history':
         return _history(ex, owner, p)

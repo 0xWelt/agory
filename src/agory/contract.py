@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from agory import algo, attached, caa, contract_data, stops, trailing
+from agory import account_mode, algo, attached, caa, contract_data, stops, trailing
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -27,6 +27,7 @@ _QUERIES = {
     'balance': 'ccy',
     'max-withdrawal': 'ccy',
     'account-rate-limit': '',
+    'set-account-switch-precheck': '!acctLv',
     'config': '',
     'account-position-risk': 'instType',
     'positions': 'instType instId posId',
@@ -61,6 +62,7 @@ _DESCRIPTIONS = {
 }
 
 _ENUMS = {
+    'acctLv': ['1', '2'],
     'instType': ['SPOT', 'SWAP'],
     'side': ['buy', 'sell'],
     'tdMode': ['cash', 'isolated', 'cross'],
@@ -73,6 +75,7 @@ _ENUMS = {
 }
 _SETTINGS = {
     **algo.BODIES,
+    account_mode.SWITCH: ('acctLv', 'acctLv'),
     caa.PATH: ('timeOut tag', 'timeOut'),
     CLOSE: ('instId mgnMode posSide ccy autoCxl clOrdId tag', 'instId mgnMode'),
     ACCOUNT + 'set-position-mode': ('posMode', 'posMode'),
@@ -80,6 +83,7 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'set-account-level': {'acctLv': '2'},
     'cancel-all-after': {'timeOut': '60', 'tag': 'deskA'},
     'order-algo': {
         'instId': 'BTC-USDT',
@@ -388,6 +392,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
     names = {
         'time': 'ts',
         'cancel-all-after': 'triggerTime tag ts',
+        'set-account-level': 'acctLv',
         'convert-contract-coin': 'type instId px sz unit',
         'max-withdrawal': 'ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx',
         'account-rate-limit': 'fillRatio mainFillRatio accRateLimit nextAccRateLimit ts',
@@ -470,8 +475,23 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         operation['description'] += ' Supply instId, plus ordId or clOrdId.'
 
 
+def _switch_info() -> Schema:
+    margin = _object('acctAvailEq mgnRatio', details=_array(_object('ccy availEq mgnRatio')))
+    margin['type'] = ['object', 'null']
+    return _object(
+        'sCode curAcctLv acctLv riskOffsetType',
+        unmatchedInfoCheck=_array(_object('type totalAsset', posList=_array({'type': 'string'}))),
+        posList=_array(_object('posId lever')),
+        posTierCheck=_array(_object('instFamily instType pos lever maxSz')),
+        mgnBf=margin,
+        mgnAft=margin,
+    )
+
+
 def _response_data(path: str, *, write: bool) -> Schema:
     # The underlying example is a nested array. The index-components data is an object.
+    if path == account_mode.PRECHECK:
+        return _array(_switch_info())
     if path == contract_data.UNDERLYING:
         return _array(_array({'type': 'string'}))
     if path == contract_data.COMPONENTS:

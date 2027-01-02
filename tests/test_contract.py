@@ -113,6 +113,7 @@ def test_post_examples_in_order_and_batch_forms():
             oid = send(TRADE + suffix)['ordId']
             send(TRADE + 'amend-' + suffix, oid)
             send(TRADE + 'cancel-' + suffix, oid)
+        assert send(ACCOUNT + 'set-account-level') == {'acctLv': '2'}
         send(ACCOUNT + 'set-position-mode')
         send(ACCOUNT + 'set-leverage')
         ex.place_order('admin', SPOT, side='sell', size='1', price='100')
@@ -159,6 +160,7 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         ][0]['algoId']
         values = {
             'ordType': 'trigger',
+            'acctLv': '1',
             'index': SPOT,
             'sz': '1',
             'instId': SYM,

@@ -227,7 +227,7 @@ class SwapLedger(Ledger):
         units = fixed(amount)
 
         def apply() -> str:
-            self.account(owner)
+            self.account(owner).require_futures()
             p = self.store.get(Position, key(owner, symbol, 'isolated', pos_side))
             if not p or not p.size or not isinstance(add, bool):
                 raise ExchangeError('51000', 'Expected an isolated position')
@@ -352,7 +352,7 @@ class SwapLedger(Ledger):
 
     def set_position_mode(self, owner: str, mode: str, *, command_id: str | None = None) -> Receipt:
         def change() -> str:
-            self.account(owner)
+            self.account(owner).require_futures()
             if mode not in ('net_mode', 'long_short_mode'):
                 raise ExchangeError('51000', 'Invalid position mode')
             if mode == self.position_mode(owner):
@@ -386,7 +386,7 @@ class SwapLedger(Ledger):
         command_id: str | None = None,
     ) -> Receipt:
         def change() -> str:
-            self.account(owner)
+            self.account(owner).require_futures()
             status = self.swap_status(symbol)
             k = key(owner, symbol, mode, pos_side)
             hedge = self.position_mode(owner) == 'long_short_mode'

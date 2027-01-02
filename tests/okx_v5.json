@@ -392,6 +392,24 @@
       "params": "!index",
       "data": "index last ts components:array",
       "components": "exch symbol symPx wgt cnvPx"
+    },
+    "GET /api/v5/account/set-account-switch-precheck": {
+      "id": "R62",
+      "reference": "trading-account-rest-api-precheck-account-mode-switch",
+      "params": "!acctLv",
+      "data": "sCode curAcctLv acctLv riskOffsetType unmatchedInfoCheck:array posList:array posTierCheck:array mgnBf:object mgnAft:object",
+      "unmatchedInfoCheck": "type totalAsset posList:array",
+      "posList": "posId lever",
+      "posTierCheck": "instFamily instType pos lever maxSz",
+      "mgnBf": "acctAvailEq mgnRatio details:array",
+      "mgnAft": "acctAvailEq mgnRatio details:array",
+      "details": "ccy availEq mgnRatio"
+    },
+    "POST /api/v5/account/set-account-level": {
+      "id": "R63",
+      "reference": "trading-account-rest-api-set-account-mode",
+      "params": "!acctLv",
+      "data": "acctLv"
     }
   },
   "ws": {
