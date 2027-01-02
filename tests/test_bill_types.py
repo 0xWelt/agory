@@ -58,16 +58,16 @@ def test_all_reported_bills_and_archive_rows_resolve_to_one_local_mapping():
         ex.tick()
         trade(ex, seller='a', buyer='b')
         rows = private_data(ex, 'a', PATH, {})
-        assert {r['type'] for r in rows} == {'1', '2', '5', '6', '8'}
+        assert {r['type'] for r in rows} == {'1', '2', '5', '6', '8', '32'}
         all_pairs = [(r['type'], d['subType']) for r in rows for d in r['subTypeDetails']]
-        assert len(all_pairs) == len(set(all_pairs)) == 16
+        assert len(all_pairs) == len(set(all_pairs)) == 20
         seen = set()
         for suffix in ('bills', 'bills-archive'):
             for actor in ('a', 'b', 'buyer', 'seller'):
                 bills = private_data(ex, actor, ACCOUNT + suffix, {})
                 assert bills
                 seen.update((b['type'], b['subType']) for b in bills)
-        assert seen == {pair for pair in all_pairs if pair[0] != '5'}
+        assert seen == {pair for pair in all_pairs if pair[0] not in ('5', '32')}
         rows[0]['subTypeDetails'].clear()
         assert private_data(ex, 'a', PATH, {'type': '1'})[0]['subTypeDetails']
 

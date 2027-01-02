@@ -544,22 +544,29 @@ def _subtype(ex: Exchange, order: Order, fill: Fill) -> str:
 
 
 def fill_row(ex: Exchange, fill: Fill) -> Row:
-    order = ex.get_order(fill.owner, fill.order_id, symbol=fill.symbol)
     row = dict(
         _execution(fill),
-        subType=_subtype(ex, order, fill),
         instType=inst_type(fill.symbol),
         instId=fill.symbol,
-        ordId=order.id,
-        clOrdId=order.client_id,
-        tag=order.tag,
+        ordId=fill.order_id,
         side=fill.side,
         billId=fill.id,
-        execType='' if order.liquidation else fill.execution_type,
         fillPnl=fmt(fill.pnl),
         fee=fmt(-fill.fee),
         feeCcy=fill.fee_ccy,
         ts=str(fill.time),
+    )
+    if fill.move:
+        row.update(
+            subType=fill.move.subtype, clOrdId='', tag='', execType='', posSide=fill.move.pos_side
+        )
+        return row
+    order = ex.get_order(fill.owner, fill.order_id, symbol=fill.symbol)
+    row.update(
+        subType=_subtype(ex, order, fill),
+        clOrdId=order.client_id,
+        tag=order.tag,
+        execType='' if order.liquidation else fill.execution_type,
         posSide=order.pos_side,
     )
     if order.mode == 'cash':
@@ -693,6 +700,20 @@ def _bill_details(ex: Exchange, b: Bill) -> Row | None:
         fill = ex.store.linked(Fill, b.owner, trade_id=b.reference)
         if not fill:
             return None
+        if fill.move:
+            row.update(
+                type='32',
+                subType=fill.move.subtype,
+                instType='SWAP',
+                instId=fill.symbol,
+                mgnMode=fill.move.mode,
+                tradeId=fill.trade_id,
+                px=fmt(fill.price),
+                sz=fmt(fill.size),
+                pnl=fmt(fill.pnl),
+                fillTime=str(fill.time),
+            )
+            return row
         order = ex.get_order(b.owner, fill.order_id, symbol=fill.symbol)
         size = fill.size
         if order.mode == 'cash' and b.currency == ex.instrument(order.symbol).quote:

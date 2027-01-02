@@ -30,6 +30,15 @@ _TYPES = {
     ),
     '6': ('Margin transfer', {'160': 'Manual margin increase', '161': 'Manual margin decrease'}),
     '8': ('Funding fee', {'173': 'Funding fee expense', '174': 'Funding fee income'}),
+    '32': (
+        'Move position',
+        {
+            '326': 'Move position open long',
+            '327': 'Move position open short',
+            '328': 'Move position close long',
+            '329': 'Move position close short',
+        },
+    ),
 }
 
 
