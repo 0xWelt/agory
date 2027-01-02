@@ -36,6 +36,7 @@ from agory.trading import (
 
 type Schema = dict[str, Any]
 _HEADER_AUTH = ('OK-ACCESS-KEY', 'OK-ACCESS-TIMESTAMP', 'OK-ACCESS-SIGN', 'OK-ACCESS-PASSPHRASE')
+_QUERY_PATHS = {**asset_bills.PARAMS, **subaccounts.BALANCES}
 _QUERIES = {
     **PUBLIC_PARAMS,
     **algo.QUERIES,
@@ -567,6 +568,7 @@ def _components() -> dict[str, Schema]:
             frozenFunc=_array({'type': 'string'}),
             **{k: {'type': 'boolean'} for k in ('enable', 'gAuth', 'canTransOut', 'ifDma')},
         ),
+        'FundingBalance': _object('ccy bal frozenBal availBal'),
         'FundingBill': _object('billId ccy clientId balChg bal type notes ts'),
         'Bill': _object(
             'billId ccy ts bal balChg posBalChg type subType instId instType ordId clOrdId tag tradeId fillTime execType px sz pnl fee notes mgnMode'
@@ -629,6 +631,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'fills': 'Fill',
         'fills-history': 'Fill',
         'balance': 'Balance',
+        'balances': 'Balance' if path == subaccounts.TRADING else 'FundingBalance',
         'subtypes': 'BillType',
         'bills': 'FundingBill' if path in asset_bills.PARAMS else 'Bill',
         'bills-history': 'FundingBill',
@@ -646,7 +649,6 @@ def _response_item(path: str, *, write: bool) -> Schema:
     names = {
         'time': 'ts',
         'create-subaccount': 'subAcct label uid ts',
-        'balances': 'ccy bal frozenBal availBal',
         'transfer': 'transId clientId ccy from amt to',
         'transfer-state': 'transId clientId ccy amt type from to subAcct instId toInstId state',
         'cancel-all-after': 'triggerTime tag ts',
@@ -715,6 +717,8 @@ def _account_query(operation: Schema, path: str, fields_by_name: Schema) -> None
         if path == asset_bills.HISTORY:
             fields_by_name['pagingType'].update(enum=['1', '2'], default='1')
             fields_by_name['after']['description'] += ' With pagingType=2 use a bill ID instead.'
+    if path in subaccounts.BALANCES:
+        operation['description'] += ' Master account only. Supply the sub-account name.'
     if path == subaccounts.LIST:
         fields_by_name['enable']['enum'] = ['true', 'false']
         fields_by_name['limit']['default'] = '100'
@@ -728,7 +732,7 @@ def _account_query(operation: Schema, path: str, fields_by_name: Schema) -> None
 
 
 def _describe_query(operation: Schema, path: str, name: str) -> None:
-    fields = asset_bills.PARAMS[path] if path in asset_bills.PARAMS else _QUERIES[name]
+    fields = _QUERY_PATHS[path] if path in _QUERY_PATHS else _QUERIES[name]
     operation['parameters'] = [_parameter(k) for k in fields.split()]
     fields_by_name = {p['name']: p['schema'] for p in operation['parameters']}
     if name in (
@@ -753,7 +757,7 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         fields_by_name['tdMode']['enum'] = ['cross', 'isolated']
     if path in algo.READ:
         _strategy_query(operation, path)
-    if name in ('balance', 'balances', 'max-withdrawal'):
+    if name in ('balance', 'balances', 'max-withdrawal') and 'ccy' in fields_by_name:
         operation['description'] += ' Supply up to 20 comma-separated currencies in ccy.'
     elif name in ('max-size', 'max-avail-size'):
         operation['description'] += ' Supply up to five comma-separated instrument IDs of one type.'

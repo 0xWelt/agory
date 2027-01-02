@@ -41,6 +41,7 @@ PRIVATE_GET = (
     + algo.READ
     + funding.READ
     + tuple(asset_bills.PARAMS)
+    + tuple(subaccounts.BALANCES)
     + swap_account.READ
     + (ACCOUNT + 'bills-archive', TRADE + 'account-rate-limit', ACCOUNT + 'max-withdrawal')
     + tuple(
@@ -846,7 +847,21 @@ def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
     ]
 
 
+def _sub_balances(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row]:
+    with ex.store.transaction():
+        subaccounts.master_only(ex, owner)
+        _fields(p, {'subAcct'} if path == subaccounts.TRADING else {'subAcct', 'ccy'})
+        member = subaccounts.member(ex, owner, p.get('subAcct', ''))
+        if path == subaccounts.TRADING:
+            return [account_row(ex, member)]
+        ccy = p.get('ccy', '')
+        if path == subaccounts.FUNDING:
+            return funding.balances(ex, member, ccy)
+        return _withdrawals(ex, member, ccy)
+
+
 _READERS = {
+    **dict.fromkeys(subaccounts.BALANCES, _sub_balances),
     **dict.fromkeys(funding.READ, funding.query),
     **dict.fromkeys(asset_bills.PARAMS, asset_bills.query),
     **dict.fromkeys(algo.READ, algo.query),

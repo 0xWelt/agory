@@ -319,11 +319,18 @@ def _seed_funding(ex: Exchange, monkeypatch: pytest.MonkeyPatch) -> None:
         funding.move(ex, 'maker', {'ccy': 'BTC', 'amt': '1', 'from': '18', 'to': '6'})
 
 
-def _subaccounts(wire: Wire) -> None:
+def _subaccounts(wire: Wire, ex: Exchange) -> None:
     child = wire.send(
         'users/subaccount/create-subaccount', {'subAcct': 'alpha01', 'type': '1'}, post=True
     )
     assert wire.send('users/subaccount/list')['uid'] == child['uid']
+    target = {'subAcct': child['subAcct']}
+    ex.credit(child['subAcct'], 'USDT', '100')
+    funding.move(ex, child['subAcct'], {'ccy': 'USDT', 'amt': '25', 'from': '18', 'to': '6'})
+    balance = wire.send('account/subaccount/balances', target)
+    assert balance['details'][0]['cashBal'] == '75'
+    assert wire.send('asset/subaccount/balances', target)['bal'] == '25'
+    assert wire.send('account/subaccount/max-withdrawal', target)['maxWd'] == '75'
 
 
 def _funding(wire: Wire) -> None:
@@ -373,7 +380,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
                 assert not ex.positions('maker')
         _strategies(wire)
         _funding(wire)
-        _subaccounts(wire)
+        _subaccounts(wire, ex)
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
         values = {
             'index': SPOT,
