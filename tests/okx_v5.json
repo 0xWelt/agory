@@ -684,6 +684,12 @@
       "reference": "trading-account-rest-api-adjust-demo-account-balance",
       "params": "!type !adjustments:array",
       "data": "remainCnt totalCnt details:array"
+    },
+    "GET /api/v5/market/call-auction-details": {
+      "id": "R105",
+      "reference": "order-book-trading-market-data-get-call-auction-details",
+      "params": "!instId",
+      "data": "instId eqPx matchedSz unmatchedSz auctionEndTime state ts"
     }
   },
   "ws": {
