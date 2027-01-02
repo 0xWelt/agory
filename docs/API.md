@@ -174,6 +174,12 @@ The `before` field still takes a timestamp per its parameter definition.
 Use ID paging to continue through a group of same-millisecond transfers. Local history
 publishes completed UTC 30-second intervals starting February 1, 2021.
 
+The terminal's funding panel reads trading withdrawal limits and funding availability
+for the selected asset. It checks the receipt before reporting success. If a reply is lost,
+keep the panel open to look up the original ID or explicitly retry the same request.
+Pending requests are held in page memory. The panel shows the latest 100 recent records
+and pages through history by bill ID.
+
 ## Security fund
 
 Request [security fund history](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-security-fund)
