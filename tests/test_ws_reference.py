@@ -13,7 +13,14 @@ from tests.test_ws import login
 
 def _argument(name: str) -> dict[str, str]:
     arg = {'channel': name}
-    if name in ('instruments', 'liquidation-orders', 'orders', 'positions', 'orders-algo'):
+    if name in (
+        'instruments',
+        'liquidation-orders',
+        'orders',
+        'positions',
+        'orders-algo',
+        'algo-advance',
+    ):
         arg['instType'] = 'SWAP' if name in ('liquidation-orders', 'positions') else 'SPOT'
     elif name not in ('account', 'balance_and_position', 'fills'):
         arg['instId'] = (
@@ -41,8 +48,23 @@ def test_channel(subscription: str) -> None:
         ex.set_leverage('a', SYM, 10, mode='isolated')
         trade(ex)
         ex.place_order('c', SYM, mode='cross', side='buy', size='0.4', price='80')
-        if path == '/ws/v5/private' or name == 'orders-algo':
+        if path == '/ws/v5/private' or name in ('orders-algo', 'algo-advance'):
             login(ws, app.state.identity.new_key('a', 'wire', trade=True), ex.store.clock())
+        if name == 'algo-advance':
+            result = trade_request(
+                ex,
+                'a',
+                '/api/v5/trade/order-algo',
+                {
+                    'instId': SPOT,
+                    'tdMode': 'cash',
+                    'side': 'sell',
+                    'ordType': 'move_order_stop',
+                    'sz': '1',
+                    'callbackRatio': '0.05',
+                },
+            )
+            assert result['code'] == '0'
         ws.send_json({'op': 'subscribe', 'args': [arg]})
         ack = ws.receive_json()
         if name == 'fills':
@@ -93,7 +115,12 @@ def test_channel(subscription: str) -> None:
             spot(ex, '80')
             ex.tick()
         frame = ws.receive_json()
-        _check_push(frame, case, arg, private=path == '/ws/v5/private' or name == 'orders-algo')
+        _check_push(
+            frame,
+            case,
+            arg,
+            private=path == '/ws/v5/private' or name in ('orders-algo', 'algo-advance'),
+        )
 
 
 def _check_push(frame: Row, case: Case, arg: dict[str, str], *, private: bool) -> None:

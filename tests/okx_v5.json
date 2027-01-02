@@ -316,7 +316,7 @@
     "POST /api/v5/trade/order-algo": {
       "id": "R50",
       "reference": "order-book-trading-algo-trading-post-place-algo-order",
-      "params": "!instId !tdMode ccy !side posSide !ordType sz tag tgtCcy algoClOrdId closeFraction tradeQuoteCcy tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx cxlOnClosePos:boolean reduceOnly:boolean triggerPx orderPx advanceOrdType advChaseParams:array triggerPxType attachAlgoOrds:array",
+      "params": "!instId !tdMode ccy !side posSide !ordType sz tag tgtCcy algoClOrdId closeFraction tradeQuoteCcy tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx cxlOnClosePos:boolean reduceOnly:boolean triggerPx orderPx advanceOrdType advChaseParams:array triggerPxType attachAlgoOrds:array callbackRatio callbackSpread activePx",
       "data": "algoId clOrdId algoClOrdId sCode sMsg tag"
     },
     "POST /api/v5/trade/cancel-algos": {
@@ -525,6 +525,12 @@
       "params": "!channel !instType instFamily instId",
       "data": "instType instId ccy ordId ordIdList:array subAlgoIdList:array algoId clOrdId sz ordType side posSide tdMode tgtCcy lever state tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx triggerPx triggerPxType ordPx advanceOrdType advChaseParams:array last actualSz actualPx notionalUsd tag actualSide triggerTime reduceOnly failCode algoClOrdId reqId amendResult amendPxOnTriggerType attachAlgoOrds:array linkedOrd:object cTime uTime isTradeBorrowMode chaseType chaseVal maxChaseType maxChaseVal tradeQuoteCcy",
       "attachAlgoOrds": "attachAlgoClOrdId tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx callbackRatio callbackSpread activePx"
+    },
+    "/ws/v5/business channel algo-advance": {
+      "id": "W28",
+      "reference": "order-book-trading-algo-trading-ws-advance-algo-orders-channel",
+      "params": "!channel !instType instId algoId",
+      "data": "instType instId ccy ordId algoId clOrdId sz side posSide tdMode tgtCcy lever state tpTriggerPx tpOrdPx slTriggerPx slOrdPx triggerPx ordPx actualSz actualPx notionalUsd tag actualSide triggerTime cTime pxVar pxSpread szLimit pxLimit timeInterval count callbackRatio callbackSpread activePx moveTriggerPx failCode algoClOrdId reduceOnly pTime isTradeBorrowMode:boolean tradeQuoteCcy"
     }
   }
 }

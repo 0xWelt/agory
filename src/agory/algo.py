@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import stops
+from agory import stops, trailing
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
@@ -40,7 +40,9 @@ QUERIES = {
 BODIES = {
     PLACE: (
         'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType reduceOnly tgtCcy '
-        + stops.FIELDS,
+        + stops.FIELDS
+        + ' '
+        + trailing.FIELDS,
         'instId tdMode side ordType',
     ),
     AMEND: (
@@ -95,11 +97,24 @@ def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int:
 
 def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     market = ex.instrument(p['instId'])
-    if p.get('ordType') not in ('trigger', *stops.KINDS) or p.get('side') not in ('buy', 'sell'):
+    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND) or p.get('side') not in (
+        'buy',
+        'sell',
+    ):
         raise ExchangeError('51000', 'Invalid ordType or side')
     client = p.get('algoClOrdId', '')
     if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
         raise ExchangeError('51065', 'algoClOrdId already exists')
+    if p['ordType'] == trailing.KIND:
+        if p.keys() & set(
+            stops.FIELDS.split()
+            + ['triggerPx', 'orderPx', 'advanceOrdType', 'triggerPxType', 'tgtCcy']
+        ):
+            raise ExchangeError('51000', 'Invalid trailing order parameters')
+        pos, lever = stops.mode_for(ex, owner, market, p)
+        return trailing.place(ex, owner, market, p, pos, lever)
+    if p.keys() & set(trailing.FIELDS.split()):
+        raise ExchangeError('51000', 'Unexpected trailing order parameters')
     if p['ordType'] in stops.KINDS:
         return stops.place(ex, owner, market, p)
     if p.keys() & set(stops.FIELDS.split() + ['reduceOnly']):
@@ -189,6 +204,8 @@ def _current(ex: Exchange, owner: str, p: Row, path: str) -> Trigger:
         if old and old.symbol == p['instId'] and old.triggered:
             raise ExchangeError('51416', 'Order has been triggered')
         raise ExchangeError('51400', 'Order has been filled, canceled or does not exist')
+    if path == AMEND and old.kind == trailing.KIND:
+        raise ExchangeError('51506', 'This order type cannot be amended')
     return old
 
 
@@ -294,6 +311,9 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'uTime': str(order.updated),
         'attachAlgoOrds': [],
     }
+    if order.kind == trailing.KIND:
+        value.update(trailing.fields(order))
+        value['triggerPxType'] = ''
     if order.stops:
         value.update(stops.fields(order))
         value.update(
@@ -310,6 +330,13 @@ def row(order: Trigger, *, event: bool = False) -> Row:
     return value
 
 
+def advanced_row(order: Trigger, now: int) -> Row:
+    """The advanced channel has a different wire table from orders-algo."""
+    data = row(order, event=True)
+    keys = 'instType instId ccy ordId algoId clOrdId sz side posSide tdMode tgtCcy lever state triggerPx ordPx actualSz actualPx tag actualSide triggerTime cTime callbackRatio callbackSpread activePx moveTriggerPx failCode algoClOrdId reduceOnly tradeQuoteCcy'
+    return {**{key: data[key] for key in keys.split()}, 'pTime': str(now)}
+
+
 def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row]:
     name = path.rsplit('/', 1)[1]
     if p.keys() - set(QUERIES[name].replace('!', '').split()):
@@ -320,7 +347,7 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
         if not found:
             raise ExchangeError('51603', 'Order does not exist')
         return [row(found)]
-    if p.get('ordType') not in ('trigger', *stops.KINDS):
+    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND):
         raise ExchangeError('51000', 'Invalid ordType')
     state = p.get('state', '')
     if path == HISTORY:
