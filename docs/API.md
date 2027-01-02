@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 73 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 75 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -90,6 +90,8 @@ Private REST requests always require signatures and private WebSockets require a
 | --- | --- |
 | `GET /api/v5/asset/balances` | Positive funding balances, optionally filtered by up to 20 comma-separated currencies |
 | `POST /api/v5/asset/transfer` | Move a simulated asset between the same owner's funding (`6`) and trading (`18`) accounts |
+| `GET /api/v5/asset/bills` | Funding movements over the past month |
+| `GET /api/v5/asset/bills-history` | Funding movements since February 2021 with a 30-second refresh |
 | `GET /api/v5/asset/transfer-state` | Look up a transfer in the last two weeks by `transId` or `clientId` |
 | `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO, trailing stop, TWAP, smart iceberg or perpetual chase order |
 | `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
@@ -160,6 +162,17 @@ with the original `clientId` before submitting again. Supply 1–32 alphanumeric
 A `transId` takes precedence when both IDs are specified. Local client IDs stay reserved per account,
 including after the two-week lookup window. An unavailable record yields an empty list locally.
 The live reuse window and missing-record response are unverified.
+
+[Funding bills](https://www.okx.com/docs-v5/en/#funding-account-rest-api-asset-bills-details)
+use types `130` (from trading) and `131` (to trading). Each row includes its signed
+change and the resulting funding balance, even when the last transfer emptied the wallet.
+Filter by `ccy`, `type` or `clientId`. The simulator has no custody-provider activity.
+For the recent month both cursors are exclusive millisecond timestamps.
+[Historical bills](https://www.okx.com/docs-v5/en/#funding-account-rest-api-asset-bills-details-history)
+use the same timestamps by default. With `pagingType=2`, pass a bill ID in `after`.
+The `before` field still takes a timestamp per its parameter definition.
+Use ID paging to continue through a group of same-millisecond transfers. Local history
+publishes completed UTC 30-second intervals starting February 1, 2021.
 
 ## Security fund
 

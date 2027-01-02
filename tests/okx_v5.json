@@ -485,6 +485,18 @@
       "reference": "funding-account-rest-api-get-funds-transfer-state",
       "params": "transId clientId type",
       "data": "transId clientId ccy amt type from to subAcct instId toInstId state"
+    },
+    "GET /api/v5/asset/bills": {
+      "id": "R74",
+      "reference": "funding-account-rest-api-asset-bills-details",
+      "params": "ccy type thirdPartyType clientId after before limit",
+      "data": "billId ccy clientId balChg bal type notes ts"
+    },
+    "GET /api/v5/asset/bills-history": {
+      "id": "R75",
+      "reference": "funding-account-rest-api-asset-bills-history",
+      "params": "ccy type thirdPartyType clientId after before limit pagingType",
+      "data": "billId ccy clientId balChg bal type notes ts"
     }
   },
   "ws": {

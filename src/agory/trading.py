@@ -4,7 +4,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import account_mode, algo, attached, caa, funding, spot, swap_account
+from agory import account_mode, algo, asset_bills, attached, caa, funding, spot, swap_account
 from agory.bars import number
 from agory.bill_types import subtypes
 from agory.book import Order
@@ -30,6 +30,7 @@ PRIVATE_GET = (
     (account_mode.PRECHECK,)
     + algo.READ
     + funding.READ
+    + tuple(asset_bills.PARAMS)
     + swap_account.READ
     + (ACCOUNT + 'bills-archive', TRADE + 'account-rate-limit', ACCOUNT + 'max-withdrawal')
     + tuple(
@@ -836,6 +837,7 @@ def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
 
 _READERS = {
     **dict.fromkeys(funding.READ, funding.query),
+    **dict.fromkeys(asset_bills.PARAMS, asset_bills.query),
     **dict.fromkeys(algo.READ, algo.query),
     **dict.fromkeys(swap_account.READ, swap_account.account_data),
 }
