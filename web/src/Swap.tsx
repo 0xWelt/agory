@@ -10,6 +10,7 @@ import { api, message, number, snapshotReader, useSnapshot, type Row } from './m
 import {
   aligned,
   openingMargin,
+  takerAccess,
   closable,
   pendingOrders,
   direction,
@@ -86,6 +87,7 @@ export function SwapQuotes({
 }
 
 export function SwapTicket({
+  products,
   instrument: m,
   balances,
   price,
@@ -362,6 +364,7 @@ export function SwapTicket({
               'trade/order',
               {
                 ...swapOrder(id, tdMode, hedged, buy, closing, kind, price, qty),
+                ...takerAccess(products, id, kind),
                 ...options.fields,
                 ...protect.request,
               },
