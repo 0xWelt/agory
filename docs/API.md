@@ -86,7 +86,7 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
-| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO or trailing stop |
+| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO, trailing stop or perpetual chase order |
 | `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
 | `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
@@ -152,6 +152,18 @@ The local implementation requires a trigger distinct from the last trade. An unp
 For a perpetual trigger, use `tdMode` of `cross` or `isolated`, and `posSide` of `long` or `short`. Size is in contracts. Net mode rejects trigger orders with [51298](https://www.okx.com/docs-v5/en/#error-code). Select `triggerPxType` of `last` for perpetual prints, `index` for the underlying spot index, or `mark` for the perpetual mark. A valid local index or mark can arm a trigger before the first perpetual trade. Specify the desired source again in `newTriggerPxType` when amending. Check pending strategies before changing position mode.
 
 When a trigger fires, the engine checks current collateral or the remaining size of the leg after other closing orders. A closing trigger cannot reverse the position. An expired index cannot open fresh exposure. Use `instType` of `SWAP` or `ANY` for these strategy events on the business socket.
+
+## Perpetual chase orders
+
+A [chase order](https://www.okx.com/help/how-to-use-chase-order) immediately creates a post-only limit order. Supply a same-side quote first. Send this signed instruction to `POST /api/v5/trade/order-algo`.
+
+```json
+{"instId":"BTC-USDT-SWAP","tdMode":"isolated","side":"buy","ordType":"chase","sz":"2","chaseType":"distance","chaseVal":"0.5","maxChaseType":"ratio","maxChaseVal":"0.02"}
+```
+
+The buy follows the best bid minus 0.5 USDT. A sell follows the best ask plus the offset. With no offset the order joins the best price. Both distance fields also support `ratio`, where `0.02` means 2%. The optional maximum requires both `maxChaseType` and `maxChaseVal`. The child reports `cancelSource=42` once the distance from its initial limit to the latest reference reaches the maximum.
+
+The local risk clock checks once a second, ignoring the child itself when it is alone at the best price. The price rounds outward to the tick. A missing reference or a failed collateral check leaves the prior funded order in place. Neither the strategy nor its child accepts manual amendments. Use `cancel-algos` or cancel the linked child. Follow the parent on `orders-algo` and the ordinary child on `orders` with [source 34](https://www.okx.com/docs-v5/log_en/#2024-11-20-chase-order). Partial fills remain on the same order until completion or cancellation.
 
 ## Take profit and stop loss
 

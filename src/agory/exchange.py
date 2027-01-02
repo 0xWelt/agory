@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 from typing import TypedDict, Unpack
 
-from agory import attached, bands, market_orders, pending, spot, swap, trigger
+from agory import attached, bands, chase, market_orders, pending, spot, swap, trigger
 from agory.book import STP_MODES, Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
@@ -91,6 +91,9 @@ class Exchange(swap.SwapLedger):
         return self.store.records(Fill, owner=owner, symbol=symbol, limit=limit, before=before)
 
     def _save(self, order: Order) -> None:
+        if order.source == chase.SOURCE:
+            # Preserve the adjacent Order/Fill events used by the private stream.
+            chase.on_child(self, order)
         if order.attachments and not order.active:
             order = attached.finish(self, order)
         self.store.put(order.id, order, owner=order.owner, symbol=order.symbol, active=order.active)
@@ -135,7 +138,7 @@ class Exchange(swap.SwapLedger):
             if not current.active:
                 raise ExchangeError('51503', 'Order already completed')
             original = current
-            if current.kind == 'market':
+            if current.kind == 'market' or current.source == chase.SOURCE:
                 raise ExchangeError('51506', 'Order modification unavailable for the order type.')
             if price is None and size is None and not attachments:
                 raise ExchangeError('51000', 'Missing new price or size')
@@ -271,6 +274,26 @@ class Exchange(swap.SwapLedger):
             trigger.reprice(self)
         else:
             trigger.on_trades(self, first)
+
+    def _reprice(self, market: Instrument, order: Order, px: int, now: int) -> None:
+        db = self.store.db
+        db.execute('SAVEPOINT order_follow')
+        first = self.store.sequence
+        try:
+            bands.check(self, market, order.side, px, False)
+            released = swap.release(self, market, order)
+            updated = replace(released, price=px, priority=self.store.sequence + 1, updated=now)
+            matched = self._match(market, updated, ban_amend=False)
+        except ExchangeError:
+            # A higher price may require additional collateral. Keep the old,
+            # funded quote intact if it is not possible to move.
+            db.execute('ROLLBACK TO order_follow')
+            return
+        finally:
+            if db.in_transaction:
+                db.execute('RELEASE order_follow')
+        if matched.actions:
+            self._check_triggers(first)
 
     def _match(self, market: Instrument, order: Order, *, ban_amend: bool) -> Plan:
         # If a resting order lost its collateral, roll back the whole attempted

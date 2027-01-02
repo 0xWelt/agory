@@ -28,6 +28,15 @@ class Stop:
 
 
 @dataclass(frozen=True, slots=True)
+class Chase:
+    unit: str
+    offset: int
+    maximum_unit: str
+    maximum: int
+    initial: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class Trigger:
     id: str
     owner: str
@@ -69,6 +78,7 @@ class Trigger:
     entry_price: int = 0
     cost_stop: bool = False
     moved: bool = False
+    chase: Chase | None = None
 
 
 def level(price: int) -> str:
@@ -90,7 +100,7 @@ def update(db: sqlite3.Connection, order: Trigger) -> None:
     # key is a second, private index entry for the stop-loss of the same order.
     # The journal and all client-facing IDs always use the original positive ID.
     db.execute('DELETE FROM armed WHERE id IN (?,?)', (key, -key))
-    if order.state != 'live':
+    if order.state != 'live' or order.kind == 'chase':
         return
     if order.stops:
         rows = [
