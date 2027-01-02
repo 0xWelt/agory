@@ -44,7 +44,7 @@ def test_price_expires_between_owners_in_the_same_pass():
         observed = {}
 
         def evaluate(
-            owner: str, rows: list[Position], marks: dict[str, tuple[int, int]]
+            owner: str, rows: list[Position], marks: dict[str, tuple[int, int, int]]
         ) -> list[_Valuation]:
             positions = value(owner, rows, marks)
             observed[owner] = positions[0].mark_price
