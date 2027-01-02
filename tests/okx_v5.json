@@ -361,6 +361,18 @@
       "reference": "order-book-trading-trade-post-cancel-all-after",
       "params": "!timeOut tag",
       "data": "triggerTime tag ts"
+    },
+    "GET /api/v5/trade/account-rate-limit": {
+      "id": "R57",
+      "reference": "order-book-trading-trade-get-account-rate-limit",
+      "params": "",
+      "data": "fillRatio mainFillRatio accRateLimit nextAccRateLimit ts"
+    },
+    "GET /api/v5/account/max-withdrawal": {
+      "id": "R58",
+      "reference": "trading-account-rest-api-get-maximum-withdrawals",
+      "params": "ccy",
+      "data": "ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx"
     }
   },
   "ws": {

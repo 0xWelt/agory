@@ -57,6 +57,8 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R48': 'instId posSide clOrdId tag',
         'W28': 'instId algoId side state sz moveTriggerPx pTime',
         'R56': 'triggerTime tag ts',
+        'R57': 'fillRatio mainFillRatio accRateLimit nextAccRateLimit ts',
+        'R58': 'ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',

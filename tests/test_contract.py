@@ -49,8 +49,16 @@ def test_openapi_describes_raw_request_handlers():
                     'OK-ACCESS-TIMESTAMP',
                     'OK-ACCESS-PASSPHRASE',
                 }
-            if method == 'GET' and path.rsplit('/', 1)[1] not in ('time', 'status', 'config'):
+            if method == 'GET' and path.rsplit('/', 1)[1] not in (
+                'time',
+                'status',
+                'config',
+                'account-rate-limit',
+            ):
                 assert op['parameters']
+            if path.endswith('/max-withdrawal'):
+                assert '20 comma-separated currencies' in op['description']
+                assert 'instrument IDs' not in op['description']
             shape = op['responses']['200']['content']['application/json']['schema']
             assert set(shape['required']) == {'code', 'msg', 'data'}
             items = shape['properties']['data']['items']
@@ -163,7 +171,7 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
                 query.update(state='canceled')
             elif path == TRADE + 'order':
                 query.update(instId=SPOT, ordId=oid)
-            elif '/max-' in path:
+            elif path.endswith(('/max-avail-size', '/max-size')):
                 query.update(instId=SYM)
             assert query.keys() <= parameters.keys()
             target = path + ('?' + urlencode(query) if query else '')

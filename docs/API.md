@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 56 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 58 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -100,6 +100,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `GET /api/v5/trade/orders-history` | Completions in the last 7 days. Unfilled cancellations appear for 2 hours. Requires `instType` |
 | `GET /api/v5/trade/orders-history-archive` | Completions in the last 3 months. Requires `instType` |
 | `GET /api/v5/trade/fills` | Executions from the last 3 days, with maker/taker flag, fee and PnL |
+| `GET /api/v5/trade/account-rate-limit` | Current two-second new/amend order cap. Lv1 accounts have empty fill ratios and no projected limit. One query per second per user |
 | `GET /api/v5/trade/fills-history` | Executions from the last 3 months. Requires `instType` |
 | `GET /api/v5/account/config` | Account ID, position mode and `acctStpMode` |
 | `GET /api/v5/account/instruments` | Local listings with permitted spot quote currencies |
@@ -108,6 +109,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `GET /api/v5/account/bills-archive` | Account bills from the last 3 months |
 | `GET /api/v5/account/trade-fee` | Fee groups by `instType`. Optionally select `instId` for spot, `instFamily` for swaps, or `groupId` alone within a type |
 | `GET /api/v5/account/max-size` | Up to five instruments. Spot `maxBuy` in base and `maxSell` in quote. Swap sizes in contracts |
+| `GET /api/v5/account/max-withdrawal` | Transferable balance for up to 20 comma-separated currencies in `ccy`, or all owned currencies. This read-only estimate excludes holds and reserves for cross losses. Local accounts do not borrow |
 | `GET /api/v5/account/max-avail-size` | Spendable quote and sellable base for spot, available USDT collateral for swaps |
 | `GET /api/v5/account/positions` | Open legs by default. `instId` or `posId` can also identify flat legs. Check `pos` before attempting to close |
 | `GET /api/v5/account/positions-history` | Closing activity in the last 3 months, grouped by open/close cycle |

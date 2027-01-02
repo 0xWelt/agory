@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from agory import caa
 from agory.models import ExchangeError, Instrument
-from agory.trading import ws_symbol
+from agory.trading import ACCOUNT_ORDER_LIMIT, ws_symbol
 
 
 if TYPE_CHECKING:
@@ -57,9 +57,11 @@ RULES = {
     'GET /api/v5/account/leverage-info': Rule(20),
     'GET /api/v5/account/max-avail-size': Rule(20),
     'GET /api/v5/account/max-size': Rule(20),
+    'GET /api/v5/account/max-withdrawal': Rule(20),
     'GET /api/v5/account/positions': Rule(10),
     'GET /api/v5/account/positions-history': Rule(10),
     'GET /api/v5/account/trade-fee': Rule(5),
+    'GET /api/v5/trade/account-rate-limit': Rule(1, ms=1000),
     'GET /api/v5/trade/order-algo': Rule(20),
     'GET /api/v5/trade/orders-algo-pending': Rule(20),
     'GET /api/v5/trade/orders-algo-history': Rule(20),
@@ -91,7 +93,7 @@ _SINGLE = {
     'POST /api/v5/trade/cancel-batch-orders': 'POST /api/v5/trade/cancel-order',
 }
 _COMBINED = {'POST /api/v5/trade/order', 'POST /api/v5/trade/amend-order'}
-_ACCOUNT = Rule(1000)
+_ACCOUNT = Rule(ACCOUNT_ORDER_LIMIT)
 type Key = tuple[str, str, str]
 
 

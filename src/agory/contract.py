@@ -25,6 +25,8 @@ _QUERIES = {
     **PUBLIC_PARAMS,
     **algo.QUERIES,
     'balance': 'ccy',
+    'max-withdrawal': 'ccy',
+    'account-rate-limit': '',
     'config': '',
     'account-position-risk': 'instType',
     'positions': 'instType instId posId',
@@ -386,6 +388,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
     names = {
         'time': 'ts',
         'cancel-all-after': 'triggerTime tag ts',
+        'max-withdrawal': 'ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx',
+        'account-rate-limit': 'fillRatio mainFillRatio accRateLimit nextAccRateLimit ts',
         'status': '',
         'mark-price': 'instType instId markPx ts',
         'funding-rate': 'instId instType fundingRate nextFundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate premium settState settFundingRate ts',
@@ -445,7 +449,9 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
                 param['schema']['enum'] = ['SWAP']
     if path in algo.READ:
         _strategy_query(operation, path)
-    if name.startswith('max-'):
+    if name in ('balance', 'max-withdrawal'):
+        operation['description'] += ' Supply up to 20 comma-separated currencies in ccy.'
+    elif name in ('max-size', 'max-avail-size'):
         operation['description'] += ' Supply up to five comma-separated instrument IDs of one type.'
     if name == 'index-tickers':
         operation['description'] = 'Supply instId or quoteCcy.'
