@@ -10,6 +10,8 @@ import { ProtectionForm } from './Attached';
 import { closeRequest, reconcileClose, type CloseRequest } from './close';
 import { api, message, number, snapshotReader, useSnapshot, type Row } from './market';
 import {
+  aboveAmount,
+  cappedSize,
   aligned,
   openingMargin,
   takerAccess,
@@ -129,7 +131,7 @@ export function SwapTicket({
     epoch,
     pendingOrders,
   );
-  const available = canClose ? (holds.data ? closable(position, side, holds.data) : '') : '0';
+  const closableSize = canClose ? (holds.data ? closable(position, side, holds.data) : '') : '0';
   const usdt = balances?.find((b) => b.ccy === 'USDT');
   const free = usdt?.availEq || usdt?.availBal || (balances ? '0' : '');
   const options = useExecution({ swap: true, price, kind, buy, band, accountStp });
@@ -147,7 +149,7 @@ export function SwapTicket({
         }).toString()
       : '';
   const maximum = useEstimate<Row>(maxPath, epoch, 240);
-  const capacity = maximum.data?.[0]?.[buy ? 'maxBuy' : 'maxSell'];
+  const maximumSize = maximum.data?.[0]?.[buy ? 'maxBuy' : 'maxSell'];
   const offset = !hedged && canClose ? position.pos.replace(/^-/, '') : '0';
   const validQty = aligned(qty, m.lotSz, m.minSz);
   const action = hedged
@@ -170,7 +172,14 @@ export function SwapTicket({
     !closing,
   );
   const configured = hedged || s.mode === 'net_mode';
+  const cap = kind === 'market' ? '' : m.maxLmtAmt;
+  const over = aboveAmount(cap, qty, options.effective, m.ctVal || '1');
+  const bounded = (value: string) =>
+    cappedSize(value, cap, options.effective, m.lotSz, m.ctVal || '1');
+  const capacity = maximumSize === undefined ? undefined : bounded(maximumSize);
+  const available = bounded(closableSize);
   const valid =
+    !over &&
     configured &&
     (!postOnly || kind === 'post_only') &&
     !options.conflict &&
@@ -367,6 +376,7 @@ export function SwapTicket({
               ? openingMargin(qty, offset, ref, m.ctVal || '1', lever) + ' USDT'
               : '—'}
         </div>
+        {positive(cap) && <small className={over ? 'neg' : ''}>单笔上限 {cap} USD</small>}
         <Execution state={options} unit="USDT" />
         {protect.form && <ProtectionForm {...protect.form} />}
         <button
@@ -400,7 +410,9 @@ export function SwapTicket({
               ? '请检查最小张数和数量步长'
               : closing && available && +qty > +available
                 ? '超过可平数量'
-                : protect.error || command.notice}
+                : over
+                  ? '委托金额超过单笔上限'
+                  : protect.error || command.notice}
         </div>
         <small>
           1 张 = {m.ctVal || '1'} {m.ctValCcy || id.split('-')[0]} · 价格步长 {m.tickSz}

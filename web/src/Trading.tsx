@@ -10,6 +10,8 @@ import { EditProtection, ProtectionSummary, ProtectionForm } from './Attached';
 import { attachments, protectionChanges, useProtection } from './protection';
 import { api, number, message, product, useSnapshot, type Epoch, type Row } from './market';
 import {
+  aboveAmount,
+  cappedSize,
   aligned,
   billLabel,
   canAmend,
@@ -49,7 +51,8 @@ export function Ticket({
   band,
   accountStp,
   quoteFee,
-}: Props & { quoteFee: boolean }) {
+  collecting = false,
+}: Props & { quoteFee: boolean; collecting?: boolean }) {
   const [side, direction] = useState('buy'),
     [notice, report] = useState(''),
     [busy, lock] = useState(false);
@@ -67,7 +70,19 @@ export function Ticket({
   const rate = quoteFee && buy ? tradeFee(fees.data?.[0], m.groupId, false, kind) : '0';
   const validQty = budget ? aligned(qty, '0.00000001') : aligned(qty, m.lotSz, m.minSz);
   const options = useExecution({ kind, price, buy, band, accountStp, swap: false });
-  const valid = !options.conflict && validQty && (market || aligned(price, m.tickSz));
+  const cap = market ? m.maxMktAmt : m.maxLmtAmt;
+  // A base-sized market sell has no known quote proceeds before execution.
+  const over = (!market || budget) && aboveAmount(cap, qty, budget ? '1' : options.effective);
+  const valid =
+    !over &&
+    (!collecting || kind === 'limit') &&
+    !options.conflict &&
+    validQty &&
+    (market || aligned(price, m.tickSz));
+  const lot = budget ? '0.00000001' : m.lotSz;
+  const basis = buy && !market ? options.effective : '1';
+  const full = rate === undefined ? '' : size(available, basis, lot, 100, '1', rate);
+  const bounded = cappedSize(full, cap, budget ? '1' : market ? '' : options.effective, lot);
   const protect = useProtection({
     instrument: m,
     buy,
@@ -118,29 +133,31 @@ export function Ticket({
           ))}
         </div>
         <div className="tools kinds">
-          {Object.entries(kinds).map(([k, name]) => (
-            <button
-              className={kind === k ? 'on' : ''}
-              key={k}
-              title={
-                (
-                  {
-                    post_only: '只作为挂单方成交',
-                    ioc: '立即成交并撤销剩余',
-                    fok: '立即全部成交或撤销',
-                  } as Record<string, string>
-                )[k]
-              }
-              onClick={() => {
-                options.reset();
-                setKind(k);
-                setQty('');
-                report('');
-              }}
-            >
-              {name}
-            </button>
-          ))}
+          {Object.entries(kinds)
+            .filter(([k]) => !collecting || k === 'limit')
+            .map(([k, name]) => (
+              <button
+                className={kind === k ? 'on' : ''}
+                key={k}
+                title={
+                  (
+                    {
+                      post_only: '只作为挂单方成交',
+                      ioc: '立即成交并撤销剩余',
+                      fok: '立即全部成交或撤销',
+                    } as Record<string, string>
+                  )[k]
+                }
+                onClick={() => {
+                  options.reset();
+                  setKind(k);
+                  setQty('');
+                  report('');
+                }}
+              >
+                {name}
+              </button>
+            ))}
         </div>
         <label className="field">
           价格
@@ -169,19 +186,12 @@ export function Ticket({
           {[25, 50, 75, 100].map((n) => (
             <button
               key={n}
-              disabled={
-                rate === undefined || !positive(available) || (buy && !market && !positive(price))
-              }
+              disabled={!positive(bounded) || (!market && positive(cap) && !positive(price))}
               onClick={() =>
                 setQty(
-                  size(
-                    available,
-                    buy && !market ? options.effective : '1',
-                    budget ? '0.00000001' : m.lotSz,
-                    n,
-                    '1',
-                    rate,
-                  ),
+                  bounded === full
+                    ? size(available, basis, lot, n, '1', rate)
+                    : size(bounded, '1', lot, n),
                 )
               }
             >
@@ -214,6 +224,7 @@ export function Ticket({
             {rate === undefined ? fees.error || '读取中…' : number(+rate * 100) + '% · ' + quote}
           </div>
         )}
+        {positive(cap) && <small className={over ? 'neg' : ''}>单笔上限 {cap} USD</small>}
         <Execution state={options} unit={quote} />
         {protect.form && <ProtectionForm {...protect.form} />}
         <button
@@ -230,7 +241,9 @@ export function Ticket({
               ? budget
                 ? '请输入有效的买入金额'
                 : '请检查最小数量和数量步长'
-              : protect.error || notice}
+              : over
+                ? '委托金额超过单笔上限'
+                : protect.error || notice}
         </div>
         <small>
           点盘口填价 · 价格步长 {m.tickSz} {quote}

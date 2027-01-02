@@ -14,6 +14,7 @@ import {
   availableMarkets,
   depthChannel,
   message,
+  openingPhase,
   product,
   request,
   useSnapshot,
@@ -90,11 +91,29 @@ export function Terminal({
   const settings = config.data?.[0];
   const updating = changing || (!!settings && settings === beforeWrite);
   const state = useSwap(swap ? id : '', market.epoch, account.epoch, settings?.posMode);
-  const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch('tickers'));
-  const limits = useSnapshot<Band>('public/price-limit' + query, market.epoch('price-limit'));
+  const [boundary, checkTime] = useState(0);
+  const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch('tickers') + boundary);
+  const { stage, wait } = openingPhase(m, ticker.data?.[0]?.ts);
+  const collecting = stage === 'collect' || stage === 'checking';
+  // Schedule from the exchange timestamp. Refresh even if the book is idle.
+  useEffect(() => {
+    if (!wait) return;
+    const handle = window.setTimeout(
+      () => {
+        checkTime((n) => n + 1);
+        reloadListing?.();
+      },
+      Math.min(wait + 50, 2_147_483_647),
+    );
+    return () => window.clearTimeout(handle);
+  }, [wait, boundary, reloadListing]);
+  const limits = useSnapshot<Band>(
+    'public/price-limit' + query,
+    market.epoch('price-limit') + boundary,
+  );
   const products = useSnapshot<Row>(
     'account/instruments?instType=' + (swap ? 'SWAP' : 'SPOT'),
-    account.epoch() + instrumentUpdates,
+    account.epoch() + instrumentUpdates + boundary,
   );
   const rules = {
     band: limits.data?.[0],
@@ -116,8 +135,9 @@ export function Terminal({
     [qty, setQty] = useState(''),
     [kind, setKind] = useState(postOnly ? 'post_only' : 'limit');
   // Never bring back a previously selected market order when the book reopens.
-  if (postOnly && kind !== 'post_only') {
-    setKind('post_only');
+  const only = postOnly ? 'post_only' : collecting ? 'limit' : '';
+  if (only && kind !== only) {
+    setKind(only);
     setQty('');
   }
   const book = books.data?.[0] || { asks: [], bids: [] };
@@ -193,6 +213,25 @@ export function Terminal({
           }}
         />
         <div className="order-panel">
+          {stage === 'checking' && (
+            <div className="depth-status" role="status">
+              正在核对开盘时间…
+            </div>
+          )}
+          {stage === 'collect' && (
+            <div className="depth-status" role="status">
+              <b>
+                预挂单 · {new Date(+m.contTdSwTime).toLocaleString('zh-CN', { hour12: false })} 开盘
+              </b>
+              当前可挂限价单、改价和撤单。开盘前不成交，买一可能高于卖一。
+            </div>
+          )}
+          {stage === 'guard' && (
+            <div className="depth-status" role="status">
+              <b>已开盘 · 连续交易</b>
+              前 5 分钟单笔最多 10,000 USD，品种上限更低时按较低值执行。
+            </div>
+          )}
           {postOnly && (
             <div className="depth-status" role="status">
               <b>仅限挂单</b> 可改撤只挂单、撤销其他委托或追加保证金。
@@ -214,12 +253,18 @@ export function Terminal({
           ) : (
             <>
               {checking && <small role="status">{products.error || '正在核对交易对权限…'}</small>}
-              <fieldset disabled={updating || !settings?.acctLv || checking}>
+              <fieldset
+                disabled={updating || !settings?.acctLv || checking || stage === 'checking'}
+              >
                 <nav className="order-tabs" aria-label="委托方式">
                   <button className={!advanced ? 'pick' : ''} onClick={() => toggle(false)}>
                     普通委托
                   </button>
-                  <button className={advanced ? 'pick' : ''} onClick={() => toggle(true)}>
+                  <button
+                    disabled={collecting}
+                    className={advanced ? 'pick' : ''}
+                    onClick={() => toggle(true)}
+                  >
                     策略委托
                   </button>
                 </nav>
@@ -252,6 +297,7 @@ export function Terminal({
                   />
                 ) : (
                   <Ticket
+                    collecting={collecting}
                     {...rules}
                     quoteFee={settings?.feeType === '1'}
                     {...{

@@ -62,6 +62,8 @@ export class ApiError extends Error {
 
 export function message(error: unknown) {
   if (error instanceof ApiError) {
+    if (error.code === '51196') return '预挂单期间只接受限价委托。';
+    if (error.code === '51185') return '委托金额超过该品种的单笔上限，请核对数量和价格。';
     if (error.code === '54012') return '该合约深度不足，目前只能挂单、撤单或追加保证金。';
     if (error.code === '54044') return '该交易对已关闭价格改善，请刷新盘口。';
     if (error.code === '54046') return '该账户暂时无法使用价格改善流动性。';
@@ -363,6 +365,17 @@ export function subscribe(
     socket?.close();
   };
 }
+export function openingPhase(m: Row, ts?: string) {
+  const end = Number(m.contTdSwTime);
+  if (m.openType !== 'pre_quote' || !Number.isSafeInteger(end) || end <= 0)
+    return { stage: 'live', wait: 0 };
+  const now = Number(ts);
+  if (!Number.isSafeInteger(now) || now <= 0) return { stage: 'checking', wait: 0 };
+  if (now < end) return { stage: 'collect', wait: end - now };
+  const remaining = end + 300000 - now;
+  return remaining > 0 ? { stage: 'guard', wait: remaining } : { stage: 'live', wait: 0 };
+}
+
 export function availableMarkets(data: Row[] | undefined, swap: boolean) {
   return (data || [])
     .filter((m) => !m.state || m.state === 'live' || (swap && m.state === 'post_only'))
@@ -483,5 +496,5 @@ export function channels(
       { channel: 'open-interest', instId: id },
       { channel: 'index-tickers', instId: id.replace(/-SWAP$/, '') },
     );
-  return swap ? [...args, { channel: 'instruments', instType }] : args;
+  return [...args, { channel: 'instruments', instType }];
 }
