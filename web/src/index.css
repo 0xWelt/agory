@@ -479,6 +479,33 @@ td input {
 .archive-filters {
   margin: 12px 0 9px;
 }
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 12px;
+  max-width: 980px;
+}
+.demo-grid label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 7px;
+  min-width: 0;
+}
+.demo-grid small {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.demo-grid input {
+  grid-column: span 2;
+  width: 100%;
+  min-width: 0;
+  text-align: right;
+  background: #262a32;
+  padding: 8px 10px;
+  border: 1px solid #333942;
+  border-radius: 6px;
+  font-size: 14px;
+}
 .archive-options {
   gap: 2px;
 }

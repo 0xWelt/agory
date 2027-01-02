@@ -273,6 +273,8 @@ export function Terminal({
         />
       )}
       <Activity
+        user={user}
+        confirmed={settings?.uid === user && !!settings?.perm?.split(',').includes('trade')}
         products={products.data}
         instrument={m}
         epoch={account.epoch}

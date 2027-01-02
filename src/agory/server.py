@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
@@ -319,6 +319,17 @@ def create_app(path: str | Path = ':memory:', *, demo_adjustments: bool = False)
         )
     assets = Path(__file__).with_name('static')
     if (assets / 'index.html').is_file():
+        if demo_adjustments:
+            home = (
+                (assets / 'index.html')
+                .read_text(encoding='utf-8')
+                .replace('<body>', '<body data-demo-adjustments>', 1)
+            )
+
+            @service.get('/', include_in_schema=False)
+            @service.get('/index.html', include_in_schema=False)
+            def demo_page() -> HTMLResponse:
+                return HTMLResponse(home, headers={'Cache-Control': 'no-store'})
 
         @service.get('/admin', include_in_schema=False)
         @service.get('/keys', include_in_schema=False)

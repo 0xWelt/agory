@@ -96,6 +96,8 @@ export async function request<T>(
   const secure = /^\/api\/v5\/(account|trade|asset|users)\//.test(path);
   const raw = JSON.stringify(body);
   const headers = new Headers(body ? { 'Content-Type': 'application/json' } : undefined);
+  if (method === 'POST' && path === '/api/v5/account/demo-adjust-balance')
+    headers.set('x-simulated-trading', '1');
   if (secure) {
     const auth = await authHeaders(method, path, raw ?? '');
     for (const [name, value] of Object.entries(auth)) headers.set(name, value);
