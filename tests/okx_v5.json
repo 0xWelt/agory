@@ -373,6 +373,25 @@
       "reference": "trading-account-rest-api-get-maximum-withdrawals",
       "params": "ccy",
       "data": "ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx"
+    },
+    "GET /api/v5/public/underlying": {
+      "id": "R59",
+      "reference": "public-data-rest-api-get-underlying",
+      "params": "!instType",
+      "data": "uly:array"
+    },
+    "GET /api/v5/public/convert-contract-coin": {
+      "id": "R60",
+      "reference": "public-data-rest-api-unit-convert",
+      "params": "type !instId !sz px unit opType",
+      "data": "type instId px sz unit"
+    },
+    "GET /api/v5/market/index-components": {
+      "id": "R61",
+      "reference": "public-data-rest-api-get-index-components",
+      "params": "!index",
+      "data": "index last ts components:array",
+      "components": "exch symbol symPx wgt cnvPx"
     }
   },
   "ws": {

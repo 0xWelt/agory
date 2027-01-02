@@ -33,7 +33,7 @@ def test_reference_inventory() -> None:
         s.split()[0] for s in WS
     }
     expected = {case['id'] for case in [*REST.values(), *WS.values()]}
-    assert set(EXAMPLE_FIELDS) | CANDLES | {'R33', 'W17'} == expected
+    assert set(EXAMPLE_FIELDS) | CANDLES | {'R33', 'R59', 'W17'} == expected
     for group, prefix in ((REST, 'R'), (WS, 'W')):
         assert {entry['id'] for entry in group.values()} == {
             f'{prefix}{i:02}' for i in range(1, len(group) + 1)
@@ -152,12 +152,16 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
     result = api['responses']['200']['content']['application/json']['schema']
     envelope = result['properties']
     assert envelope.keys() == _envelope(path.removeprefix('/api/v5/'), post=method == 'POST')
-    assert envelope['data']['type'] == 'array'
+    assert envelope['data']['type'] == ('object' if key == 'R61' else 'array')
     assert all(schema['type'] == 'string' for name, schema in envelope.items() if name != 'data')
-    row = envelope['data']['items']
+    row = envelope['data'] if key == 'R61' else envelope['data']['items']
     if '$ref' in row:
         row = spec['components']['schemas'][row['$ref'].split('/')[-1]]
-    if key in CANDLES:
+    if key == 'R59':
+        # The documented underlying example returns data: [[...]], without an object wrapper.
+        assert fields(case['data']) == {'uly': 'array'}
+        assert row == {'type': 'array', 'items': {'type': 'string'}}
+    elif key in CANDLES:
         assert row['type'] == 'array'
         assert row['items']['type'] == 'string'
         assert row['minItems'] == row['maxItems'] == len(fields(case['data']))
@@ -208,6 +212,9 @@ class Wire:
             assert isinstance(reply['outTime'], str)
             assert 10**15 <= int(reply['inTime']) <= int(reply['outTime']) < 10**16
         data = reply['data']
+        if key == 'R61':
+            assert isinstance(data, dict)
+            data = [data]
         assert isinstance(data, list)
         if key == 'R33':
             assert data == []
@@ -215,12 +222,16 @@ class Wire:
             assert data, name
         descriptor = self.schema['paths'][path][method.lower()]['responses']['200']['content'][
             'application/json'
-        ]['schema']['properties']['data']['items']
+        ]['schema']['properties']['data']
+        if key != 'R61':
+            descriptor = descriptor['items']
         if '$ref' in descriptor:
             descriptor = self.schema['components']['schemas'][descriptor['$ref'].split('/')[-1]]
         extra = set()
         for row in data:
-            if key in CANDLES:
+            if key == 'R59':
+                assert row == [SPOT]
+            elif key in CANDLES:
                 assert len(row) == len(fields(case['data']))
                 assert all(isinstance(v, str) for v in row)
                 assert len(row[0]) == 13
@@ -313,7 +324,14 @@ def test_signed_rest_examples() -> None:
                 assert not ex.positions('maker')
         _strategies(wire)
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
-        values = {'instId': SWAP, 'instType': 'SWAP', 'mgnMode': 'isolated', 'tdMode': 'isolated'}
+        values = {
+            'index': SPOT,
+            'sz': '1',
+            'instId': SWAP,
+            'instType': 'SWAP',
+            'mgnMode': 'isolated',
+            'tdMode': 'isolated',
+        }
         for operation, case in REST.items():
             if not operation.startswith('GET '):
                 continue
@@ -321,7 +339,7 @@ def test_signed_rest_examples() -> None:
             if endpoint == 'public/funding-rate-history' or case['id'] in wire.seen:
                 continue
             query = {k: values[k] for k in required(case['params'])}
-            if 'index-' in endpoint:
+            if 'index-' in endpoint and endpoint != 'market/index-components':
                 query['instId'] = SPOT
             if endpoint == 'trade/order':
                 query.update(instId=SPOT, ordId=live)

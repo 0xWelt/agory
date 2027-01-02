@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agory import Exchange, ExchangeError, __version__, private, ws
 from agory.contract import describe
+from agory.contract_data import COMPONENTS
 from agory.identity import Identity
 from agory.limits import Limits
 from agory.market import PUBLIC_PATHS, public_data
@@ -103,7 +104,7 @@ def public(request: Request) -> JSONResponse:
             ex, 'GET ' + request.url.path, ip, request.query_params
         )
         data = public_data(ex, request.url.path, request.query_params)
-    return response(data)
+    return response(data[0] if request.url.path == COMPONENTS else data)
 
 
 class AgoryAPI(FastAPI):
