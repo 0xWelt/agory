@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS armed(
   id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, rising INTEGER NOT NULL, threshold TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS by_threshold ON armed(symbol,rising,threshold);
+CREATE TABLE IF NOT EXISTS timed (id INTEGER PRIMARY KEY,due INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS timed_deadlines ON timed(due);
 """
 
 
@@ -34,6 +36,19 @@ class Chase:
     maximum_unit: str
     maximum: int
     initial: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Slices:
+    variable: int
+    spread: int
+    average: int
+    limit: int
+    interval: int
+    due: int
+    filled: int = 0
+    value: int = 0
+    count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +95,11 @@ class Trigger:
     moved: bool = False
     chase: Chase | None = None
     spawned: str = ''
+    slices: Slices | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.state in ('live', 'pause')
 
 
 def level(price: int) -> str:
@@ -97,6 +117,12 @@ def stream(symbol: str, feed: str) -> str:
 
 def update(db: sqlite3.Connection, order: Trigger) -> None:
     key = int(order.id)
+    if order.slices is not None:
+        if order.active:
+            db.execute('INSERT OR REPLACE INTO timed VALUES(?,?)', (key, order.slices.due))
+        else:
+            db.execute('DELETE FROM timed WHERE id=?', (key,))
+        return
     # Positive IDs address the ordinary trigger or take-profit level. A negative
     # key is a second, private index entry for the stop-loss of the same order.
     # The journal and all client-facing IDs always use the original positive ID.
@@ -126,6 +152,7 @@ def update(db: sqlite3.Connection, order: Trigger) -> None:
 
 def rebuild(db: sqlite3.Connection) -> None:
     db.execute('DELETE FROM armed')
+    db.execute('DELETE FROM timed')
     decode = decoder(Trigger).decode
     for row in db.execute("""SELECT e.payload FROM latest l JOIN events e USING(seq)
             WHERE l.kind='Trigger' AND l.active=1"""):

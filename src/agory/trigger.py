@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 def save(ex: Exchange, item: Trigger) -> None:
-    ex.store.put(item.id, item, owner=item.owner, symbol=item.symbol, active=item.state == 'live')
+    ex.store.put(item.id, item, owner=item.owner, symbol=item.symbol, active=item.active)
 
 
 def lookup(ex: Exchange, owner: str, oid: str, client: str) -> Trigger | None:

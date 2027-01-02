@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from agory import account_mode, algo, attached, caa, chase, contract_data, stops, trailing
+from agory import account_mode, algo, attached, caa, chase, contract_data, trailing, twap
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -247,7 +247,7 @@ def _strategy(item: Schema, path: str) -> None:
             nested['minProperties'] = 1
         item['properties']['advChaseParams'] = {**_array(nested), 'minItems': 1, 'maxItems': 1}
     if path == algo.PLACE:
-        item['properties']['ordType']['enum'] = ['trigger', *stops.KINDS, trailing.KIND, chase.KIND]
+        item['properties']['ordType']['enum'] = list(algo.KINDS)
         for k in ('chaseType', 'maxChaseType'):
             item['properties'][k]['enum'] = list(chase.UNITS)
         item['dependentRequired'] = {
@@ -257,6 +257,14 @@ def _strategy(item: Schema, path: str) -> None:
         item['properties']['closeFraction']['enum'] = ['1']
         item['allOf'] = [
             {'oneOf': [{'required': ['sz']}, {'required': ['closeFraction']}]},
+            {
+                'if': {'properties': {'ordType': {'const': twap.KIND}}},
+                'then': {
+                    'required': ['sz', 'szLimit', 'pxLimit', 'timeInterval'],
+                    'oneOf': [{'required': ['pxVar']}, {'required': ['pxSpread']}],
+                },
+                'else': {'not': {'anyOf': [{'required': [f]} for f in twap.FIELDS.split()]}},
+            },
             {
                 'if': {'properties': {'ordType': {'const': 'chase'}}},
                 'then': {
@@ -386,7 +394,7 @@ def _components() -> dict[str, Schema]:
         'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
         'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
         'StrategyOrder': _object(
-            'chaseType chaseVal maxChaseType maxChaseVal amendPxOnTriggerType callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
+            'pxVar pxSpread szLimit pxLimit timeInterval chaseType chaseVal maxChaseType maxChaseVal amendPxOnTriggerType callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
             ordIdList=_array({'type': 'string'}),
             subAlgoIdList=_array({'type': 'string'}),
             advChaseParams=_array(_object(chase.FIELDS)),
@@ -525,7 +533,7 @@ def describe(doc: Schema) -> None:
 def _strategy_query(operation: Schema, path: str) -> None:
     for param in operation['parameters']:
         if param['name'] == 'ordType':
-            param['schema']['enum'] = ['trigger', *stops.KINDS, trailing.KIND, chase.KIND]
+            param['schema']['enum'] = list(algo.KINDS)
     if path == algo.PLACE:
         operation['description'] += ' Supply algoId or algoClOrdId.'
     elif path == algo.HISTORY:
