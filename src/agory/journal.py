@@ -274,6 +274,7 @@ class Journal:
         apply: Callable[[], str],
         *,
         on_failure: Callable[[], None] | None = None,
+        legacy_request: object | None = None,
     ) -> Receipt:
         """Persist the outcome of a retryable command alongside all its effects."""
         if token is not None and (not isinstance(token, str) or not 1 <= len(token) <= 128):
@@ -287,7 +288,11 @@ class Journal:
                     'SELECT * FROM receipts WHERE actor=? AND token=?', (actor, token)
                 ).fetchone()
                 if row:
-                    if row['request'] != identity:
+                    if row['request'] != identity and (
+                        legacy_request is None
+                        or row['request']
+                        != json.dumps(legacy_request, sort_keys=True, separators=(',', ':'))
+                    ):
                         raise ExchangeError('51011', 'Command identifier already used')
                     if row['error']:
                         raise ExchangeError(row['error'], row['message'])

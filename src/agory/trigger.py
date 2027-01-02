@@ -117,7 +117,8 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
     buy = parent.side == 'buy'
     ccy = market.quote if buy else market.base
     quantity = parent.size
-    quote_fee = buy and not market.swap and ex.account(parent.owner).fee_type == '1'
+    account = ex.account(parent.owner)
+    quote_fee = buy and not market.swap and account.fee_type == '1'
     if parent.price and not market.swap and not parent.stops:
         available = (
             free_collateral(ex, parent.owner)
@@ -141,6 +142,7 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         seq,
         now,
         now,
+        stp=account.stp_mode,
         kind=parent.advanced or ('limit' if parent.price else 'market'),
         budget=quantity
         if buy and not parent.price and not market.swap and parent.target != 'base_ccy'
@@ -170,7 +172,6 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
     db = ex.store.db
     db.execute('SAVEPOINT trigger_child')
     try:
-        ex.account(parent.owner)
         if market.swap:
             swap.fund(ex, ex.swap_status(market.symbol), now)
         # A TP/SL child replaces its counted parent. Other triggers need a new slot.

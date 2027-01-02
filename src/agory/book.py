@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 
 MAX_MATCHES = 1000
+STP_MODES = ('cancel_maker', 'cancel_taker', 'cancel_both')
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +104,10 @@ def validate_kind(taker: Order) -> None:
         'market',
     ):
         raise ExchangeError('51000', 'Invalid side or order type')
-    if taker.stp not in ('cancel_maker', 'cancel_taker', 'cancel_both') or (
-        taker.kind == 'fok' and taker.stp == 'cancel_both'
-    ):
+    if taker.stp not in STP_MODES:
         raise ExchangeError('51000', 'Invalid self-trade prevention mode')
+    if taker.kind == 'fok' and taker.stp == 'cancel_both':
+        raise ExchangeError('50016', 'Parameter stpMode does not match parameter ordType')
 
 
 def crosses(taker: Order, maker: Order) -> bool:
