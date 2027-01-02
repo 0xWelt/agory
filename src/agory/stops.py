@@ -3,7 +3,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from agory import pending
+from agory import pending, take_profit
 from agory.conditions import Stop, Trigger
 from agory.models import ExchangeError, fixed, fmt
 from agory.swap import Position, key
@@ -139,6 +139,17 @@ def _close_size(
 def place(ex: Exchange, owner: str, market: Instrument, p: Row, *, completing: str = '') -> Trigger:
     if p.keys() & {'triggerPx', 'triggerPxType', 'advanceOrdType', 'orderPx'}:
         raise ExchangeError('51000', 'Invalid stop parameters')
+    if p.get('tpOrdKind') == 'limit':
+        take_profit.price(market, p.get('tpOrdPx', ''))
+        if p.get('ordType') != 'oco' or not p.get('slTriggerPx') or not p.get('slOrdPx'):
+            raise ExchangeError('51095', 'An independent TP limit requires a linked SL')
+        if not p.get('cxlOnClosePos'):
+            raise ExchangeError('51096', 'A TP limit requires cxlOnClosePos')
+        if 'closeFraction' in p:
+            raise ExchangeError('51330', 'Full close requires market execution')
+        # The limit is submitted to the book. Only the SL waits for a trigger.
+        p = {k: v for k, v in p.items() if not k.startswith('tp')}
+        p['ordType'] = 'conditional'
     pos, lever = mode_for(ex, owner, market, p)
     parts = legs(ex, market, p)
     current = ex.store.records(Trigger, owner=owner, symbol=market.symbol, active=True)
@@ -213,6 +224,10 @@ def _change(ex: Exchange, market: Instrument, old: Trigger, p: Row, name: str) -
 def amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
     if p.keys() & {'newTriggerPx', 'newOrdPx', 'newTriggerPxType'}:
         raise ExchangeError('51000', 'Invalid stop amendment')
+    if old.linked_take and 'newSz' in p:
+        raise ExchangeError('51090', 'Change the linked TP order size instead')
+    if old.linked_take and any(key.startswith('newTp') for key in p):
+        raise ExchangeError('51098', 'This stop loss already has a linked TP limit')
     if old.full_close and 'newSz' in p:
         raise ExchangeError('51524', 'Cannot change size for a full position stop')
     if old.full_close and {'newTpOrdPx', 'newSlOrdPx'} & p.keys():

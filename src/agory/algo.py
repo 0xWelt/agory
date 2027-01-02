@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import attached, chase, iceberg, stops, trailing, twap
+from agory import attached, chase, iceberg, stops, take_profit, trailing, twap
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
@@ -274,7 +274,9 @@ def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
                     previous, state='canceled', updated=ex.store.clock(), request='', amendment=''
                 )
             )
-        if path == CANCEL and order.ice:
+        if path == PLACE and order.stops and p.get('tpOrdKind') == 'limit':
+            take_profit.open_pair(ex, order, p['tpOrdPx'])
+        elif path == CANCEL and order.ice:
             iceberg.stop(ex, order)
         elif order.kind == chase.KIND:
             if path == CANCEL:
@@ -353,6 +355,8 @@ def row(order: Trigger, *, event: bool = False, listing: bool = False) -> Row:
         'uTime': str(order.updated),
         'attachAlgoOrds': [dict(order.cover.fields)] if order.cover else [],
     }
+    if order.linked_take:
+        value['linkedOrd'] = {'ordId': order.linked_take}
     if order.kind == chase.KIND:
         value.update(chase.fields(order))
     elif order.chase:

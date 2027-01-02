@@ -4,7 +4,19 @@ import re
 from dataclasses import replace
 from typing import TypedDict, Unpack
 
-from agory import attached, bands, chase, iceberg, market_orders, pending, rpi, spot, swap, trigger
+from agory import (
+    attached,
+    bands,
+    chase,
+    iceberg,
+    market_orders,
+    pending,
+    rpi,
+    spot,
+    swap,
+    take_profit,
+    trigger,
+)
 from agory.book import STP_MODES, Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, RpiRules, Trade, fixed, multiply
@@ -129,6 +141,8 @@ class Exchange(swap.SwapLedger):
         return self.store.records(Fill, owner=owner, symbol=symbol, limit=limit, before=before)
 
     def _save(self, order: Order) -> None:
+        if order.linked_stop:
+            take_profit.on_take(self, order)
         if order.source == chase.SOURCE:
             # Preserve the adjacent Order/Fill events used by the private stream.
             chase.on_child(self, order)

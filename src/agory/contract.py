@@ -398,7 +398,27 @@ def _strategy(item: Schema, path: str) -> None:
             },
             {
                 'if': {'properties': {'ordType': {'const': 'oco'}}},
-                'then': {'required': ['tpTriggerPx', 'tpOrdPx', 'slTriggerPx', 'slOrdPx']},
+                'then': {
+                    'required': ['tpOrdPx', 'slTriggerPx', 'slOrdPx'],
+                    'if': {
+                        'required': ['tpOrdKind'],
+                        'properties': {'tpOrdKind': {'const': 'limit'}},
+                    },
+                    'else': {'required': ['tpTriggerPx']},
+                },
+            },
+            {
+                'if': {'required': ['tpOrdKind'], 'properties': {'tpOrdKind': {'const': 'limit'}}},
+                'then': {
+                    'required': ['cxlOnClosePos', 'reduceOnly', 'sz'],
+                    'properties': {
+                        'ordType': {'const': 'oco'},
+                        'instId': {'pattern': '-SWAP$'},
+                        'cxlOnClosePos': {'const': True},
+                        'reduceOnly': {'const': True},
+                        'tpOrdPx': {'not': {'const': '-1'}},
+                    },
+                },
             },
             {
                 'if': {'properties': {'ordType': {'const': 'conditional'}}},
@@ -433,7 +453,7 @@ def _strategy(item: Schema, path: str) -> None:
         ]
         for key in ('triggerPxType', 'tpTriggerPxType', 'slTriggerPxType'):
             item['properties'][key]['enum'] = ['last', 'mark', 'index']
-        item['properties']['tpOrdKind']['enum'] = ['condition']
+        item['properties']['tpOrdKind']['enum'] = ['condition', 'limit']
         item['properties']['advanceOrdType']['enum'] = ['', 'ioc', 'fok', chase.KIND]
     elif path in (algo.CANCEL, algo.AMEND):
         item.update(_choices('algoId', 'algoClOrdId'))
@@ -469,6 +489,7 @@ def _components() -> dict[str, Schema]:
     execution = 'tradeId fillPx fillSz fillTime'
     strategy = _object(
         'pxVar pxSpread szLimit pxLimit timeInterval chaseType chaseVal maxChaseType maxChaseVal amendPxOnTriggerType callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
+        linkedOrd=_object('ordId'),
         ordIdList=_array({'type': 'string'}),
         subAlgoIdList=_array({'type': 'string'}),
         advChaseParams=_array(_object(chase.FIELDS)),
@@ -504,8 +525,9 @@ def _components() -> dict[str, Schema]:
             },
         },
         'Order': _object(
-            'instId instType ordId algoId algoClOrdId source clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy tradeQuoteCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
+            'instId instType ordId algoId algoClOrdId source clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy tradeQuoteCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly isTpLimit cancelSource cancelSourceReason '
             + execution,
+            linkedAlgoOrd=_object('algoId'),
             attachAlgoOrds=_array(_object('attachAlgoId failCode failReason ' + attached.FIELDS)),
         ),
         'Fill': _object(

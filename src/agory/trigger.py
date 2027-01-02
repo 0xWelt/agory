@@ -4,7 +4,18 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import attached, bands, chase, market_orders, pending, split, spot, swap, trailing
+from agory import (
+    attached,
+    bands,
+    chase,
+    market_orders,
+    pending,
+    split,
+    spot,
+    swap,
+    take_profit,
+    trailing,
+)
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -20,6 +31,8 @@ if TYPE_CHECKING:
 
 
 def save(ex: Exchange, item: Trigger) -> None:
+    if item.linked_take and item.state == 'canceled':
+        take_profit.withdraw(ex, item, 'sl_canceled')
     if item.cover and item.state == 'canceled':
         attached.release(ex, item)
     ex.store.put(item.id, item, owner=item.owner, symbol=item.symbol, active=item.active)
@@ -176,6 +189,9 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
     # child prepare() takes it over in this same transaction.
     if parent.cover:
         attached.release(ex, parent)
+    if parent.linked_take:
+        # Release the resting quote before reserving the SL quantity.
+        take_profit.withdraw(ex, parent, 'sl_triggered')
     db.execute('SAVEPOINT trigger_child')
     try:
         if market.swap:

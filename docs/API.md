@@ -212,6 +212,18 @@ Use `ordType=conditional` with `tpTriggerPx` and `tpOrdPx` for a take-profit ord
 
 Each leg takes a limit price or `-1` for a market execution. A spot market buy with `conditional` can select `tgtCcy`. Perpetual legs can select `last`, `mark` or `index` independently using `tpTriggerPxType` and `slTriggerPxType`. These strategies support net perpetual positions and long/short positions. Use `reduceOnly` for a net close. Use the corresponding `newTp…` or `newSl…` fields to modify a leg. Zeroing a price removes that leg. Keep at least one leg active. The strategy reports `actualSide` and the ordinary child reports `source` of `7`. Up to 100 TP/SL strategies may be pending per account and instrument.
 
+### Resting perpetual take profit
+
+A [limit take profit](https://www.okx.com/docs-v5/log_en/#2024-02-28) can rest in the order book immediately. For an existing long position, submit the following pair to `POST /api/v5/trade/order-algo` when the reference price is 100.
+
+```json
+{"instId":"BTC-USDT-SWAP","tdMode":"isolated","side":"sell","ordType":"oco","sz":"1","tpOrdKind":"limit","tpOrdPx":"105","slTriggerPx":"96","slOrdPx":"95","reduceOnly":true,"cxlOnClosePos":true}
+```
+
+The returned strategy ID identifies the stop. Read `linkedOrd.ordId` from the strategy or `linkedAlgoOrd.algoId` from the ordinary REST order. The TP order carries `isTpLimit="true"` on REST and WebSocket. The order channel omits the reverse link because its published nested ID type conflicts with the example. The simulator lists the remaining SL as a conditional order, mirrors the unfilled TP quantity and cancels the SL when the TP completes or is canceled. Exact partial-fill and reverse-cancellation behavior on OKX remains unverified. Amend the size via the ordinary TP order. An SL trigger cancels the resting TP with source 36, and an SL cancellation uses source 37.
+
+### Full-position stops
+
 Use `closeFraction="1"` instead of `sz` for one market-executed full-position stop per perpetual leg. Net mode requires `reduceOnly=true`. [The parameter update](https://www.okx.com/docs-v5/log_en/#2023-06-20) also allows a long or short position side. At activation the child is sized to the available position, taking into account existing closing orders. Read `closeOrderAlgo` on the position for the current strategy ID and its trigger prices. A fixed-size TP/SL with both `cxlOnClosePos=true` and `reduceOnly=true` is canceled if its position is closed independently.
 
 ## Attached protection

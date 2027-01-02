@@ -342,6 +342,7 @@
     },
     "GET /api/v5/trade/order-algo": {
       "id": "R53",
+      "linkedOrd": "ordId",
       "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-get-algo-order-details",
       "params": "algoId algoClOrdId",
@@ -350,6 +351,7 @@
     },
     "GET /api/v5/trade/orders-algo-pending": {
       "id": "R54",
+      "linkedOrd": "ordId",
       "triggerParams": "triggerAction triggerStrategy triggerPx triggerCond timeframe thold timePeriod",
       "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-get-algo-order-list",
@@ -359,6 +361,7 @@
     },
     "GET /api/v5/trade/orders-algo-history": {
       "id": "R55",
+      "linkedOrd": "ordId",
       "triggerParams": "triggerAction triggerStrategy triggerPx triggerCond timeframe thold timePeriod",
       "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-get-algo-order-history",
@@ -627,6 +630,7 @@
     },
     "/ws/v5/business channel orders-algo": {
       "id": "W27",
+      "linkedOrd": "ordId",
       "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-ws-algo-orders-channel",
       "params": "!channel !instType instFamily instId",
