@@ -10,6 +10,7 @@ from agory import (
     asset_bills,
     attached,
     caa,
+    demo,
     funding,
     move_api,
     spot,
@@ -78,7 +79,7 @@ ORDER_POST = SINGLE_ORDERS + tuple(
     TRADE + n for n in ('batch-orders', 'cancel-batch-orders', 'amend-batch-orders')
 )
 PRIVATE_POST = (
-    (STATEMENTS,)
+    (STATEMENTS, demo.PATH)
     + ORDER_POST
     + swap_account.WRITE
     + algo.WRITE
@@ -338,7 +339,7 @@ def trade_request(
     """Execute each batch item independently, preserving input order and per-item errors."""
     if (
         path not in PRIVATE_POST
-        or path == STATEMENTS
+        or path in (STATEMENTS, demo.PATH)
         or path in subaccounts.WRITE
         or path in subkeys.WRITE
     ):

@@ -11,6 +11,7 @@ from agory import (
     caa,
     chase,
     contract_data,
+    demo,
     fund,
     funding,
     iceberg,
@@ -113,6 +114,7 @@ _ENUMS = {
     'tgtCcy': ['base_ccy', 'quote_ccy'],
 }
 _SETTINGS = {
+    demo.PATH: ('type adjustments', 'type adjustments'),
     STATEMENTS: ('year quarter type', 'year quarter'),
     **algo.BODIES,
     **subkeys.BODIES,
@@ -136,6 +138,10 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'demo-adjust-balance': {
+        'type': 'increase',
+        'adjustments': [{'ccy': 'BTC', 'amt': '0.5'}, {'ccy': 'USDT', 'amt': '3000'}],
+    },
     'bills-history-archive': {'year': '2023', 'quarter': 'Q1'},
     'move-positions': {
         'fromAcct': '0',
@@ -341,6 +347,15 @@ def _instructions(path: str) -> Schema:
 
 def _account_fields(item: Schema, path: str) -> None:
     props = item['properties']
+    if path == demo.PATH:
+        props['type']['enum'] = ['increase', 'reduce']
+        pair = _object('ccy amt')
+        pair['properties']['ccy']['enum'] = list(demo.CAPS)
+        pair['properties']['amt']['description'] = (
+            'Non-negative amount with up to eight decimal places.'
+        )
+        pair.update(required=['ccy', 'amt'], additionalProperties=False)
+        props['adjustments'] = {**_array(pair), 'minItems': 1, 'maxItems': len(demo.CAPS)}
     if path == STATEMENTS:
         props['quarter']['enum'] = list(statements.QUARTERS)
         props['type'] = {
@@ -682,6 +697,7 @@ def _components() -> dict[str, Schema]:
             frozenFunc=_array({'type': 'string'}),
             **{k: {'type': 'boolean'} for k in ('enable', 'gAuth', 'canTransOut', 'ifDma')},
         ),
+        'DemoAdjustment': _object('remainCnt totalCnt', details=_array(_object('ccy amt bal'))),
         'MarketArchive': _object(
             'ts totalSizeMB dateAggrType',
             details=_array(
@@ -747,6 +763,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'tickers': 'Ticker',
         'books': 'Book',
         'insurance-fund': 'SecurityFund',
+        'demo-adjust-balance': 'DemoAdjustment',
         'market-data-history': 'MarketArchive',
         'books-full': 'FullBook',
         'books-rpi': 'Book',
@@ -1007,6 +1024,18 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
     if write:
         if path in EXPIRING:
             operation['parameters'] = [_parameter('expTime', 'header')]
+        if path == demo.PATH:
+            operation['description'] += (
+                ' Requires the local demo adjustment option and a trade key. Three increases per user per UTC day.'
+            )
+            operation['parameters'] = [
+                {
+                    'name': demo.HEADER,
+                    'in': 'header',
+                    'required': True,
+                    'schema': {'type': 'string', 'const': '1'},
+                }
+            ]
         operation['requestBody'] = _instructions(path)
     else:
         _describe_query(operation, path, name)

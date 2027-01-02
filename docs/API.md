@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 103 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 104 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -186,6 +186,7 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | `GET /api/v5/account/instruments` | Local listings with permitted spot quote currencies |
 | `GET /api/v5/account/set-account-switch-precheck` | Check `acctLv` and inspect `sCode`, unmatched orders, strategies or positions, and available equity |
 | `POST /api/v5/account/set-fee-type` | In Spot mode choose fees in the received currency (`0`) or quote currency (`1`). Check `feeType` in `account/config` |
+| `POST /api/v5/account/demo-adjust-balance` | Opt in at startup with `agory serve --demo-adjustments`. All trade keys on that server can then adjust their own balances. Send `x-simulated-trading: 1` with the signed request. Each user can increase balances three times per UTC day. Per-request caps are 1 BTC, 1 ETH, 5,000 USDT and 100 OKB. Reductions use available collateral and do not consume increases. The whole batch commits or rolls back together |
 | `POST /api/v5/account/set-account-level` | Switch between locally enabled Spot (`1`) and Futures (`2`) account modes. Orders and positions must be resolved first |
 | `GET /api/v5/account/balance` | Nonzero balances by default. Explicit `ccy` includes previously held currencies with zero cash balance |
 | `GET /api/v5/account/subtypes` | [Bill types](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-bill-types) and subtypes emitted by the local ledger. Optional comma-separated `type` filters transfers, trades, liquidations, margin transfers and funding fees |

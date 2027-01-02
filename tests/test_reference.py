@@ -151,6 +151,10 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         inputs = body['properties']
         mandatory = set(body.get('required', []))
         expected = {'expTime'} if path.split('/')[-1] in EXPIRING else set()
+        if key == 'R104':
+            expected = {'x-simulated-trading'}
+            assert params[0]['required']
+            assert params[0]['schema']['const'] == '1'
         assert headers == expected
     else:
         assert not headers
@@ -220,6 +224,8 @@ class Wire:
             if name.startswith(('trade/', 'account/', 'asset/', 'users/'))
             else {}
         )
+        if key == 'R104':
+            headers['x-simulated-trading'] = '1'
         res = self.web.request(method, target, content=body, headers=headers)
         reply = res.json()
         assert res.status_code == 200, key
@@ -449,7 +455,7 @@ def _read_examples(wire: Wire, ex: Exchange) -> None:
 
 
 def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
-    app = create_app()
+    app = create_app(demo_adjustments=True)
     with TestClient(app, client=('127.0.0.1', 2345)) as web:
         ex = app.state.exchange
         ex.create_account('maker')
@@ -502,6 +508,14 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
         send('public/funding-rate-history', {'instId': SWAP})
         _move_examples(wire, ex, app.state.identity)
         _top_examples(wire, ex)
+        send(
+            'account/demo-adjust-balance',
+            {
+                'type': 'increase',
+                'adjustments': [{'ccy': 'BTC', 'amt': '0.5'}, {'ccy': 'USDT', 'amt': '3000'}],
+            },
+            post=True,
+        )
         assert wire.seen == {case['id'] for case in REST.values()}
 
 

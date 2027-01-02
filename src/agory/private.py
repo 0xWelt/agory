@@ -7,7 +7,7 @@ from fastapi import Request  # noqa: TC002 - FastAPI resolves request annotation
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from agory import statement_links, statements, subaccounts, subkeys
+from agory import demo, statement_links, statements, subaccounts, subkeys
 from agory.models import ExchangeError
 from agory.speed import Admission
 from agory.trading import (
@@ -124,6 +124,13 @@ def _write(
             raise ExchangeError('51000', 'Use a JSON body for trading instructions')
         if isinstance(payload, ExchangeError):
             raise payload
+        if path == demo.PATH:
+            simulated = request.headers.getlist(demo.HEADER) == ['1']
+            if not request.app.state.demo_adjustments or not simulated:
+                raise ExchangeError('50101', 'APIKey does not match current environment.')
+            # Count a successful increase inside the same transaction as all balance changes.
+            row = demo.adjust(auth.ex, actor.owner, payload)
+            return {'code': '0', 'msg': '', 'data': [row]}, None
         request.app.state.limits.admit(auth.ex, 'POST ' + path, actor.owner, payload)
         if path in subkeys.WRITE:
             item = subkeys.execute(auth, actor, path, payload)

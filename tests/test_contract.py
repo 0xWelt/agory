@@ -83,7 +83,10 @@ def test_openapi_describes_raw_request_handlers():
 
 def _post_example(op: Schema, path: str, order_id: str) -> Any:
     headers = {v['name'] for v in op.get('parameters', [])}
-    assert headers == ({'expTime'} if path.rsplit('/', maxsplit=1)[-1] in EXPIRING else set())
+    expected = {'expTime'} if path.rsplit('/', maxsplit=1)[-1] in EXPIRING else set()
+    if path == ACCOUNT + 'demo-adjust-balance':
+        expected = {'x-simulated-trading'}
+    assert headers == expected
     definition = op['requestBody']['content']['application/json']
     example = deepcopy(definition['example'])
     shape = definition['schema']
@@ -101,7 +104,7 @@ def _post_example(op: Schema, path: str, order_id: str) -> Any:
 
 
 def test_post_examples_in_order_and_batch_forms():
-    app = create_app()
+    app = create_app(demo_adjustments=True)
     with TestClient(app, client=LOCAL) as web:
         spec = app.openapi()['paths']
         assert web.post(SESSION, json=ADMIN).json()['admin']
@@ -118,7 +121,10 @@ def test_post_examples_in_order_and_batch_forms():
             op = spec[path]['post']
             example = _post_example(op, path, order_id)
             body = json.dumps(example).encode()
-            result = web.post(path, content=body, headers=signed(key, 'POST', path, body)).json()
+            headers = signed(key, 'POST', path, body)
+            if path == ACCOUNT + 'demo-adjust-balance':
+                headers['x-simulated-trading'] = '1'
+            result = web.post(path, content=body, headers=headers).json()
             assert result['code'] == '0', result
             return result['data'][0]
 
@@ -162,6 +168,7 @@ def test_post_examples_in_order_and_batch_forms():
         pos = seed_http(ex)
         key = app.state.identity.new_key(ROOT, 'moves', trade=True)
         assert send(move_api.PATH, pos)['state'] == 'filled'
+        assert send(ACCOUNT + 'demo-adjust-balance')['remainCnt'] == '2'
         assert seen == set(PRIVATE_POST)
 
 

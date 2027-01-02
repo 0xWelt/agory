@@ -676,6 +676,14 @@
       "params": "!year !quarter type",
       "data": "fileHref ts state",
       "csv": "instType billId subType ts balChg posBalChg bal posBal sz px ccy pnl fee mgnMode instId ordId execType interest tag fillTime tradeId clOrdId fillIdxPx fillMarkPx fillPxVol fillPxUsd fillMarkVol fillFwdPx"
+    },
+    "POST /api/v5/account/demo-adjust-balance": {
+      "id": "R104",
+      "adjustments": "!ccy !amt",
+      "details": "ccy amt bal",
+      "reference": "trading-account-rest-api-adjust-demo-account-balance",
+      "params": "!type !adjustments:array",
+      "data": "remainCnt totalCnt details:array"
     }
   },
   "ws": {
