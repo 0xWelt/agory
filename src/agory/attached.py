@@ -343,6 +343,10 @@ def finish(ex: Exchange, order: Order) -> Order:
     for i, item in targets:
         completed = item
         _claim(ex, order, item, active=False)
+        # A risk sweep cancels the whole affected set. Do not submit a fresh
+        # exit (possibly immediately marketable) in the middle of that sweep.
+        if order.reason == 'liquidation' and market.swap:
+            continue
         if order.filled and (len(order.attachments) == 1 or order.state == 'filled'):
             db = ex.store.db
             db.execute('SAVEPOINT protective_exit')

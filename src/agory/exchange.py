@@ -174,6 +174,28 @@ class Exchange(swap.SwapLedger):
             exits=exits,
         )
 
+    def _cancel_for_risk(self, p: swap.Position, now: int) -> None:
+        # Ordinary cancellations can retire a paired stop or a chase strategy.
+        # Read the remaining parents only after processing those child events.
+        for order in self.orders(p.owner):
+            if swap.cancel_for_risk(self, p, order):
+                # An isolated opening order released for cross risk still
+                # protects its already filled quantity on the unrelated leg.
+                reason = (
+                    'insufficient_margin'
+                    if p.mode == 'cross' and order.mode == 'isolated'
+                    else 'liquidation'
+                )
+                self._cancel(order, reason)
+        for item in self.store.records(Trigger, owner=p.owner, active=True):
+            if not swap.cancel_for_risk(self, p, item):
+                continue
+            stopped = replace(item, state='canceled', updated=now, request='', amendment='')
+            if stopped.ice:
+                iceberg.stop(self, stopped, 'liquidation')
+            else:
+                trigger.save(self, stopped)
+
     def cancel_order(self, owner: str, order_id: str, *, command_id: str | None = None) -> Receipt:
         def cancel() -> str:
             self.account(owner)

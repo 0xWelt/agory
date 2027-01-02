@@ -966,18 +966,45 @@ def _at_risk(ex: Exchange, identity: Position) -> Position | None:
     return None
 
 
+def cancel_for_risk(ex: Ledger, p: Position, order: Order | Trigger) -> bool:
+    """Select only orders in scope for this pre-liquidation pass."""
+    if p.mode == 'isolated':
+        return (order.mode, order.symbol, order.pos_side) == (p.mode, p.symbol, p.pos_side)
+    if order.mode == 'cross':
+        return True
+    if order.mode == 'cash':
+        if isinstance(order, Trigger):
+            return False
+        market = ex.instrument(order.symbol)
+        return (market.quote if order.buying else market.base) == CCY
+    # Cross risk must not remove an isolated exit. Hedge-mode opening
+    # stop-loss orders are the exception to retaining isolated strategies.
+    if isinstance(order, Trigger):
+        return (
+            order.pos_side in ('long', 'short')
+            and (order.pos_side == 'long') == (order.side == 'buy')
+            and any(leg.name == 'sl' for leg in order.stops)
+        )
+    return _isolated_opening(ex, order)
+
+
+def _isolated_opening(ex: Ledger, order: Order) -> bool:
+    if order.kind not in ('limit', 'post_only', 'rpi') or order.reduce_only:
+        return False
+    if order.algo_id:
+        parent = ex.store.get(Trigger, order.algo_id)
+        if parent and parent.active:
+            return False
+    if order.pos_side != 'net':
+        return order.buying == (order.pos_side == 'long')
+    leg = position(ex, order)
+    return not closing(leg, order) or order.remaining > abs(leg.size)
+
+
 def liquidate(ex: Exchange, p: Position, now: int) -> None:
     if not _at_risk(ex, p):
         return
-    for order in ex.orders(p.owner):
-        if p.mode == 'cross' and order.mode == 'cash':
-            market = ex.instrument(order.symbol)
-            if (market.quote if order.buying else market.base) == CCY:
-                ex._cancel(order, 'liquidation')
-        elif order.mode == p.mode and (
-            p.mode == 'cross' or (order.symbol, order.pos_side) == (p.symbol, p.pos_side)
-        ):
-            ex._cancel(order, 'liquidation')
+    ex._cancel_for_risk(p, now)
     market = ex.instrument(p.symbol)
     previous = None
     while current := _at_risk(ex, p):
