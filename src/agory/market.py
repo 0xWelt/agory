@@ -53,6 +53,7 @@ PUBLIC_PARAMS = {
     'history-trades': '!instId type after before limit',
     'index-tickers': 'instId quoteCcy',
     'mark-price': '!instType instId instFamily',
+    'position-tiers': '!instType !tdMode !instFamily instId ccy tier',
     'open-interest': '!instType instId instFamily',
     'funding-rate': '!instId',
     'funding-rate-history': '!instId after before limit',

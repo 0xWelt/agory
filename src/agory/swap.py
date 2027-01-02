@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from agory import caa
+from agory import caa, tiers
 from agory.book import Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from agory.models import Trade
 
 INTERVAL = 8 * 3600 * 1000
-MAINTENANCE = UNIT // 200
 CCY = 'USDT'
 
 
@@ -431,8 +430,11 @@ class SwapLedger(Ledger):
                     '59101' if mode == 'isolated' else '59107',
                     'Cancel active orders before changing leverage',
                 )
-            for side in sides:
-                p = self.store.get(Position, key(owner, symbol, mode, side))
+            legs = [self.store.get(Position, key(owner, symbol, mode, side)) for side in sides]
+            held = sum(abs(p.size) for p in legs if p)
+            if held > tiers.ceiling(symbol, leverage_units(leverage)):
+                raise ExchangeError('59102', 'Leverage exceeds the maximum at this position size')
+            for p in legs:
                 if p and p.size and leverage != p.leverage:
                     self._reprice_margin(p, leverage, status)
             self.store.put(k, Leverage(leverage), owner=owner, symbol=symbol)
@@ -476,7 +478,8 @@ class SwapLedger(Ledger):
                 marks[p.symbol] = cached
             mark = cached[1]
             upl = unrealized(p, mark) if mark else 0
-            mmr = ceil_div(mark * abs(p.size) * MAINTENANCE, UNIT**2)
+            rate = tiers.current(p.symbol, p.size).maintenance
+            mmr = ceil_div(mark * abs(p.size) * rate, UNIT**2)
             value = _Valuation(p, mark, upl, mmr)
             if p.mode == 'cross':
                 cross.append(value)
@@ -586,6 +589,22 @@ def margin_cost(
     return initial_margin(value, leverage) + fees
 
 
+def _check_tier(ex: SwapLedger, p: Position, order: Order, active: list[Order], plan: Plan) -> None:
+    if closing(p, order) and order.remaining <= abs(p.size):
+        return
+    legs = [p]
+    if p.mode == 'cross' and p.pos_side != 'net':
+        opposite = 'short' if p.pos_side == 'long' else 'long'
+        other = ex.store.get(Position, key(p.owner, p.symbol, p.mode, opposite))
+        if other:
+            legs.append(other)
+    cancelled = {match.maker.id for match in plan.actions if match.cancel_maker}
+    pending = [v for v in active if v.id != order.id and v.id not in cancelled]
+    used = tiers.exposure(legs, pending, p.mode, p.pos_side, order.buying)
+    if used + order.remaining > tiers.ceiling(p.symbol, leverage_units(p.leverage)):
+        tiers.reject(order)
+
+
 def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Order:
     status = ex.swap_status(market.symbol)
     fund(ex, status, ex.store.clock())
@@ -597,6 +616,7 @@ def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Ord
         r for r in active if (r.mode, r.pos_side) == (p.mode, p.pos_side) and r.id != order.id
     ]
     _check_reduction(p, order, others)
+    _check_tier(ex, p, order, active, plan)
     close = closing(p, order)
     if not status.valid and (not close or order.remaining > abs(p.size)):
         raise ExchangeError('51008', 'A fresh spot index is required to increase exposure')
@@ -772,7 +792,14 @@ def settle_side(ex: SwapLedger, market: Instrument, order: Order, trade: Trade, 
     if opening:
         positions = ex.positions(order.owner)
         current = next(item for item in positions if item.key == p.key)
-        if current.margin_ratio < UNIT:
+        # A resting maker can predate a risk schedule change. Recheck fills
+        # inside the sweep savepoint so reductions remain available after upgrades.
+        held = abs(current.size)
+        if p.mode == 'cross' and p.pos_side != 'net':
+            held = sum(abs(v.size) for v in positions if v.symbol == p.symbol and v.mode == p.mode)
+        if current.margin_ratio < UNIT or held > tiers.ceiling(
+            p.symbol, leverage_units(p.leverage)
+        ):
             raise InsolventOrderError(order)
     return paid
 

@@ -404,6 +404,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'status': '',
         'mark-price': 'instType instId markPx ts',
         'funding-rate': 'instId instType fundingRate nextFundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate premium settState settFundingRate ts',
+        'position-tiers': 'uly instFamily instId tier minSz maxSz mmr imr maxLever optMgnFactor quoteMaxLoan baseMaxLoan',
         'open-interest': 'instId instType oi oiCcy oiUsd ts',
         'index-tickers': 'instId idxPx high24h low24h open24h sodUtc0 sodUtc8 ts',
         'funding-rate-history': 'instId instType fundingTime fundingRate realizedRate',
@@ -455,6 +456,7 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         'mark-price',
         'underlying',
         'open-interest',
+        'position-tiers',
         'positions',
         'positions-history',
         'account-position-risk',
@@ -463,6 +465,11 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         for param in operation['parameters']:
             if param['name'] == 'instType':
                 param['schema']['enum'] = ['SWAP']
+    if name == 'position-tiers':
+        operation['description'] = 'Supply up to five comma-separated SWAP families.'
+        for param in operation['parameters']:
+            if param['name'] == 'tdMode':
+                param['schema']['enum'] = ['cross', 'isolated']
     if path in algo.READ:
         _strategy_query(operation, path)
     if name in ('balance', 'max-withdrawal'):

@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 65 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 66 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -69,6 +69,7 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | `GET /api/v5/public/mark-price` | Supply `instType=SWAP` and optionally `instId` |
 | `GET /api/v5/market/mark-price-candles` | Mark samples for a swap, up to 100 bars |
 | `GET /api/v5/market/history-mark-price-candles` | Earlier mark bars |
+| `GET /api/v5/public/position-tiers` | SWAP risk tiers for one to five comma-separated families in cross or isolated mode. Filter by `tier` |
 | `GET /api/v5/public/open-interest` | Contracts counted once per matched pair |
 | `GET /api/v5/public/funding-rate` | Current simulated rate and settlement time |
 | `GET /api/v5/public/funding-rate-history` | Settled rates for the last 3 months, up to 400 per page |
@@ -293,4 +294,6 @@ Perpetual trades contribute one premium sample per aggressive order. The basis i
 
 The 60-second cutoff is specific to this simulator. The exact error returned by OKX for a missing reference price has not been established. Do not infer a stale price from `51008` alone. The spot order API accepts the listed quote currency and does not implement `slippagePct`, automatic price-band adjustment or RPI order flags.
 
-Maintenance is 0.5% of marked notional. Liquidation attempts to release eligible holds and close against the internal book. Without sufficient liquidity the remainder stays open for another attempt. Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options, attached strategy orders and real deposits or withdrawals are outside this implementation.
+[Position tiers](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-position-tiers) limit exposure at the selected leverage. The local BTC and ETH families use 99 bands derived from the public SWAP schedules on 2027-01-02. Other local families use the BTC schedule. Tier boundaries respect the listed lot and use local contracts. Isolated hedge legs count independently. Cross hedge orders share a cap across both legs. Net reversals count the new exposure. The simulation uses the same family schedule for both directions. The service does not fetch remote prices or risk settings. Maintenance now starts at 0.4% of marked notional and rises with the size of the position. Upgrading changes margin ratios and estimated liquidation prices for existing positions.
+
+Liquidation attempts to release eligible holds and close against the internal book. Without sufficient liquidity the remainder stays open for another attempt. Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options and real deposits or withdrawals are outside this implementation.

@@ -153,6 +153,8 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         # For the supported SWAP mode, leverage is set or queried by
         # instrument. The currency alternative belongs to margin borrowing.
         expected_required.add('instId')
+    if key == 'R66':
+        expected_required.add('instFamily')
     if key == 'R50':
         assert {'oneOf': [{'required': ['sz']}, {'required': ['closeFraction']}]} in body['allOf']
     assert mandatory == expected_required, key
@@ -360,6 +362,8 @@ def test_signed_rest_examples() -> None:
                 query['instId'] = SPOT
             if endpoint == 'trade/order':
                 query.update(instId=SPOT, ordId=live)
+            if endpoint == 'public/position-tiers':
+                query.update(instFamily=SPOT, tier='1')
             if endpoint in ('account/leverage-info', 'account/adjust-leverage-info'):
                 query.update(instId=SWAP)
             if endpoint.startswith(('trade/orders-history', 'trade/fills-history')):

@@ -3,6 +3,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from agory import tiers
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago
@@ -11,7 +12,6 @@ from agory.models import UNIT, Balance, ExchangeError, fixed, fmt
 from agory.stops import fields as stop_fields
 from agory.swap import (
     CCY,
-    MAINTENANCE,
     Position,
     collateral_adjustment,
     free_collateral,
@@ -71,7 +71,8 @@ def _liquidation(p: Position, positions: list[Position], available: int) -> str:
         collateral += leg.margin
         if leg.symbol == p.symbol:
             collateral += -leg.cost if leg.size > 0 else leg.cost
-            slope += leg.size * UNIT - abs(leg.size) * MAINTENANCE
+            rate = tiers.current(leg.symbol, leg.size).maintenance
+            slope += leg.size * UNIT - abs(leg.size) * rate
         else:
             collateral += leg.upl - leg.mmr
     px = -collateral * UNIT**2 // slope if slope else 0
@@ -389,12 +390,13 @@ def change_account(ex: Exchange, owner: str, path: str, body: object, token: str
     return {'code': '0', 'msg': '', 'data': [_settings(ex, owner, path, p, token)]}
 
 
-def _capacity(market: Instrument, px: int, available: int, leverage: int | str) -> str:
+def _capacity(market: Instrument, px: int, available: int, leverage: int | str, used: int) -> str:
     if not px:
         return '0'
     fee = max(market.maker, market.taker)
     units = leverage_units(leverage)
     qty = available * UNIT**2 * units // (px * (UNIT**2 + units * fee))
+    qty = min(qty, tiers.ceiling(market.symbol, units) - max(0, used))
     return fmt(qty - qty % market.lot) if qty >= market.minimum else '0'
 
 
@@ -442,16 +444,29 @@ def _estimate(ex: Exchange, owner: str, p: Mapping[str, str]) -> Row:
         transferable = fmt(
             max(0, leg.margin - initial_margin(leg.cost, leverage) + min(0, leg.upl))
         )
+    orders = ex.orders(owner, symbol)
+    legs = [v for v in positions if v.symbol == symbol and v.mode == mode]
+    sides = (
+        ('long', 'short')
+        if side == 'net' and ex.position_mode(owner) == 'long_short_mode'
+        else (side,)
+    )
+    used = max(
+        tiers.exposure(legs, orders, mode, leg_side, buy)
+        for leg_side in sides
+        for buy in (True, False)
+        if leg_side == 'net' or buy == (leg_side == 'long')
+    )
     return {
         'estAvailQuoteTrans': '',
         'estAvailTrans': transferable,
         'estLiqPx': liquidation,
         'estMgn': fmt(sum(initial_margin(v.cost, leverage) for v in selected)),
         'estQuoteMgn': '',
-        'estMaxAmt': _capacity(ex.instrument(symbol), status.mark_price, available, leverage),
+        'estMaxAmt': _capacity(ex.instrument(symbol), status.mark_price, available, leverage, used),
         'estQuoteMaxAmt': '',
-        'existOrd': any(affected(o) for o in ex.orders(owner, symbol)),
-        'maxLever': '100',
+        'existOrd': any(affected(o) for o in orders),
+        'maxLever': fmt(tiers.current(symbol, used).leverage),
         'minLever': '0.01',
     }
 
@@ -472,6 +487,8 @@ def swap_sizes(
         market.validate(px, market.minimum)
     available = free_collateral(ex, owner) if status.valid else 0
     hedge = ex.position_mode(owner) == 'long_short_mode'
+    legs = ex.store.records(Position, owner=owner, symbol=symbol, active=True)
+    orders = ex.orders(owner, symbol)
 
     def size(side: str) -> str:
         lev = (
@@ -479,7 +496,8 @@ def swap_sizes(
             if 'leverage' in p
             else ex.leverage(owner, symbol, mode, side if hedge else 'net')
         )
-        return _capacity(market, px, available, lev)
+        used = tiers.exposure(legs, orders, mode, side if hedge else 'net', side == 'long')
+        return _capacity(market, px, available, lev, used)
 
     return {
         'instId': symbol,
