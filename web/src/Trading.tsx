@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Funding } from './Funding';
 import { BillArchive } from './ArchivePanels';
+import { DemoBalance } from './DemoBalance';
 import { Valuation } from './Valuation';
 import { linkedId } from './strategies';
 import { useExecution, type LiveRules } from './execution';
@@ -442,6 +443,8 @@ function Actions({
   );
 }
 export function Activity({
+  user,
+  confirmed,
   products,
   instrument,
   epoch,
@@ -449,6 +452,8 @@ export function Activity({
   refresh,
   error,
 }: {
+  user: string;
+  confirmed: boolean;
   products?: Row[];
   instrument: Row;
   epoch: Epoch;
@@ -497,6 +502,12 @@ export function Activity({
       />
       <div role="status">{notice}</div>
       {path === 'account/bills' && <BillArchive />}
+      {name === '资产' &&
+        (import.meta.env.MODE === 'demo' ||
+          (typeof document !== 'undefined' &&
+            document.body.hasAttribute('data-demo-adjustments'))) && (
+          <DemoBalance ready={confirmed} user={user} balances={balances} refresh={refresh} />
+        )}
       {name !== '资金划转' && (
         <div className="scroll">
           <table>
