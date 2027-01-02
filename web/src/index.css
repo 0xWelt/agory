@@ -452,6 +452,56 @@ td input {
   border: 1px solid var(--line);
   border-radius: 5px;
 }
+.funding-panel {
+  display: grid;
+  grid-template-columns: minmax(260px, 308px) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 14px;
+  padding-bottom: 8px;
+}
+.funding-panel section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.funding-panel fieldset {
+  display: grid;
+  gap: 8px;
+}
+.wallet-currency div {
+  display: grid;
+  text-align: right;
+  gap: 2px;
+}
+.wallet-currency select {
+  max-width: 45%;
+  margin: 0;
+}
+.wallet-input .field {
+  margin: 2px 0;
+  min-width: 0;
+  flex: 1;
+}
+.activity .wallet-bills nav button:last-child {
+  margin-left: 0;
+}
+.wallet-bills .scroll {
+  max-height: 320px;
+  margin-top: 6px;
+}
+.desk .wallet-submit,
+.desk .wallet-submit:hover {
+  font-weight: 650;
+  color: #15191d;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--ink);
+  padding: 10px;
+}
+@media (max-width: 760px) {
+  .funding-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .activity nav {
   gap: 22px;
 }

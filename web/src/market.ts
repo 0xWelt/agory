@@ -59,6 +59,9 @@ export function message(error: unknown) {
     if (error.code === '51006') return '委托价格超出当前限价，请核对最新边界。';
     if (error.code === '50016') return '委托参数不兼容，请核对成交设置。';
     if (error.code === '51506') return '该委托类型不支持改单。';
+    if (error.code === '58102') return '划转过于频繁，请稍后再试。';
+    if (error.code === '58116') return '可划转资金不足，请刷新余额。';
+    if (error.code === '58121') return '全仓风险或标记价格限制了本次划转。';
     if (error.code === '50011') return '请求达到频率上限，请稍后再试。';
     if (error.code === '50061') return '账户下单和改单频率已达上限，请稍后再试。';
   }
@@ -71,7 +74,7 @@ export async function request<T>(
   method = body ? 'POST' : 'GET',
 ): Promise<T> {
   const wire = path.startsWith('/api/v5/');
-  const secure = /^\/api\/v5\/(account|trade)\//.test(path);
+  const secure = /^\/api\/v5\/(account|trade|asset)\//.test(path);
   const raw = JSON.stringify(body);
   const headers = new Headers(body ? { 'Content-Type': 'application/json' } : undefined);
   if (secure) {
@@ -122,14 +125,17 @@ export function snapshotReader<T>(
   publish: (value: Snapshot<T>) => void,
 ) {
   const operation = path.split('?')[0];
-  const gap = [
-    'account/config',
-    'account/trade-fee',
-    'account/adjust-leverage-info',
-    'account/bills-archive',
-  ].includes(operation)
-    ? 450
-    : 225;
+  const gap =
+    operation === 'asset/bills-history'
+      ? 1100
+      : [
+            'account/config',
+            'account/trade-fee',
+            'account/adjust-leverage-info',
+            'account/bills-archive',
+          ].includes(operation)
+        ? 450
+        : 225;
   let active = true,
     running = false,
     queued = false;

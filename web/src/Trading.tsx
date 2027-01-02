@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Funding } from './Funding';
 import { linkedId } from './strategies';
 import { useExecution, type LiveRules } from './execution';
 import { Execution } from './ExecutionControls';
@@ -247,6 +248,7 @@ const tabs = [
   ['成交明细', 'trade/fills', 'ts instId side fillPx fillSz fee feeCcy ordId'],
   ['资金流水', 'account/bills', 'ts ccy type balChg posBalChg bal instId billId'],
   ['资产', '', 'ccy availBal frozenBal cashBal'],
+  ['资金划转', '', ''],
 ];
 const labels: Row = {
   cTime: '委托时间',
@@ -479,54 +481,61 @@ export function Activity({
           ↻
         </button>
       </nav>
+      <Funding
+        active={name === '资金划转'}
+        refresh={refresh}
+        revision={epoch('account', 'orders', 'positions')}
+      />
       <div role="status">{notice}</div>
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              {keys.map((k) => (
-                <th key={k}>
-                  {labels[k]}
-                  {swap && ['sz', 'fillSz', 'accFillSz'].includes(k) ? ' (张)' : ''}
-                </th>
-              ))}
-              {tab < 2 && <th>附带策略</th>}
-              {!tab && <th>操作</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {data?.map((r, i) => (
-              <tr key={r.billId || r.ordId || r.tradeId || r.ccy || i}>
+      {name !== '资金划转' && (
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
                 {keys.map((k) => (
-                  <td key={k}>{cell(r, k)}</td>
+                  <th key={k}>
+                    {labels[k]}
+                    {swap && ['sz', 'fillSz', 'accFillSz'].includes(k) ? ' (张)' : ''}
+                  </th>
                 ))}
-                {tab < 2 && (
-                  <td>
-                    <ProtectionSummary rows={attachments(r.attachAlgoOrds)} />
-                  </td>
-                )}
-                {!tab && (
-                  <td>
-                    <Actions
-                      products={products}
-                      key={r.uTime}
-                      instrument={instrument}
-                      r={r}
-                      refresh={refresh}
-                      report={report}
-                    />
-                  </td>
-                )}
+                {tab < 2 && <th>附带策略</th>}
+                {!tab && <th>操作</th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {!data?.length && (
-          <div className="empty">
-            {(path ? history.error : error) || (data ? '暂无' + name : '加载中…')}
-          </div>
-        )}
-      </div>
+            </thead>
+            <tbody>
+              {data?.map((r, i) => (
+                <tr key={r.billId || r.ordId || r.tradeId || r.ccy || i}>
+                  {keys.map((k) => (
+                    <td key={k}>{cell(r, k)}</td>
+                  ))}
+                  {tab < 2 && (
+                    <td>
+                      <ProtectionSummary rows={attachments(r.attachAlgoOrds)} />
+                    </td>
+                  )}
+                  {!tab && (
+                    <td>
+                      <Actions
+                        products={products}
+                        key={r.uTime}
+                        instrument={instrument}
+                        r={r}
+                        refresh={refresh}
+                        report={report}
+                      />
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!data?.length && (
+            <div className="empty">
+              {(path ? history.error : error) || (data ? '暂无' + name : '加载中…')}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
