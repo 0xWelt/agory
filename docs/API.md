@@ -153,6 +153,16 @@ For a perpetual trigger, use `tdMode` of `cross` or `isolated`, and `posSide` of
 
 When a trigger fires, the engine checks current collateral or the remaining size of the leg after other closing orders. A closing trigger cannot reverse the position. An expired index cannot open fresh exposure. Use `instType` of `SWAP` or `ANY` for these strategy events on the business socket.
 
+### Trigger a chase order
+
+With a perpetual in long/short mode, send `advanceOrdType="chase"` and a single `advChaseParams` object in an array. Omit `orderPx` and attachments. This [trigger type](https://www.okx.com/docs-v5/log_en/#2026-07-23-chase-limit-order-for-futures-swap-trigger-orders) creates a second strategy. Read its ID from `subAlgoIdList`, then query that strategy's `ordIdList` for the post-only order.
+
+```json
+{"instId":"BTC-USDT-SWAP","tdMode":"isolated","side":"buy","posSide":"long","ordType":"trigger","triggerPxType":"index","triggerPx":"102","sz":"1","advanceOrdType":"chase","advChaseParams":[{"chaseVal":"0.5","maxChaseType":"ratio","maxChaseVal":"0.03"}]}
+```
+
+Before activation, `amend-algos` accepts `newChaseVal` and `newMaxChaseVal` inside `advChaseParams`. Supply `newTriggerPx` and the intended `newTriggerPxType`. Keep the same units and the original choice between following directly and using an offset. A maximum can change only when one was set at placement. The local chase variant omits `newOrdPx` because it has no fixed order price.
+
 ## Perpetual chase orders
 
 A [chase order](https://www.okx.com/help/how-to-use-chase-order) immediately creates a post-only limit order. Supply a same-side quote first. Send this signed instruction to `POST /api/v5/trade/order-algo`.

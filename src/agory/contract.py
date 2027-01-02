@@ -208,6 +208,44 @@ def _instructions(path: str) -> Schema:
             'maxItems': 11,
             'items': {**_object(keys), 'additionalProperties': False},
         }
+    if path in algo.WRITE:
+        _strategy(item, path)
+    batch = 'batch-' in name or path == algo.CANCEL
+    example = _EXAMPLES[action]
+    schema = (
+        {
+            'type': 'array',
+            'minItems': 1,
+            'maxItems': 10 if path == algo.CANCEL else 20,
+            'items': item,
+        }
+        if batch
+        else item
+    )
+    return {
+        'required': True,
+        'content': {
+            'application/json': {'schema': schema, 'example': [example] if batch else example}
+        },
+    }
+
+
+def _strategy(item: Schema, path: str) -> None:
+    """Constrain nested parameters by the active strategy type."""
+    if path in (algo.PLACE, algo.AMEND):
+        keys = chase.FIELDS if path == algo.PLACE else chase.CHANGES
+        nested = _object(keys)
+        nested['additionalProperties'] = False
+        if path == algo.PLACE:
+            for field in ('chaseType', 'maxChaseType'):
+                nested['properties'][field]['enum'] = list(chase.UNITS)
+            nested['dependentRequired'] = {
+                'maxChaseType': ['maxChaseVal'],
+                'maxChaseVal': ['maxChaseType'],
+            }
+        else:
+            nested['minProperties'] = 1
+        item['properties']['advChaseParams'] = {**_array(nested), 'minItems': 1, 'maxItems': 1}
     if path == algo.PLACE:
         item['properties']['ordType']['enum'] = ['trigger', *stops.KINDS, trailing.KIND, chase.KIND]
         for k in ('chaseType', 'maxChaseType'):
@@ -239,7 +277,23 @@ def _instructions(path: str) -> Schema:
             },
             {
                 'if': {'properties': {'ordType': {'const': 'trigger'}}},
-                'then': {'required': ['sz', 'triggerPx', 'orderPx']},
+                'then': {
+                    'required': ['sz', 'triggerPx'],
+                    'if': {
+                        'required': ['advanceOrdType'],
+                        'properties': {'advanceOrdType': {'const': 'chase'}},
+                    },
+                    'then': {
+                        'required': ['advChaseParams'],
+                        'not': {'required': ['orderPx']},
+                        'properties': {
+                            'instId': {'pattern': '-SWAP$'},
+                            'tdMode': {'enum': ['cross', 'isolated']},
+                        },
+                    },
+                    'else': {'required': ['orderPx'], 'not': {'required': ['advChaseParams']}},
+                },
+                'else': {'not': {'required': ['advChaseParams']}},
             },
             {
                 'if': {'properties': {'ordType': {'const': 'oco'}}},
@@ -279,27 +333,9 @@ def _instructions(path: str) -> Schema:
         for key in ('triggerPxType', 'tpTriggerPxType', 'slTriggerPxType'):
             item['properties'][key]['enum'] = ['last', 'mark', 'index']
         item['properties']['tpOrdKind']['enum'] = ['condition']
-        item['properties']['advanceOrdType']['enum'] = ['', 'ioc', 'fok']
+        item['properties']['advanceOrdType']['enum'] = ['', 'ioc', 'fok', chase.KIND]
     elif path in (algo.CANCEL, algo.AMEND):
         item.update(_choices('algoId', 'algoClOrdId'))
-    batch = 'batch-' in name or path == algo.CANCEL
-    example = _EXAMPLES[action]
-    schema = (
-        {
-            'type': 'array',
-            'minItems': 1,
-            'maxItems': 10 if path == algo.CANCEL else 20,
-            'items': item,
-        }
-        if batch
-        else item
-    )
-    return {
-        'required': True,
-        'content': {
-            'application/json': {'schema': schema, 'example': [example] if batch else example}
-        },
-    }
 
 
 def _object(names: str, **custom: Schema) -> Schema:
@@ -353,6 +389,7 @@ def _components() -> dict[str, Schema]:
             'chaseType chaseVal maxChaseType maxChaseVal amendPxOnTriggerType callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
             ordIdList=_array({'type': 'string'}),
             subAlgoIdList=_array({'type': 'string'}),
+            advChaseParams=_array(_object(chase.FIELDS)),
             attachAlgoOrds=_array({'type': 'object'}),
         ),
         'Order': _object(

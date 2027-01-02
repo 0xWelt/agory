@@ -79,6 +79,7 @@ class Trigger:
     cost_stop: bool = False
     moved: bool = False
     chase: Chase | None = None
+    spawned: str = ''
 
 
 def level(price: int) -> str:

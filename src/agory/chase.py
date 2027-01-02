@@ -18,6 +18,7 @@ KIND = 'chase'
 SOURCE = '34'
 STEP = 1000
 FIELDS = 'chaseType chaseVal maxChaseType maxChaseVal'
+CHANGES = 'newChaseVal newMaxChaseVal'
 UNITS = ('distance', 'ratio')
 
 
@@ -150,14 +151,76 @@ def on_child(ex: Exchange, order: Order) -> None:
         )
 
 
-def fields(order: Trigger) -> dict[str, str]:
-    settings = order.chase
-    assert settings
+def _one(items: object, fields: str) -> dict[str, str]:
+    if (
+        not isinstance(items, list)
+        or len(items) != 1
+        or not isinstance(items[0], dict)
+        or items[0].keys() - set(fields.split())
+        or any(not isinstance(item, str) for item in items[0].values())
+    ):
+        raise ExchangeError('51000', 'Invalid advChaseParams')
+    return items[0]
+
+
+def nested(p: dict[str, Any], market: Instrument) -> Chase | None:
+    if p.get('advanceOrdType') != KIND:
+        if 'advChaseParams' in p:
+            raise ExchangeError('51000', 'Unexpected advChaseParams')
+        return None
+    if p.get('ordType') != 'trigger' or not market.swap or 'orderPx' in p:
+        raise ExchangeError('51000', 'Expected a perpetual trigger without orderPx')
+    return parse(_one(p.get('advChaseParams'), FIELDS))
+
+
+def amend(old: Trigger, p: dict[str, Any]) -> Chase | None:
+    settings = old.chase
+    if settings is not None and 'newOrdPx' in p:
+        raise ExchangeError('51000', 'A chase order has no fixed price')
+    if 'advChaseParams' not in p:
+        return settings
+    changes = _one(p['advChaseParams'], CHANGES)
+    if not settings or not changes:
+        raise ExchangeError('51000', 'Cannot amend chase parameters')
+    if 'newChaseVal' in changes:
+        value = fixed(changes['newChaseVal'], zero=True)
+        if bool(value) != bool(settings.offset):
+            raise ExchangeError('51000', 'Cannot switch the chase price mode')
+        settings = replace(settings, offset=value)
+    if 'newMaxChaseVal' in changes:
+        if not settings.maximum_unit:
+            raise ExchangeError('51000', 'Maximum chase distance was not enabled')
+        settings = replace(settings, maximum=fixed(changes['newMaxChaseVal']))
+    return settings
+
+
+def parameters(settings: Chase) -> dict[str, str]:
     return {
         'chaseType': settings.unit,
         'chaseVal': fmt(settings.offset),
         'maxChaseType': settings.maximum_unit,
         'maxChaseVal': fmt(settings.maximum) if settings.maximum else '',
+    }
+
+
+def spawn(ex: Exchange, market: Instrument, order: Trigger) -> Trigger:
+    assert order.chase
+    values: dict[str, Any] = {
+        'side': order.side,
+        'tdMode': order.mode,
+        'sz': fmt(order.size),
+        'tag': order.tag,
+        **{k: v for k, v in parameters(order.chase).items() if v},
+    }
+    lever = ex.leverage(order.owner, market.symbol, order.mode, order.pos_side)
+    return place(ex, order.owner, market, values, order.pos_side, lever)
+
+
+def fields(order: Trigger) -> dict[str, str]:
+    settings = order.chase
+    assert settings
+    return {
+        **parameters(settings),
         'triggerPx': '',
         'triggerPxType': '',
         'ordPx': '',
