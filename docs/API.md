@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 66 REST operations, 22 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 67 REST operations, 22 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -112,6 +112,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `POST /api/v5/account/set-fee-type` | In Spot mode choose fees in the received currency (`0`) or quote currency (`1`). Check `feeType` in `account/config` |
 | `POST /api/v5/account/set-account-level` | Switch between locally enabled Spot (`1`) and Futures (`2`) account modes. Orders and positions must be resolved first |
 | `GET /api/v5/account/balance` | Nonzero balances by default. Explicit `ccy` includes previously held currencies with zero cash balance |
+| `GET /api/v5/account/subtypes` | [Bill types](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-bill-types) and subtypes emitted by the local ledger. Optional comma-separated `type` filters transfers, trades, liquidations, margin transfers and funding fees |
 | `GET /api/v5/account/bills` | Transfers, trades, margin changes, liquidations and funding from the last 7 days |
 | `GET /api/v5/account/bills-archive` | Account bills from the last 3 months |
 | `GET /api/v5/account/trade-fee` | Fee groups by `instType`. Optionally select `instId` for spot, `instFamily` for swaps, or `groupId` alone within a type |

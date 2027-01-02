@@ -35,6 +35,7 @@ _QUERIES = {
     'leverage-info': '!instId !mgnMode',
     'adjust-leverage-info': '!instType !mgnMode !lever !instId ccy posSide',
     'trade-fee': '!instType instId instFamily groupId',
+    'subtypes': 'type',
     'max-size': '!instId !tdMode px leverage tradeQuoteCcy',
     'max-avail-size': '!instId !tdMode tradeQuoteCcy',
     'order': '!instId ordId clOrdId',
@@ -323,6 +324,7 @@ def _components() -> dict[str, Schema]:
             'instType instId ordId clOrdId tag side billId fee feeCcy feeRate tradeQuoteCcy subType ts posSide execType fillPnl '
             + execution
         ),
+        'BillType': _object('type typeDesc', subTypeDetails=_array(_object('subType subTypeDesc'))),
         'Bill': _object(
             'billId ccy ts bal balChg posBalChg type subType instId instType ordId clOrdId tag tradeId fillTime execType px sz pnl fee notes mgnMode'
         ),
@@ -382,6 +384,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'fills': 'Fill',
         'fills-history': 'Fill',
         'balance': 'Balance',
+        'subtypes': 'BillType',
         'bills': 'Bill',
         'bills-archive': 'Bill',
         'positions': 'Position',
