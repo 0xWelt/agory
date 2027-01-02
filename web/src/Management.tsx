@@ -5,6 +5,7 @@ import {
   manage,
   creditCurrencies,
   creditId,
+  keyNetworks,
   type Instrument,
   revoke,
   useManagement,
@@ -356,6 +357,7 @@ export function Keys() {
                 const [created] = await manage<Credentials>('keys', {
                   label,
                   trade: values.get('scope') === 'trade',
+                  ip: keyNetworks(values.get('ip')),
                 });
                 save(created);
                 form.reset();
@@ -364,15 +366,39 @@ export function Keys() {
           >
             <label className="field">
               名称
-              <input name="label" required pattern=".*\S.*" placeholder="例如 本地行情工具" />
+              <input
+                name="label"
+                aria-label="密钥名称"
+                maxLength={64}
+                required
+                pattern=".*\S.*"
+                placeholder="例如 本地行情工具"
+              />
             </label>
             <label className="field">
               权限
-              <select name="scope">
+              <select aria-label="密钥权限" name="scope">
                 <option value="read">只读</option>
                 <option value="trade">读取与交易</option>
               </select>
             </label>
+            <div className="key-networks">
+              <label className="field">
+                绑定 IP
+                <input
+                  name="ip"
+                  aria-label="绑定 IP"
+                  aria-describedby="key-sources"
+                  placeholder="例如 127.0.0.1,::1"
+                  maxLength={1000}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <small id="key-sources">
+                留空不限制来源。最多 20 个 IPv4、IPv6 地址或 CIDR 网段，用英文逗号分隔。
+              </small>
+            </div>
             <button className="submit buyAct">生成密钥</button>
           </form>
         )}
@@ -381,7 +407,7 @@ export function Keys() {
           <table>
             <thead>
               <tr>
-                {['名称', '标识', '权限', '创建时间', '操作'].map((n) => (
+                {['名称', '标识', '权限', '绑定 IP', '创建时间', '操作'].map((n) => (
                   <th key={n}>{n}</th>
                 ))}
               </tr>
@@ -394,6 +420,7 @@ export function Keys() {
                     <ProtectedValue label="API Key" value={k.apiKey} />
                   </td>
                   <td>{k.trade ? '读取与交易' : '只读'}</td>
+                  <td className="key-addresses">{k.ip || '未限制'}</td>
                   <td>{date(k.created)}</td>
                   <td>
                     <button

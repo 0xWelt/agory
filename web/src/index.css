@@ -680,8 +680,25 @@ td input {
   margin-bottom: 0;
 }
 .newkey {
-  grid-template-columns: 2fr 1fr minmax(120px, 0.65fr);
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 0.43fr);
   align-items: center;
+  gap: 8px 20px;
+}
+.key-networks {
+  min-width: 0;
+}
+.key-networks .field input {
+  text-align: left;
+  padding-left: 10px;
+}
+.key-addresses {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 250px;
+  font-family: var(--font-mono, monospace);
+}
+.manage .newkey .field {
+  margin: 4px 0;
 }
 .manage .newkey button {
   margin: 0;

@@ -2,7 +2,15 @@ import { message } from './market';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { Admin, Keys, ProtectedValue, LoginFields } from './Management';
-import { creditCurrencies, creditId, manage, revoke, isLocal, type Instrument } from './accountApi';
+import {
+  creditCurrencies,
+  creditId,
+  keyNetworks,
+  manage,
+  revoke,
+  isLocal,
+  type Instrument,
+} from './accountApi';
 afterEach(() => vi.unstubAllGlobals());
 test('creation and login use the same username and password limits', () => {
   for (const create of [false, true]) {
@@ -31,6 +39,17 @@ test('default scope is read-only and admin has both deposit currencies', () => {
   expect(admin).toContain('BTC');
   expect(admin).toContain('USDT');
   expect(admin).toContain('确认入金');
+});
+test('optional networks are explicit and a partial list cannot silently remove restrictions', () => {
+  const html = render(<Keys />);
+  expect(html).toContain('aria-label="绑定 IP"');
+  expect(html).toContain('CIDR');
+  expect(keyNetworks('  ')).toBe('');
+  expect(() => keyNetworks(null)).toThrow('重新确认');
+  expect(keyNetworks(' 127.0.0.1 , ::1, 192.0.2.0/24')).toBe('127.0.0.1,::1,192.0.2.0/24');
+  expect(() => keyNetworks('127.0.0.1,')).toThrow('多余的逗号');
+  expect(() => keyNetworks(Array(21).fill('::1').join(','))).toThrow('20');
+  expect(message(Error('Parameter ip error'))).toContain('格式');
 });
 test('management uses same-origin JSON and an escaped DELETE query', async () => {
   const fetcher = vi.fn(async () => Response.json({ code: '0', msg: '', data: [] }));
