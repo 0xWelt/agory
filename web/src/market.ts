@@ -10,6 +10,8 @@ export const clock = (ts: string) =>
 export const number = (n: number) =>
   Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 12 }) : '—';
 const errors = new Map<string, string>([
+  ['Insufficient margin', '可用保证金不足。'],
+  ['Insufficient available margin', '可用保证金不足。'],
   ['Suspend the swap market first', '请先暂停对应的永续合约。'],
   ['Resume the spot market first', '请先恢复对应的现货交易对。'],
   ['Cancel orders and close positions first', '请先撤销该品种的挂单并平仓。'],
@@ -71,6 +73,12 @@ export function message(error: unknown) {
     if (error.code === '59508') return '子账户已冻结。';
     if (error.code === '59510') return '未找到该子账户。';
     if (error.code === '58102') return '划转过于频繁，请稍后再试。';
+    if (error.code === '70060') return '请选择同一组内的两个不同账户。';
+    if (error.code === '70061') return '请检查来源仓位的方向和可移张数。';
+    if (error.code === '70062') return '转出账户已用完近 24 小时移仓额度。';
+    if (error.code === '70064') return '来源仓位不存在，请核对持仓编号。';
+    if (error.code === '70065') return '缺少移仓价格。请检查最近 60 分钟的标记价。';
+    if (error.code === '70066') return '现货模式账户无法移仓。';
     if (error.code === '58116') return '可划转资金不足，请刷新余额。';
     if (error.code === '58121') return '全仓风险或标记价格限制了本次划转。';
     if (error.code === '50011') return '请求达到频率上限，请稍后再试。';
@@ -128,9 +136,8 @@ export async function api<T = Row>(path: string, body?: object) {
 export const periods = ['1m', '5m', '15m', '1H', '4H', '1D'];
 type Snapshot<T> = { path: string; data?: T[]; error?: string };
 
-// Both units share one account-level request budget. Keep only the
-// earliest next read time across tab and unit changes, never account data.
-let valuationNext = 0;
+// Share the next read time across filters and remounts. Never share account data.
+const slowReads = new Map<string, number>();
 
 // Only background reads use this queue. A write or an explicit order
 // reconciliation always goes directly through api() exactly once.
@@ -140,9 +147,10 @@ export function snapshotReader<T>(
   publish: (value: Snapshot<T>) => void,
 ) {
   const operation = path.split('?')[0];
-  const valuation = operation === 'asset/asset-valuation';
+  const shared =
+    operation === 'asset/asset-valuation' || operation === 'account/move-positions-history';
   const gap =
-    valuation || operation === 'asset/bills-history'
+    shared || operation === 'asset/bills-history'
       ? 1100
       : [
             'account/config',
@@ -166,7 +174,8 @@ export function snapshotReader<T>(
       queued = true;
       return;
     }
-    const delay = (valuation ? Math.max(valuationNext, next) : next) - performance.now();
+    const delay =
+      (shared ? Math.max(slowReads.get(operation) || 0, next) : next) - performance.now();
     if (delay > 0) {
       timer = window.setTimeout(() => {
         timer = undefined;
@@ -179,7 +188,7 @@ export function snapshotReader<T>(
   async function load() {
     running = true;
     next = performance.now() + gap;
-    if (valuation) valuationNext = next;
+    if (shared) slowReads.set(operation, next);
     try {
       const data = await fetchRows(path);
       backoff = 2100;

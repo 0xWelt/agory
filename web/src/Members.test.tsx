@@ -15,6 +15,10 @@ afterEach(() => {
 test('the directory uses the master authority and requires binding for creation', () => {
   const root = { user: 'owner', close: vi.fn() };
   expect(render(<Members access={access} {...root} />)).toContain('>创建标准子账户</button>');
+  expect(render(<Members access={access} {...root} level="VIP5" />)).not.toContain('组内移仓');
+  expect(render(<Members access={{ ...access, trade: false }} {...root} level="VIP6" />)).toContain(
+    '组内移仓',
+  );
   for (const k of [
     { ...access, ip: '' },
     { ...access, trade: false },
@@ -39,10 +43,10 @@ test('membership requests require the matching browser account and signed local 
   const send = vi.fn(async (path: string, _init: RequestInit) =>
     path === '/api/session'
       ? Response.json({ user: 'owner' })
-      : Response.json({ code: '0', data: [{ uid: 'owner', mainUid: 'owner' }] }),
+      : Response.json({ code: '0', data: [{ uid: 'owner', mainUid: 'owner', level: 'VIP6' }] }),
   );
   vi.stubGlobal('fetch', send);
-  await connectMaster('owner', testKey);
+  expect(await connectMaster('owner', testKey)).toBe('VIP6');
   await api(listPath('', ''));
   await memberWrite('owner', membersPath + 'create-subaccount', { subAcct: 'desk001', type: '1' });
   expect(send.mock.calls.map(([p]) => p)).toEqual([

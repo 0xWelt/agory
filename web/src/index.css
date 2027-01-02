@@ -814,6 +814,76 @@ td input {
 .member-move [role='status'] {
   line-height: 1.6;
 }
+.moves .move-pair,
+.moves .move-leg {
+  display: grid;
+  align-items: start;
+  gap: 10px;
+  margin-bottom: 12px;
+  grid-template-columns: 1fr 1fr auto;
+}
+.moves .move-leg {
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr) 48px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.moves .field {
+  margin: 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+.moves .move-leg > div > .field + .field {
+  margin-top: 5px;
+}
+.moves .move-size {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.moves .move-leg > div {
+  min-width: 0;
+}
+.moves .move-size .field {
+  flex: 1;
+}
+.moves button {
+  padding: 10px;
+  border-radius: 8px;
+  background: #292e35;
+}
+.desk .moves .move-submit:disabled {
+  background: #2a3039;
+  color: var(--sub);
+  opacity: 1;
+}
+.moves .move-submit,
+.desk .moves .move-submit:hover {
+  background: var(--ink);
+  color: var(--p);
+  font-weight: 650;
+}
+.moves .row {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.moves select {
+  text-overflow: ellipsis;
+}
+@media (max-width: 940px) {
+  .moves .move-leg {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .moves .move-leg,
+  .moves .move-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .moves .member-filter {
+    flex-wrap: wrap;
+  }
+}
 .members .member-detail {
   padding-top: 12px;
   border-top: 1px solid var(--line);

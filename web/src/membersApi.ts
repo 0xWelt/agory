@@ -34,6 +34,7 @@ export async function connectMaster(user: string, creds: Credentials) {
     const [config] = await api('account/config');
     if (config?.uid !== user || config.mainUid !== user)
       throw Error('需要使用当前主账户的本地密钥。');
+    return config.level || '';
   } catch (error) {
     disconnect();
     throw error;
