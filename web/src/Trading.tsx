@@ -289,6 +289,8 @@ const cancelReasons: Row = {
   '31': '只挂单会吃单',
   '32': '自成交保护',
   '33': '成交笔数超限',
+  '36': '关联止损已触发',
+  '37': '关联止损已取消',
 };
 const states: Row = {
   live: '挂单中',
@@ -306,7 +308,7 @@ function cell(r: Row, key: string) {
     return <span className={v === 'buy' ? 'pos' : 'neg'}>{v === 'buy' ? '买入' : '卖出'}</span>;
   if (key === 'type') return billLabel(v, r.subType);
   if (key === 'cancelSource') return cancelReasons[v] || r.cancelSourceReason || v;
-  if (key === 'ordType') return swapKinds[v] || v;
+  if (key === 'ordType') return r.isTpLimit === 'true' ? '限价止盈' : swapKinds[v] || v;
   if (key === 'state') return states[v] || v;
   if (key === 'sz' && r.tgtCcy === 'quote_ccy') return v + ' ' + r.instId.split('-')[1];
   return v;

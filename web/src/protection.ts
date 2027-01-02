@@ -9,6 +9,7 @@ export const splitLeg = () => ({ trigger: '', size: '' });
 export const protection = () => ({
   mode: 'none' as keyof typeof modes,
   dynamic: false,
+  resting: false,
   tp: leg(),
   sl: leg(),
   levels: [splitLeg(), splitLeg()],
@@ -67,6 +68,12 @@ function protectedPrice(
     ],
   };
 }
+function takeLimit(px: string, entry: Entry): Out {
+  if (!entry.instrument.instId.endsWith('-SWAP')) return { error: '限价止盈仅支持永续合约' };
+  if (!aligned(px, entry.instrument.tickSz)) return { error: '止盈限价须符合价格步长' };
+  return { attachAlgoOrds: [{ tpOrdKind: 'limit', tpOrdPx: px }] };
+}
+
 export function attach(p: Protection, entry: Entry): Out {
   const { instrument: m, qty } = entry;
   if (p.mode === 'none') return {};
@@ -86,12 +93,14 @@ export function attach(p: Protection, entry: Entry): Out {
     }
     return { attachAlgoOrds: [result] };
   }
+  if (p.resting && p.dynamic) return { error: '限价止盈请使用固定价格' };
   if (p.mode === 'stops') {
     const combined: Row = {};
     for (const side of ['tp', 'sl'] as const) {
       const v = p[side];
-      if (!v.trigger && v.market) continue;
-      const value = protectedPrice(v, side, entry, p.dynamic);
+      const limit = side === 'tp' && p.resting;
+      if (!limit && !v.trigger && v.market) continue;
+      const value = limit ? takeLimit(v.px, entry) : protectedPrice(v, side, entry, p.dynamic);
       if (value.error) return value;
       Object.assign(combined, value.attachAlgoOrds?.[0]);
     }
@@ -104,9 +113,12 @@ export function attach(p: Protection, entry: Entry): Out {
   const seen = new Set<bigint>();
   let total = 0n;
   for (const { trigger, size } of p.levels) {
-    const result = protectedPrice({ ...p.tp, trigger, market: true }, 'tp', entry, p.dynamic);
+    const result = p.resting
+      ? takeLimit(trigger, entry)
+      : protectedPrice({ ...p.tp, trigger, market: true }, 'tp', entry, p.dynamic);
     if (result.error) return result;
-    if (seen.has(units(trigger))) return { error: '止盈触发价不能重复' };
+    if (seen.has(units(trigger)))
+      return { error: p.resting ? '止盈限价不能重复' : '止盈触发价不能重复' };
     seen.add(units(trigger));
     if (!aligned(size, m.lotSz, m.minSz)) return { error: '请检查每档止盈张数' };
     total += units(size);
@@ -159,6 +171,15 @@ export function protectionChanges(
       const key = side + 'TriggerPx',
         ord = side + 'OrdPx';
       const signed = side + 'TriggerRatio';
+      if (side === 'tp' && item.tpOrdKind === 'limit') {
+        const value = takeLimit(row[ord], entry);
+        if (value.error) return value;
+        const level = units(row[ord]);
+        if (seen.has(level)) return { error: '止盈限价不能重复' };
+        seen.add(level);
+        if (row[ord] !== item[ord]) change.newTpOrdPx = row[ord];
+        continue;
+      }
       if (item[signed]) {
         const next = row[signed];
         if (next === '0' && original.length === 1) {
