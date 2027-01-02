@@ -167,7 +167,9 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         ).encode()
         moved = web.post(transfer, content=raw, headers=signed(key, 'POST', transfer, raw)).json()
         assert moved['code'] == '0'
+        ex.create_account('alpha01', master='admin')
         values = {
+            'subAcct': 'alpha01',
             'ordType': 'trigger',
             'acctLv': '1',
             'instFamily': SPOT,

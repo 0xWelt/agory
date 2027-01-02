@@ -509,6 +509,25 @@
       "reference": "sub-account-rest-api-get-sub-account-list",
       "params": "enable subAcct after before limit",
       "data": "type enable:boolean subAcct uid label mobile gAuth:boolean frozenFunc:array canTransOut:boolean ts subAcctLv firstLvSubAcct ifDma:boolean"
+    },
+    "GET /api/v5/account/subaccount/balances": {
+      "id": "R78",
+      "details": "ccy eq cashBal uTime isoEq availEq disEq fixedBal availBal frozenBal ordFrozen liab upl uplLiab crossLiab rewardBal isoLiab mgnRatio imr mmr interest twap frpType maxLoan eqUsd borrowFroz notionalLever stgyEq isoUpl spotInUseAmt clSpotInUseAmt maxSpotInUse spotIsoBal smtSyncEq spotCopyTradingEq spotBal openAvgPx accAvgPx spotUpl spotUplRatio totalPnl totalPnlRatio colRes colBorrAutoConversion collateralRestrict:boolean collateralEnabled:boolean autoLendStatus autoLendMtAmt",
+      "reference": "sub-account-rest-api-get-sub-account-trading-balance",
+      "params": "!subAcct",
+      "data": "uTime totalEq isoEq adjEq availEq ordFroz imr mmr borrowFroz mgnRatio notionalUsd notionalUsdForBorrow notionalUsdForSwap notionalUsdForFutures notionalUsdForOption upl delta deltaLever deltaNeutralStatus details:array"
+    },
+    "GET /api/v5/asset/subaccount/balances": {
+      "id": "R79",
+      "reference": "sub-account-rest-api-get-sub-account-funding-balance",
+      "params": "!subAcct ccy",
+      "data": "ccy bal frozenBal availBal"
+    },
+    "GET /api/v5/account/subaccount/max-withdrawal": {
+      "id": "R80",
+      "reference": "sub-account-rest-api-get-sub-account-maximum-withdrawals",
+      "params": "!subAcct ccy",
+      "data": "ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx"
     }
   },
   "ws": {

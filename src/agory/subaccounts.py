@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from agory.bars import number
 from agory.codec import decoder
 from agory.history import nearest_newer
-from agory.models import ExchangeError, SubAccount
+from agory.models import Account, ExchangeError, SubAccount
 
 
 if TYPE_CHECKING:
@@ -20,6 +20,10 @@ USERS = '/api/v5/users/subaccount/'
 CREATE = USERS + 'create-subaccount'
 LIST = USERS + 'list'
 WRITE = (CREATE,)
+TRADING = '/api/v5/account/subaccount/balances'
+FUNDING = '/api/v5/asset/subaccount/balances'
+WITHDRAWAL = '/api/v5/account/subaccount/max-withdrawal'
+BALANCES = {TRADING: '!subAcct', FUNDING: '!subAcct ccy', WITHDRAWAL: '!subAcct ccy'}
 NAME = re.compile('(?=.*[a-zA-Z])[a-zA-Z0-9]{6,20}')
 FILTERS = 'enable subAcct after before limit'
 
@@ -27,6 +31,17 @@ FILTERS = 'enable subAcct after before limit'
 def master_only(ex: Exchange, owner: str) -> None:
     if ex.account(owner).master:
         raise ExchangeError('59500', 'Only the API key of the main account has permission.')
+
+
+def member(ex: Exchange, master: str, name: str) -> str:
+    if not name:
+        raise ExchangeError('50014', 'Parameter subAcct can not be empty.')
+    account = ex.store.get(Account, name)
+    if not account or account.master != master:
+        raise ExchangeError('59510', 'Sub-account does not exist')
+    if not account.enabled:
+        raise ExchangeError('59508', f'The sub account of {name} is suspended.')
+    return name
 
 
 def require_bound(ex: Exchange, actor: Principal) -> None:
