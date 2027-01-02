@@ -197,7 +197,13 @@ The signed REST order and batch order routes accept an entry in `attachAlgoOrds`
 
 A live partially filled order keeps its attachment pending. On full execution or [cancellation of a partly filled parent](https://www.okx.com/help/okx-announcement-on-optimizing-order-placement-for-order-attached-take), protection is submitted for the executed amount. A cancellation without any execution creates no strategy. Reconcile through the order detail and strategy history. Check `failCode` and `failReason` on the attachment if the parent filled but its protection could not be placed.
 
-A perpetual entry can split a take profit into two to ten conditional targets. Supply one `sz` per target, with total size equal to the entry, distinct `tpTriggerPx` values, one shared price source and `tpOrdPx="-1"`. A separate stop-loss object can use `amendPxOnTriggerType="1"` to move its trigger to the parent's average execution price when the first take profit triggers. Split protection waits for a complete fill. Canceling the unexecuted part of a partially filled split entry does not arm it.
+A perpetual entry can use [dynamic TP/SL](https://www.okx.com/help/xi-strategy-order-types). For a buy, use a positive `tpTriggerRatio` and an `slTriggerRatio` between -1 and 0. Reverse the signs for a sell. Use multiples of 0.0001, the last price and market execution. The local engine applies the signed change to the actual average fill price, rounding once to the nearest tick (ties up). The parent retains the ratios and the activated strategy reports absolute prices. To change or delete a leg, supply `newTpTriggerRatio` or `newSlTriggerRatio`, with `"0"` meaning delete. Never supply a ratio and a fixed trigger for the same leg in one request.
+
+```json
+{"instId":"BTC-USDT-SWAP","tdMode":"cross","side":"buy","ordType":"limit","sz":"1","px":"100","attachAlgoOrds":[{"tpTriggerRatio":"0.05","tpOrdPx":"-1","slTriggerRatio":"-0.02","slOrdPx":"-1"}]}
+```
+
+A perpetual entry can split a take profit into two to ten conditional targets. Supply one `sz` per target, with total size equal to the entry, distinct trigger prices or ratios, one shared price source and `tpOrdPx="-1"`. A separate stop-loss object can use `amendPxOnTriggerType="1"` to move its trigger to the parent's average execution price when the first take profit triggers. Split protection waits for a complete fill. Canceling the unexecuted part of a partially filled split entry does not arm it.
 
 ## Trailing stops
 
