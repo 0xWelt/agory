@@ -178,6 +178,8 @@ Subscribe to [algo-advance](https://www.okx.com/docs-v5/en/#order-book-trading-a
 
 ## Order rules
 
+The [pending order limits](https://www.okx.com/help/adjustment-to-pending-order-limit-for-okx-trading-symbols) are 500 per instrument and 4,000 per account. Spot and swap instruments have distinct counts. The local check includes resting orders and active TP/SL orders. An OCO occupies one slot. A trigger or trailing stop needs a slot for its child at activation. Canceling an order frees capacity.
+
 A taker can [match up to 1,000 maker orders](https://www.okx.com/docs-v5/log_en/#2023-09-28). A sweep that would consume another maker cancels the remainder with `cancelSource="33"`. FOK cancels in full without changing the book. Orders at the same price count separately.
 
 - Use `limit`, `market`, `post_only`, `ioc` or `fok`. Supply `px` except for market orders. Self-trade prevention defaults to `cancel_maker`. The alternatives are `cancel_taker` and `cancel_both`, with the latter excluded for FOK.

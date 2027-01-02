@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import split, swap, trailing
+from agory import pending, split, swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -167,6 +167,9 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
         ex.account(parent.owner)
         if market.swap:
             swap.fund(ex, ex.swap_status(market.symbol), now)
+        # A TP/SL child replaces its counted parent. Other triggers need a new slot.
+        if not parent.stops:
+            pending.admit(ex, parent.owner, parent.symbol)
         order = _child(ex, market, parent, now)
         matched = ex._match(market, order, ban_amend=False)
         actual = ex.get_order(parent.owner, order.id)

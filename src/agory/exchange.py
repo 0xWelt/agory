@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 from typing import TypedDict, Unpack
 
-from agory import attached, spot, swap, trigger
+from agory import attached, pending, spot, swap, trigger
 from agory.book import Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
@@ -238,6 +238,8 @@ class Exchange(swap.SwapLedger):
         )
 
     def _submit(self, market: Instrument, order: Order, *, ban_amend: bool = False) -> None:
+        if not order.amend_result:
+            pending.admit(self, order.owner, order.symbol)
         first = self.store.sequence
         matched = self._match(market, order, ban_amend=ban_amend)
         if matched.actions:

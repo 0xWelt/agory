@@ -3,6 +3,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from agory import pending
 from agory.conditions import Stop, Trigger
 from agory.models import ExchangeError, fixed, fmt
 from agory.swap import Position, key
@@ -135,7 +136,7 @@ def _close_size(
     return abs(position.size) if full else fixed(p.get('sz', ''))
 
 
-def place(ex: Exchange, owner: str, market: Instrument, p: Row) -> Trigger:
+def place(ex: Exchange, owner: str, market: Instrument, p: Row, *, completing: str = '') -> Trigger:
     if p.keys() & {'triggerPx', 'triggerPxType', 'advanceOrdType', 'orderPx'}:
         raise ExchangeError('51000', 'Invalid stop parameters')
     pos, lever = mode_for(ex, owner, market, p)
@@ -148,6 +149,7 @@ def place(ex: Exchange, owner: str, market: Instrument, p: Row) -> Trigger:
     amount(market, p['side'], target, parts, qty)
     if sum(bool(item.stops) for item in current) >= 100:
         raise ExchangeError('51261', 'Too many pending stop orders')
+    pending.admit(ex, owner, market.symbol, completing=completing)
     recent = ex.trades(market.symbol, limit=1)
     now = ex.store.clock()
     return Trigger(

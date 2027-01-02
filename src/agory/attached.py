@@ -210,7 +210,7 @@ def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) 
         fields.update(
             ordType='oco' if 'tpTriggerPx' in fields and 'slTriggerPx' in fields else 'conditional'
         )
-        strategy = stops.place(ex, order.owner, market, fields)
+        strategy = stops.place(ex, order.owner, market, fields, completing=order.id)
     if not market.swap and not order.buying:
         strategy = replace(strategy, target='base_ccy')
     if len(order.attachments) > 1:
