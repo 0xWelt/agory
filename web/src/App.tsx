@@ -466,7 +466,7 @@ export function App() {
             <div className="empty">仅管理员可访问此页面</div>
           )
         ) : path === '/keys' ? (
-          <Keys />
+          <Keys user={session.user} />
         ) : (
           <SignedWorkspace key={session.user} user={session.user} />
         )

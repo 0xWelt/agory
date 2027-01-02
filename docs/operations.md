@@ -66,6 +66,13 @@ On **API 密钥**, use the optional IP field to limit a labeled key to specific 
 or CIDR networks. Separate entries with commas. Check the saved list in the key table
 before handing the credential to an agent. An empty field leaves source addresses unrestricted.
 
+To inspect members, open **子账户** beside a listed local key and enter
+its secret and passphrase. A newly issued key also offers a direct connection.
+The panel signs with the selected key in browser memory. Use an IP-bound trade
+key for standard account creation. Filter by full name or status and expand a
+member to inspect both wallets and the current transferable amount. Disconnect
+to return to the key list.
+
 ## Health, access and recovery
 
 `GET /health` checks that the HTTP service responds. For market readiness inspect the order book, the latest trade and the `markPx` and `idxPx` price strings. Empty markets have no synthetic counterparties. Two different accounts need to trade spot to establish the first index.

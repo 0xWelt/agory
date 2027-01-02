@@ -20,6 +20,9 @@ const errors = new Map<string, string>([
   ['Parameter ip error', 'IP 地址或网段格式有误，请检查后重试。'],
   ['Each API key can bind up to 20 IP addresses', '每把密钥最多可绑定 20 个地址或网段。'],
   ['Each account can create up to 50 API keys', '密钥数量已达 50 把上限，请先撤销不用的密钥。'],
+  ['Account already exists', '该账户名称已被使用。'],
+  ['Invalid standard sub-account', '子账户名称应为 6 至 20 位字母或数字，至少含一个字母。'],
+  ['Parameter label error', '备注格式有误，请检查后再试。'],
   ['Invalid credentials', '用户名或密码错误。'],
   ['Cancel active orders first', '请先撤销该账户的挂单。'],
   ['Close positions first', '请先平掉该账户的仓位。'],
@@ -62,6 +65,11 @@ export function message(error: unknown) {
     if (error.code === '51006') return '委托价格超出当前限价，请核对最新边界。';
     if (error.code === '50016') return '委托参数不兼容，请核对成交设置。';
     if (error.code === '51506') return '该委托类型不支持改单。';
+    if (error.code === '50110') return '当前来源与密钥绑定的 IP 不符。';
+    if (error.code === '50105' || error.code === '50113') return '本地密钥或签名口令不匹配。';
+    if (error.code === '59500') return '需要使用主账户密钥。';
+    if (error.code === '59508') return '子账户已冻结。';
+    if (error.code === '59510') return '未找到该子账户。';
     if (error.code === '58102') return '划转过于频繁，请稍后再试。';
     if (error.code === '58116') return '可划转资金不足，请刷新余额。';
     if (error.code === '58121') return '全仓风险或标记价格限制了本次划转。';
@@ -77,7 +85,7 @@ export async function request<T>(
   method = body ? 'POST' : 'GET',
 ): Promise<T> {
   const wire = path.startsWith('/api/v5/');
-  const secure = /^\/api\/v5\/(account|trade|asset)\//.test(path);
+  const secure = /^\/api\/v5\/(account|trade|asset|users)\//.test(path);
   const raw = JSON.stringify(body);
   const headers = new Headers(body ? { 'Content-Type': 'application/json' } : undefined);
   if (secure) {

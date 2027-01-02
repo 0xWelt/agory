@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { positive } from './orders';
+import { Members, Unlock } from './Members';
+import { connectMaster } from './membersApi';
+import { disconnect } from './signing';
 import { Instruments } from './Instruments';
 import {
   manage,
@@ -312,14 +315,49 @@ function date(value: string) {
     ? value
     : created.toLocaleString('zh-CN', { hour12: false });
 }
-export function Keys() {
+export function Keys({ user }: { user?: string }) {
+  const [access, select] = useState<KeyInfo>();
+  const [connected, setConnected] = useState(false);
+  const attempt = useRef(0);
+  function invalidate() {
+    ++attempt.current;
+    disconnect();
+  }
+  function close() {
+    invalidate();
+    select(undefined);
+    setConnected(false);
+  }
   const model = useManagement<KeyInfo>('keys');
   const [secret, save] = useState<Credentials>();
   useEffect(() => {
-    const clear = () => save(undefined);
+    const clear = () => {
+      save(undefined);
+      close();
+    };
     window.addEventListener('pagehide', clear);
-    return () => window.removeEventListener('pagehide', clear);
+    return () => {
+      window.removeEventListener('pagehide', clear);
+      invalidate();
+    };
   }, []);
+  async function connect(key: KeyInfo, credentials: Credentials) {
+    if (!user) return;
+    const token = ++attempt.current;
+    await connectMaster(user, credentials);
+    if (token !== attempt.current) {
+      disconnect();
+      return;
+    }
+    select(key);
+    setConnected(true);
+    save(undefined);
+  }
+  if (user && access) {
+    if (connected) return <Members user={user} access={access} close={close} />;
+    return <Unlock access={access} close={close} connect={(creds) => connect(access, creds)} />;
+  }
+  const fresh = model.rows?.find((k) => k.apiKey === secret?.apiKey);
   return (
     <section className="manage">
       <Heading
@@ -342,6 +380,14 @@ export function Keys() {
             <button className="submit buyAct" onClick={() => save(undefined)}>
               已保存，关闭
             </button>
+            {user && fresh && (
+              <button
+                className="submit"
+                onClick={() => void model.run(() => connect(fresh, secret), '')}
+              >
+                已保存，进入子账户
+              </button>
+            )}
           </section>
         ) : (
           <form
@@ -423,6 +469,7 @@ export function Keys() {
                   <td className="key-addresses">{k.ip || '未限制'}</td>
                   <td>{date(k.created)}</td>
                   <td>
+                    {user && !secret && <button onClick={() => select(k)}>子账户</button>}
                     <button
                       onClick={() => {
                         if (
