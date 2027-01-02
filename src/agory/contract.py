@@ -14,6 +14,7 @@ from agory import (
     funding,
     iceberg,
     rsi,
+    subaccounts,
     trailing,
     twap,
 )
@@ -40,6 +41,7 @@ _QUERIES = {
     **algo.QUERIES,
     'balance': 'ccy',
     'balances': 'ccy',
+    'list': subaccounts.FILTERS,
     'transfer-state': 'transId clientId type',
     'max-withdrawal': 'ccy',
     'account-rate-limit': '',
@@ -95,6 +97,7 @@ _ENUMS = {
 }
 _SETTINGS = {
     **algo.BODIES,
+    subaccounts.CREATE: ('subAcct type label', 'subAcct type'),
     funding.TRANSFER: ('type ccy amt from to loanTrans omitPosRisk clientId', 'ccy amt from to'),
     account_mode.SWITCH: ('acctLv', 'acctLv'),
     account_mode.FEE_TYPE: ('feeType', 'feeType'),
@@ -105,6 +108,7 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'create-subaccount': {'subAcct': 'alpha01', 'type': '1', 'label': 'strategy1'},
     'transfer': {'ccy': 'USDT', 'amt': '1', 'from': '18', 'to': '6', 'clientId': 'walletA'},
     'set-account-level': {'acctLv': '2'},
     'set-fee-type': {'feeType': '0'},
@@ -232,6 +236,11 @@ def _instructions(path: str) -> Schema:
                 rules.append(_choices('newPx', 'newSz', 'attachAlgoOrds'))
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
+    if path == subaccounts.CREATE:
+        props = item['properties']
+        props['subAcct']['pattern'] = '^' + subaccounts.NAME.pattern + '$'
+        props['type'] = {'type': 'string', 'const': '1'}
+        props['label'].update(minLength=6, maxLength=32)
     if path == funding.TRANSFER:
         props = item['properties']
         props['amt']['description'] = 'Positive amount in units of ccy.'
@@ -553,6 +562,11 @@ def _components() -> dict[str, Schema]:
             + execution
         ),
         'BillType': _object('type typeDesc', subTypeDetails=_array(_object('subType subTypeDesc'))),
+        'SubAccount': _object(
+            'type subAcct uid label mobile ts subAcctLv firstLvSubAcct',
+            frozenFunc=_array({'type': 'string'}),
+            **{k: {'type': 'boolean'} for k in ('enable', 'gAuth', 'canTransOut', 'ifDma')},
+        ),
         'FundingBill': _object('billId ccy clientId balChg bal type notes ts'),
         'Bill': _object(
             'billId ccy ts bal balChg posBalChg type subType instId instType ordId clOrdId tag tradeId fillTime execType px sz pnl fee notes mgnMode'
@@ -618,6 +632,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'subtypes': 'BillType',
         'bills': 'FundingBill' if path in asset_bills.PARAMS else 'Bill',
         'bills-history': 'FundingBill',
+        'list': 'SubAccount',
         'bills-archive': 'Bill',
         'positions': 'Position',
         'positions-history': 'ClosedPosition',
@@ -630,6 +645,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         return _reference(refs[name])
     names = {
         'time': 'ts',
+        'create-subaccount': 'subAcct label uid ts',
         'balances': 'ccy bal frozenBal availBal',
         'transfer': 'transId clientId ccy from amt to',
         'transfer-state': 'transId clientId ccy amt type from to subAcct instId toInstId state',
@@ -690,6 +706,27 @@ def _strategy_query(operation: Schema, path: str) -> None:
         operation['description'] += ' Supply state or algoId.'
 
 
+def _account_query(operation: Schema, path: str, fields_by_name: Schema) -> None:
+    if path in asset_bills.PARAMS:
+        fields_by_name['thirdPartyType']['enum'] = ['1', '2', '5']
+        fields_by_name['limit']['default'] = '100'
+        fields_by_name['before']['description'] = 'Newer than this timestamp in milliseconds.'
+        fields_by_name['after']['description'] = 'Older than this timestamp in milliseconds.'
+        if path == asset_bills.HISTORY:
+            fields_by_name['pagingType'].update(enum=['1', '2'], default='1')
+            fields_by_name['after']['description'] += ' With pagingType=2 use a bill ID instead.'
+    if path == subaccounts.LIST:
+        fields_by_name['enable']['enum'] = ['true', 'false']
+        fields_by_name['limit']['default'] = '100'
+        fields_by_name['before']['description'] = 'Created after this timestamp in milliseconds.'
+        fields_by_name['after']['description'] = 'Created before this timestamp in milliseconds.'
+    if path == funding.STATUS:
+        operation['description'] = (
+            'Query one transfer within two weeks. Supply transId or clientId. transId takes precedence.'
+        )
+        fields_by_name['type']['enum'] = ['0']
+
+
 def _describe_query(operation: Schema, path: str, name: str) -> None:
     fields = asset_bills.PARAMS[path] if path in asset_bills.PARAMS else _QUERIES[name]
     operation['parameters'] = [_parameter(k) for k in fields.split()]
@@ -706,19 +743,7 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         'adjust-leverage-info',
     ):
         fields_by_name['instType']['enum'] = ['SWAP']
-    if path in asset_bills.PARAMS:
-        fields_by_name['thirdPartyType']['enum'] = ['1', '2', '5']
-        fields_by_name['limit']['default'] = '100'
-        fields_by_name['before']['description'] = 'Newer than this timestamp in milliseconds.'
-        fields_by_name['after']['description'] = 'Older than this timestamp in milliseconds.'
-        if path == asset_bills.HISTORY:
-            fields_by_name['pagingType'].update(enum=['1', '2'], default='1')
-            fields_by_name['after']['description'] += ' With pagingType=2 use a bill ID instead.'
-    if path == funding.STATUS:
-        operation['description'] = (
-            'Query one transfer within two weeks. Supply transId or clientId. transId takes precedence.'
-        )
-        fields_by_name['type']['enum'] = ['0']
+    _account_query(operation, path, fields_by_name)
     if name == 'insurance-fund':
         operation['description'] = 'USDT perpetual security fund movements over the last 30 days.'
         fields_by_name['type']['enum'] = list(fund.TYPES)
@@ -777,6 +802,10 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
         operation['security'] = [{k: [] for k in _HEADER_AUTH}]
         operation['description'] = (
             'Sign the exact path, query string and body with a simulator API key.'
+        )
+    if path == subaccounts.CREATE:
+        operation['description'] += (
+            ' Requires an IP-bound master trade key. Standard sub-accounts only.'
         )
     if write:
         if path in EXPIRING:

@@ -28,6 +28,8 @@ class Rule:
 # Each key includes its HTTP method. A query and a placement share a path,
 # but must never share a window. The caller supplies the IP or authenticated UID.
 RULES = {
+    'POST /api/v5/users/subaccount/create-subaccount': Rule(1, ms=1000),
+    'GET /api/v5/users/subaccount/list': Rule(20),
     'GET /api/v5/asset/bills': Rule(6, ms=1000),
     'GET /api/v5/asset/bills-history': Rule(1, ms=1000),
     'GET /api/v5/asset/balances': Rule(6, ms=1000),

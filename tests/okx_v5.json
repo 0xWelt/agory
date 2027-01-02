@@ -497,6 +497,18 @@
       "reference": "funding-account-rest-api-asset-bills-history",
       "params": "ccy type thirdPartyType clientId after before limit pagingType",
       "data": "billId ccy clientId balChg bal type notes ts"
+    },
+    "POST /api/v5/users/subaccount/create-subaccount": {
+      "id": "R76",
+      "reference": "sub-account-rest-api-create-sub-account",
+      "params": "!subAcct !type label pwd",
+      "data": "subAcct label uid ts"
+    },
+    "GET /api/v5/users/subaccount/list": {
+      "id": "R77",
+      "reference": "sub-account-rest-api-get-sub-account-list",
+      "params": "enable subAcct after before limit",
+      "data": "type enable:boolean subAcct uid label mobile gAuth:boolean frozenFunc:array canTransOut:boolean ts subAcctLv firstLvSubAcct ifDma:boolean"
     }
   },
   "ws": {

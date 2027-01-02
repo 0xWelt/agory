@@ -78,7 +78,7 @@ def test_post_examples_in_order_and_batch_forms():
     with TestClient(app, client=LOCAL) as web:
         spec = app.openapi()['paths']
         assert web.post(SESSION, json=ADMIN).json()['admin']
-        key = app.state.identity.new_key('admin', 'docs', trade=True)
+        key = app.state.identity.new_key('admin', 'docs', trade=True, ip=LOCAL[0])
         ex = app.state.exchange
         ex.create_account('other')
         ex.credit('other', 'USDT', '10000')
@@ -137,6 +137,7 @@ def test_post_examples_in_order_and_batch_forms():
         }
         assert not ex.positions('admin')
         assert send('/api/v5/asset/transfer')['transId'].isdigit()
+        assert send('/api/v5/users/subaccount/create-subaccount')['subAcct'] == 'alpha01'
         assert seen == set(PRIVATE_POST)
 
 

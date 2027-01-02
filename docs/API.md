@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 75 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 77 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -103,6 +103,8 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 
 | Operation | Local behavior |
 | --- | --- |
+| `POST /api/v5/users/subaccount/create-subaccount` | Create a first-level standard account under the signing master using an IP-bound trade key |
+| `GET /api/v5/users/subaccount/list` | List the master's sub-accounts, with optional status, name and creation-time filters |
 | `GET /api/v5/asset/balances` | Positive funding balances, optionally filtered by up to 20 comma-separated currencies |
 | `POST /api/v5/asset/transfer` | Move a simulated asset between the same owner's funding (`6`) and trading (`18`) accounts |
 | `GET /api/v5/asset/bills` | Funding movements over the past month |
@@ -158,6 +160,23 @@ The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-p
 [Pagination](https://www.okx.com/docs-v5/trick_en/) uses exclusive `after` (older) and `before` (newer) cursors. Orders use `ordId`, fills and bills use their own `billId` cursors, and position history uses `uTime`. Use `tradeId` and `ordId` to match executions to ledger entries. Results are newest first. With only `before`, the closest newer IDs are returned. Position history instead returns the most recent entries and keeps equal timestamps together. Private pages default to 100 records. The activity table shows the latest page.
 
 Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
+
+## Sub-accounts
+
+Use a master account's IP-bound trade key to
+[create a standard sub-account](https://www.okx.com/docs-v5/en/#sub-account-rest-api-create-sub-account)
+with `{"subAcct":"alpha01","type":"1","label":"strategy1"}`. Names follow the
+[login name rules](https://www.okx.com/help/what-is-sub-account) and use 6–20 ASCII letters
+and digits, including at least one letter. An optional label takes 6–32 printable characters.
+The simulator uses the account name as its UID and starts each member with no funds.
+Independent business logins, custody, broker and second-level accounts are outside this scope.
+An unbound key is denied with the standard permission error locally. The precise live
+rejection code and account-specific creation quota remain unverified.
+
+[Listing](https://www.okx.com/docs-v5/en/#sub-account-rest-api-get-sub-account-list)
+requires the master key and accepts `subAcct`, `enable`, `after`, `before` and `limit`
+(up to 100). The two time cursors are exclusive creation timestamps, in milliseconds.
+Use a full name to distinguish accounts created in the same millisecond.
 
 ## Funding account
 
