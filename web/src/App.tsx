@@ -195,7 +195,7 @@ export function Terminal({
                   kind={strategy}
                   pick={selectStrategy}
                   onPlaced={placed}
-                  context={{ instrument: m, last: t.last, ...state }}
+                  context={{ instrument: m, last: t.last, level: settings?.acctLv, ...state }}
                   refresh={refresh}
                 />
               ) : swap ? (

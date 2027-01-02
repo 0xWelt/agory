@@ -123,18 +123,23 @@ export function attach(p: Protection, entry: Entry): Out {
 }
 
 // REST order rows also carry a nested array, unlike the scalar fields in the table.
-export function attachments(raw: unknown): Row[] {
+export function attachments(raw: unknown, trigger = false): Row[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter(
     (r): r is Row =>
       !!r &&
       typeof r === 'object' &&
-      'attachAlgoId' in r &&
+      (trigger ? !('attachAlgoId' in r) && Object.keys(r).length > 0 : 'attachAlgoId' in r) &&
       Object.values(r).every((v) => typeof v === 'string'),
   );
 }
 
-export function protectionChanges(original: Row[], pending: Row[], entry: Entry): Out {
+export function protectionChanges(
+  original: Row[],
+  pending: Row[],
+  entry: Entry,
+  trigger = false,
+): Out {
   const changes: Row[] = [];
   const m = entry.instrument;
   if (original.length !== pending.length) return { error: '请重新打开附带策略' };
@@ -143,8 +148,12 @@ export function protectionChanges(original: Row[], pending: Row[], entry: Entry)
   let qty = 0n;
   for (const [i, item] of original.entries()) {
     const row = pending[i];
-    const change: Row = { attachAlgoId: item.attachAlgoId };
-    if (!item.attachAlgoId || item.attachAlgoId !== row.attachAlgoId)
+    const change: Row = trigger ? {} : { attachAlgoId: item.attachAlgoId };
+    if (
+      trigger
+        ? original.length !== 1 || item.attachAlgoId || row.attachAlgoId
+        : !item.attachAlgoId || item.attachAlgoId !== row.attachAlgoId
+    )
       return { error: '附带策略已更新，请重新打开' };
     for (const side of ['tp', 'sl'] as const) {
       const key = side + 'TriggerPx',
@@ -200,7 +209,19 @@ export function protectionChanges(original: Row[], pending: Row[], entry: Entry)
         return { error: '请检查移动止损参数' };
       change['new' + key[0].toUpperCase() + key.slice(1)] = row[key];
     }
-    if (Object.keys(change).length > 1) changes.push(change);
+    if (trigger) {
+      for (const leg of ['Tp', 'Sl']) {
+        const prefix = 'new' + leg;
+        const side = leg.toLowerCase();
+        const ratio = change[prefix + 'TriggerRatio'];
+        const key = prefix + 'TriggerPx';
+        if (change[key] || (ratio && ratio !== '0') || change[prefix + 'OrdPx']) {
+          change[prefix + 'OrdPx'] = row[side + 'OrdPx'];
+          if (!ratio) change[key] = row[side + 'TriggerPx'];
+        }
+      }
+    }
+    if (Object.keys(change).length > (trigger ? 0 : 1)) changes.push(change);
   }
   if (qty && (!positive(entry.qty) || units(entry.qty) !== qty))
     return { error: '各档张数之和应等于主单张数' };

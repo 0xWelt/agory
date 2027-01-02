@@ -36,6 +36,7 @@ export const draft = () => ({
 });
 export type Draft = ReturnType<typeof draft>;
 export type Context = {
+  level?: string;
   instrument: Row;
   last: string;
   mark?: string;
@@ -181,7 +182,7 @@ export function sizeUnit(row: Row) {
   return quoteOrder(row) ? quote : base;
 }
 
-export function amendments(row: Row, values: Row, market: Row): Request | undefined {
+export function amendments(row: Row, values: Row, market: Row, cover?: Row[]): Request | undefined {
   const body: Request = { instId: row.instId, algoId: row.algoId };
   if (slicing(row.ordType) || ['move_order_stop', 'chase'].includes(row.ordType)) return;
   if (!row.closeFraction && values.sz !== row.sz) {
@@ -205,7 +206,14 @@ export function amendments(row: Row, values: Row, market: Row): Request | undefi
       (row.ordPx !== '-1' && !aligned(values.ordPx, market.tickSz))
     )
       return;
-    if (!body.newSz && row.triggerPx === values.triggerPx && row.ordPx === values.ordPx) return;
+    if (cover?.length) body.attachAlgoOrds = cover;
+    if (
+      !body.newSz &&
+      !body.attachAlgoOrds &&
+      row.triggerPx === values.triggerPx &&
+      row.ordPx === values.ordPx
+    )
+      return;
     body.newTriggerPx = values.triggerPx;
     body.newOrdPx = values.ordPx;
     body.newTriggerPxType = row.triggerPxType;

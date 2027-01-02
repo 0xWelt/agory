@@ -14,77 +14,14 @@ import {
   type Context,
   type Kind,
   type Feed,
-  type Leg,
 } from './strategies';
 
-import { Field } from './Field';
+import { Field, Prices } from './Field';
+import { ProtectionForm, ProtectionSummary, EditProtection } from './Attached';
+import { useProtection, attachments, protectionChanges } from './protection';
 import { SliceTicket } from './SliceTicket';
 import { slicing, sliceSummary, sliceStatus } from './slices';
 
-export function Prices({
-  name,
-  value,
-  update,
-  swap,
-  full,
-  chasing = false,
-  quote,
-}: {
-  name: string;
-  value: Leg;
-  update: (value: Leg) => void;
-  swap: boolean;
-  full: boolean;
-  chasing?: boolean;
-  quote: string;
-}) {
-  return (
-    <div className="leg">
-      <div className="row">
-        <strong>{name}</strong>
-        {swap ? (
-          <select
-            aria-label={name + '参考价'}
-            value={value.feed}
-            onChange={(e) => update({ ...value, feed: e.target.value as Feed })}
-          >
-            {Object.entries(feeds).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <small>最新价</small>
-        )}
-        {!full && (
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={value.market}
-              onChange={(e) => update({ ...value, market: e.target.checked })}
-            />
-            {name}后市价
-          </label>
-        )}
-      </div>
-      <Field
-        name={name + '价'}
-        unit={quote}
-        value={value.trigger}
-        change={(trigger) => update({ ...value, trigger })}
-      />
-      {!value.market && !full && !chasing && (
-        <Field
-          name={name + '委托价'}
-          unit={quote}
-          value={value.px}
-          change={(px) => update({ ...value, px })}
-        />
-      )}
-    </div>
-  );
-}
 function ChaseTicket({
   d,
   quote,
@@ -150,8 +87,23 @@ export function StrategyTicket({
   const all = swap && stops && d.closing && d.full;
   const amount = quoteSize(d, kind, swap);
   const { order, error } = strategy(kind, d, c);
+  const protect = useProtection(
+    {
+      instrument: c.instrument,
+      buy: d.buy,
+      qty: d.qty,
+      price: d.entry.market ? d.entry.trigger : d.entry.px,
+    },
+    kind === 'trigger' && !chasing && !d.closing && c.level === '2',
+  );
   function change(values: Partial<Draft>) {
     report('');
+    if (
+      ('buy' in values && values.buy !== d.buy) ||
+      ('closing' in values && values.closing !== d.closing) ||
+      values.advanced === 'chase'
+    )
+      protect.reset();
     set((prev) => ({ ...prev, ...values }));
   }
   const leg = (id: 'entry' | 'tp' | 'sl', name: string) => (
@@ -185,11 +137,12 @@ export function StrategyTicket({
         ? '买入'
         : '卖出';
   async function submit() {
-    if (!order || busy) return;
+    if (!order || busy || protect.error) return;
     lock(true);
     report('');
     try {
-      const [ack] = await api('trade/order-algo', order);
+      const [ack] = await api('trade/order-algo', { ...order, ...protect.request });
+      protect.reset();
       report('最近提交 · 策略单 ' + ack.algoId);
       onPlaced?.(ack.algoId);
       set((current) => ({ ...current, qty: '' }));
@@ -208,6 +161,7 @@ export function StrategyTicket({
             aria-label="策略类型"
             value={kind}
             onChange={(e) => {
+              protect.reset();
               pick(e.target.value as Kind);
               const next = changeKind(d);
               if (slicing(e.target.value) && c.mode === 'net_mode') next.closing = false;
@@ -379,9 +333,19 @@ export function StrategyTicket({
               </span>
             </div>
           ))}
+        {protect.form && (
+          <ProtectionForm
+            {...protect.form}
+            trigger
+            update={(value) => {
+              report('');
+              protect.form?.update(value);
+            }}
+          />
+        )}
         <button
           className={'submit ' + (d.buy ? 'buyAct' : 'sellAct')}
-          disabled={!order || busy}
+          disabled={!order || busy || !!protect.error}
           onClick={() => void submit()}
         >
           {busy ? '提交中…' : action + ' · ' + kinds[kind]}
@@ -389,6 +353,7 @@ export function StrategyTicket({
         <div role="status">
           {notice ||
             error ||
+            protect.error ||
             (sliced
               ? kind === 'twap'
                 ? '分批尝试成交，未成交部分自动撤回。'
@@ -498,7 +463,20 @@ function Edit({
     ...(chase?.maxChaseVal ? { maxChaseVal: '最大追价' } : {}),
     sz: '数量',
   };
-  const changes = amendments(row, editing, market);
+  const cover = attachments(row.attachAlgoOrds, true);
+  const [pending, update] = useState(cover);
+  const edits = protectionChanges(
+    cover,
+    pending,
+    {
+      instrument: market,
+      buy: row.side === 'buy',
+      qty: editing.sz,
+      price: editing.ordPx === '-1' ? editing.triggerPx : editing.ordPx,
+    },
+    true,
+  );
+  const changes = edits.error ? undefined : amendments(row, editing, market, edits.attachAlgoOrds);
   return (
     <fieldset disabled={busy} className="amend-strategy">
       {Object.keys(fields)
@@ -519,6 +497,19 @@ function Edit({
             change={(v) => set({ ...editing, [k]: v })}
           />
         ))}
+      {!!cover.length && (
+        <EditProtection
+          original={cover}
+          rows={pending}
+          change={update}
+          quote={row.instId.split('-')[1]}
+        />
+      )}
+      {edits.error && (
+        <small role="alert" className="neg">
+          {edits.error}
+        </small>
+      )}
       <button disabled={!changes} onClick={() => changes && submit(changes)}>
         确认修改
       </button>
@@ -664,6 +655,7 @@ function StrategyLine({
   const sliced = slicing(r.ordType);
   const adjustable = !sliced && !['move_order_stop', 'chase'].includes(r.ordType);
   const spawned = spawnId(r);
+  const cover = attachments(r.attachAlgoOrds, true);
   const action = r.actualSide === 'tp' ? '止盈' : r.actualSide === 'sl' ? '止损' : '';
   return (
     <>
@@ -690,7 +682,10 @@ function StrategyLine({
             )
           )}
         </td>
-        <td>{description(r)}</td>
+        <td>
+          {description(r)}
+          {cover.length > 0 && <ProtectionSummary rows={cover} />}
+        </td>
         <td>
           {sliced ? (
             <>
