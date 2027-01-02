@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import attached, chase, stops, trailing, twap
+from agory import attached, chase, iceberg, stops, trailing, twap
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
@@ -28,7 +28,9 @@ CANCEL = BASE + 'cancel-algos'
 AMEND = BASE + 'amend-algos'
 PENDING = BASE + 'orders-algo-pending'
 HISTORY = BASE + 'orders-algo-history'
-KINDS = ('trigger', *stops.KINDS, trailing.KIND, chase.KIND, twap.KIND)
+_EXECUTION = {chase.KIND: chase.place, twap.KIND: twap.place, iceberg.KIND: iceberg.place}
+KINDS = ('trigger', *stops.KINDS, trailing.KIND, *_EXECUTION)
+_EXECUTION_FIELDS = set((twap.FIELDS + ' ' + iceberg.FIELDS + ' ' + chase.FIELDS).split())
 READ = (PLACE, PENDING, HISTORY)
 WRITE = (PLACE, CANCEL, AMEND)
 _IDS = 'algoId algoClOrdId'
@@ -47,7 +49,9 @@ BODIES = {
         + ' '
         + chase.FIELDS
         + ' '
-        + twap.FIELDS,
+        + twap.FIELDS
+        + ' '
+        + iceberg.FIELDS,
         'instId tdMode side ordType',
     ),
     AMEND: (
@@ -71,7 +75,7 @@ def _validate(p: Row, path: str) -> None:
     if p.keys() - set(allowed.split()) or any(
         not isinstance(value, bool if key in ('cxlOnFail', 'reduceOnly', 'cxlOnClosePos') else str)
         for key, value in p.items()
-        if key != 'advChaseParams'
+        if key not in ('advChaseParams', 'triggerParams')
     ):
         raise ExchangeError('51000', 'Invalid strategy order parameter')
     for name, length in (('algoClOrdId', 32), ('reqId', 32), ('tag', 16)):
@@ -103,10 +107,7 @@ def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int | str:
 
 def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     market = ex.instrument(p['instId'])
-    if p.get('ordType') not in KINDS or p.get('side') not in (
-        'buy',
-        'sell',
-    ):
+    if p.get('ordType') not in KINDS or p.get('side') not in ('buy', 'sell'):
         raise ExchangeError('51000', 'Invalid ordType or side')
     client = p.get('algoClOrdId', '')
     if client and attached.reserved(ex, owner, client):
@@ -115,16 +116,11 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         raise ExchangeError('51065', 'algoClOrdId already exists')
     if 'advChaseParams' in p and p['ordType'] != 'trigger':
         raise ExchangeError('51000', 'Unexpected advChaseParams')
-    if p['ordType'] == twap.KIND:
+    if handler := _EXECUTION.get(p['ordType']):
         pos, lever = stops.mode_for(ex, owner, market, p)
-        return twap.place(ex, owner, market, p, pos, lever)
-    if p.keys() & set(twap.FIELDS.split()):
-        raise ExchangeError('51000', 'Unexpected TWAP parameters')
-    if p['ordType'] == chase.KIND:
-        pos, lever = stops.mode_for(ex, owner, market, p)
-        return chase.place(ex, owner, market, p, pos, lever)
-    if p.keys() & set(chase.FIELDS.split()):
-        raise ExchangeError('51000', 'Unexpected chase parameters')
+        return handler(ex, owner, market, p, pos, lever)
+    if p.keys() & _EXECUTION_FIELDS:
+        raise ExchangeError('51000', 'Unexpected execution parameters')
     if p['ordType'] == trailing.KIND:
         if p.keys() & set(
             stops.FIELDS.split()
@@ -237,7 +233,7 @@ def _current(ex: Exchange, owner: str, p: Row, path: str) -> Trigger:
         if old and old.symbol == p['instId'] and old.triggered:
             raise ExchangeError('51416', 'Order has been triggered')
         raise ExchangeError('51400', 'Order has been filled, canceled or does not exist')
-    if path == AMEND and old.kind in (trailing.KIND, chase.KIND, twap.KIND):
+    if path == AMEND and old.kind in (trailing.KIND, chase.KIND, twap.KIND, iceberg.KIND):
         raise ExchangeError('51506', 'This order type cannot be amended')
     return old
 
@@ -273,7 +269,9 @@ def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
                     previous, state='canceled', updated=ex.store.clock(), request='', amendment=''
                 )
             )
-        if order.kind == chase.KIND:
+        if path == CANCEL and order.ice:
+            iceberg.stop(ex, order)
+        elif order.kind == chase.KIND:
             if path == CANCEL:
                 ex._cancel(ex.get_order(owner, order.child), 'user')
         else:
@@ -315,7 +313,7 @@ def execute(ex: Exchange, owner: str, path: str, body: object) -> list[Row]:
     return [_one(ex, owner, path, body)]
 
 
-def row(order: Trigger, *, event: bool = False) -> Row:
+def row(order: Trigger, *, event: bool = False, listing: bool = False) -> Row:
     px = fmt(order.price) if order.price else '-1'
     value: Row = {
         'instType': inst_type(order.symbol),
@@ -354,6 +352,8 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         value.update(chase.fields(order))
     elif order.chase:
         value.update(ordPx='', advChaseParams=[chase.parameters(order.chase)])
+    if order.ice:
+        value.update(iceberg.fields(order, listing=listing))
     if order.slices:
         value.update(twap.fields(order.slices))
     if order.kind == trailing.KIND:
@@ -381,6 +381,9 @@ def advanced_row(order: Trigger, now: int) -> Row:
     """The advanced channel has a different wire table from orders-algo."""
     data = row(order, event=True)
     keys = 'instType instId ccy ordId algoId clOrdId sz side posSide tdMode tgtCcy lever state triggerPx ordPx actualSz actualPx tag actualSide triggerTime cTime callbackRatio callbackSpread activePx moveTriggerPx failCode algoClOrdId reduceOnly tradeQuoteCcy'
+    if order.ice:
+        keys += ' szLimit pxLimit count'
+        data['count'] = str(order.ice.count)
     if order.slices:
         keys += ' ' + twap.FIELDS + ' count'
         data['count'] = str(order.slices.count)
@@ -431,5 +434,5 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
         and (not state or state == order.state)
         and p.get('instType', inst_type(order.symbol)) == inst_type(order.symbol)
     )
-    page = [row(order) for order in islice(matches, limit)]
+    page = [row(order, listing=True) for order in islice(matches, limit)]
     return page[::-1] if newer else page

@@ -254,6 +254,13 @@ def _drain(ex: Exchange, points: deque[tuple[str, str, int, int]]) -> None:
             if item.state != 'live':
                 # Another leg in this batch can have consumed the same OCO order.
                 continue
+            if item.ice:
+                now = ex.store.clock()
+                save(
+                    ex,
+                    replace(item, triggered=now, updated=now, ice=replace(item.ice, started=True)),
+                )
+                continue
             if item.kind == trailing.KIND and (not item.extreme or oid < 0):
                 save(ex, trailing.update(item, price, ex.store.clock()))
                 continue

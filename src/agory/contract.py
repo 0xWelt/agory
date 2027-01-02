@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from agory import account_mode, algo, attached, caa, chase, contract_data, trailing, twap
+from agory import account_mode, algo, attached, caa, chase, contract_data, iceberg, trailing, twap
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -248,6 +248,20 @@ def _strategy(item: Schema, path: str) -> None:
         item['properties']['advChaseParams'] = {**_array(nested), 'minItems': 1, 'maxItems': 1}
     if path == algo.PLACE:
         item['properties']['ordType']['enum'] = list(algo.KINDS)
+        item['properties']['aggressiveness']['enum'] = list(iceberg.PREFERENCES)
+        item['properties']['lmtOrderNumber']['enum'] = ['1', '2', '3', '4', '5']
+        start = _object(iceberg.START)
+        start.update(required=['triggerAction', 'triggerStrategy'], additionalProperties=False)
+        start['properties']['triggerAction']['const'] = 'start'
+        start['properties']['triggerStrategy']['enum'] = ['instant', 'price']
+        start.update(
+            {
+                'if': {'properties': {'triggerStrategy': {'const': 'price'}}},
+                'then': {'required': ['triggerPx']},
+                'else': {'not': {'required': ['triggerPx']}},
+            }
+        )
+        item['properties']['triggerParams'] = {**_array(start), 'maxItems': 1}
         for k in ('chaseType', 'maxChaseType'):
             item['properties'][k]['enum'] = list(chase.UNITS)
         item['dependentRequired'] = {
@@ -263,7 +277,27 @@ def _strategy(item: Schema, path: str) -> None:
                     'required': ['sz', 'szLimit', 'pxLimit', 'timeInterval'],
                     'oneOf': [{'required': ['pxVar']}, {'required': ['pxSpread']}],
                 },
-                'else': {'not': {'anyOf': [{'required': [f]} for f in twap.FIELDS.split()]}},
+                'else': {
+                    'not': {
+                        'anyOf': [{'required': [f]} for f in ('pxVar', 'pxSpread', 'timeInterval')]
+                    }
+                },
+            },
+            {
+                'if': {'properties': {'ordType': {'const': iceberg.KIND}}},
+                'then': {'required': ['sz', 'szLimit', 'aggressiveness', 'lmtOrderNumber']},
+                'else': {
+                    'not': {
+                        'anyOf': [
+                            {'required': [f]}
+                            for f in ('aggressiveness', 'lmtOrderNumber', 'triggerParams')
+                        ]
+                    }
+                },
+            },
+            {
+                'if': {'properties': {'ordType': {'not': {'enum': [twap.KIND, iceberg.KIND]}}}},
+                'then': {'not': {'anyOf': [{'required': ['szLimit']}, {'required': ['pxLimit']}]}},
             },
             {
                 'if': {'properties': {'ordType': {'const': 'chase'}}},
@@ -374,6 +408,13 @@ def _components() -> dict[str, Schema]:
         ),
     )
     execution = 'tradeId fillPx fillSz fillTime'
+    strategy = _object(
+        'pxVar pxSpread szLimit pxLimit timeInterval chaseType chaseVal maxChaseType maxChaseVal amendPxOnTriggerType callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
+        ordIdList=_array({'type': 'string'}),
+        subAlgoIdList=_array({'type': 'string'}),
+        advChaseParams=_array(_object(chase.FIELDS)),
+        attachAlgoOrds=_array({'type': 'object'}),
+    )
     listing = 'initPxLmtPct floatPxLmtPct maxPxLmtPct instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
     return {
         'Instrument': _object(listing, instIdCode=integer),
@@ -393,13 +434,16 @@ def _components() -> dict[str, Schema]:
         'PlaceReceipt': _object('ordId clOrdId ts sCode sMsg tag subCode'),
         'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
         'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
-        'StrategyOrder': _object(
-            'pxVar pxSpread szLimit pxLimit timeInterval chaseType chaseVal maxChaseType maxChaseVal amendPxOnTriggerType callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
-            ordIdList=_array({'type': 'string'}),
-            subAlgoIdList=_array({'type': 'string'}),
-            advChaseParams=_array(_object(chase.FIELDS)),
-            attachAlgoOrds=_array({'type': 'object'}),
-        ),
+        'StrategyOrder': strategy,
+        'StrategyListItem': {
+            'type': 'object',
+            'properties': {
+                **strategy['properties'],
+                'lmtOrderNumber': {'type': 'string'},
+                'aggressiveness': {'type': 'string'},
+                'triggerParams': _array(_object(iceberg.START)),
+            },
+        },
         'Order': _object(
             'instId instType ordId algoId algoClOrdId source clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy tradeQuoteCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
             + execution,
@@ -445,7 +489,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
             else 'algoId algoClOrdId clOrdId sCode sMsg tag'
         )
     if path in algo.READ:
-        return _reference('StrategyOrder')
+        return _reference('StrategyOrder' if path == algo.PLACE else 'StrategyListItem')
     if write and path in ORDER_POST:
         receipt = {
             'order': 'PlaceReceipt',

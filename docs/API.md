@@ -86,7 +86,7 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
-| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO, trailing stop, TWAP or perpetual chase order |
+| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO, trailing stop, TWAP, smart iceberg or perpetual chase order |
 | `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
 | `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
@@ -204,6 +204,18 @@ A perpetual entry can split a take profit into two to ten conditional targets. S
 Place `ordType=move_order_stop` with either `callbackRatio` (for example `0.05` for 5%) or a fixed price distance in `callbackSpread`. Optionally supply `activePx` to wait for a price crossing before tracking starts. A sell follows the highest trade since activation, a buy follows the lowest. A reversal by the specified distance submits a market child with `source=25`. No funds are reserved while tracking. The current level is `moveTriggerPx`. Use the strategy cancellation route to stop tracking. Trailing stops cannot be amended.
 
 Subscribe to [algo-advance](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-ws-advance-algo-orders-channel) after logging in on the business socket. It sends the matching live strategies first, then changes. Filters include `instType`, `instId` and `algoId`. Trailing stops appear on this channel separately from `orders-algo`.
+
+## Smart iceberg orders
+
+Use [smart iceberg](https://www.okx.com/help/comprehensive-upgrade-of-the-iceberg-bot) on spot or perpetual markets to split a target across up to five visible limit orders. The following body starts immediately on a market with bids and asks.
+
+```json
+{"instId":"BTC-USDT","tdMode":"cash","side":"buy","ordType":"smart_iceberg","sz":"6","szLimit":"1","lmtOrderNumber":"3","aggressiveness":"mid"}
+```
+
+A buy starts at the best ask for `radical`, the midpoint for `mid`, or the best bid for `conservative`. Lower orders follow the [price ladder](https://www.okx.com/zh-hans/help/introduction-to-trading-bot-mode). A sell uses the opposite sides. The simulator treats `szLimit` as the minimum slice amount, joining a smaller tail to the preceding slice. Risk passes replenish filled levels, keep unchanged quotes in place and skip the strategy's own quotes when computing the next ladder. `pxLimit` bounds the submitted prices. A last price outside that bound pauses the strategy and releases visible orders.
+
+Leave `triggerParams` empty for immediate activation or use `[{"triggerAction":"start","triggerStrategy":"price","triggerPx":"102"}]` to start on a crossing of the last trade. Query the strategy list for its settings. The `algo-advance` channel carries the cumulative child count, quantity and average execution price. Match ordinary orders using the returned `algoId`. Cancel the parent with `cancel-algos` to pull the entire ladder. The local scheduler stops after an individual child is canceled by a user or by risk controls.
 
 ## Time-weighted orders
 
