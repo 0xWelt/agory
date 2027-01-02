@@ -112,11 +112,10 @@ def validate_kind(taker: Order) -> None:
 def crosses(taker: Order, maker: Order) -> bool:
     if maker.symbol != taker.symbol or not maker.active or maker.side == taker.side:
         return False
-    if taker.kind == 'market':
-        return True
     if not taker.price:
-        # An unavailable side limit cannot be treated as an unbounded sweep.
-        return False
+        # Spot sweeps and forced liquidation can be unpriced. An optimal
+        # limit IOC without a limit cannot execute.
+        return taker.kind == 'market'
     return maker.price <= taker.price if taker.buying else maker.price >= taker.price
 
 
@@ -177,6 +176,7 @@ class OrderBook:
     bids: _Side = field(default_factory=_Side)
     asks: _Side = field(default_factory=_Side)
     orders: dict[str, Order] = field(default_factory=dict)
+    markets: dict[str, Order] = field(default_factory=dict)
 
     def opposite(self, taker: Order) -> _Side:
         return self.asks if taker.buying else self.bids
@@ -184,6 +184,7 @@ class OrderBook:
     def update(self, sequence: int, active: Iterable[Order], closed: Iterable[str]) -> None:
         for key in closed:
             if old := self.orders.pop(key, None):
+                self.markets.pop(key, None)
                 (self.bids if old.buying else self.asks).remove(old)
         # Last update time can differ from queue priority, including at startup.
         for order in sorted(active, key=lambda o: o.priority):
@@ -193,6 +194,8 @@ class OrderBook:
                 side.remove(old)
             side.add(order)
             self.orders[order.id] = order
+            if order.kind == 'market' and order.mode != 'cash' and order.price:
+                self.markets[order.id] = order
         self.sequence = sequence
 
     def depth(self, limit: int) -> dict[str, list[tuple[int, int, int]]]:
@@ -246,7 +249,10 @@ def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
                 return Plan(tuple(actions))
     if left and taker.kind == 'fok':
         return Plan((), 'fok')
-    incomplete = (left or budget) and taker.kind in ('ioc', 'optimal_limit_ioc', 'market')
+    immediate = taker.kind in ('ioc', 'optimal_limit_ioc') or (
+        taker.kind == 'market' and not taker.price
+    )
+    incomplete = (left or budget) and immediate
     return Plan(tuple(actions), reason or ('unfilled' if incomplete else ''))
 
 

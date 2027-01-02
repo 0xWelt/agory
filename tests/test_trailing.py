@@ -77,7 +77,7 @@ def test_trailing_buy_low_watermark_and_gap() -> None:
 @pytest.mark.parametrize('hedge', [False, True])
 def test_swap_reduces_only_the_target_position(*, hedge: bool) -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.05')
         side = 'long' if hedge else 'net'
         if hedge:
             ex.set_position_mode('a', 'long_short_mode')

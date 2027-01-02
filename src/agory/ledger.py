@@ -37,6 +37,8 @@ class Ledger:
         _read_only: bool = False,
     ):
         self.store = Journal(path, clock, read_only=_read_only)
+        self.last_reprice = 0
+        self.next_reprice: int | None = None
         self.premiums: dict[str, tuple[int, int, tuple[int, int]]] = {}
         self.recent: dict[str, RecentTrades] = {}
         self.depths: defaultdict[tuple[str, int], DepthView] = defaultdict(DepthView)

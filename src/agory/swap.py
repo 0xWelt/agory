@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from agory import bands, caa, tiers
+from agory import bands, caa, market_orders, tiers
 from agory.book import Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
@@ -575,7 +575,7 @@ def _check_reduction(p: Position, order: Order, others: list[Order]) -> None:
 def margin_cost(
     market: Instrument, order: Order, plan: Plan, leverage: int | str, to_close: int
 ) -> int:
-    # Only charge executable quantities for IOC/market orders. Sweep each
+    # Only charge executable quantities for orders that cancel the remainder. Sweep each
     # level at its own price, closing the old exposure before opening the rest.
     value = 0
     fees = 0
@@ -969,13 +969,20 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
 
 
 def tick(ex: Exchange) -> Receipt:
+    next_reprice = None
+    now = 0
+
     def run() -> str:
+        nonlocal next_reprice, now
         now = ex.store.clock()
         caa.expire(ex, now)
         for market in ex.store.records(Instrument):
             bands.sample(ex, market, now)
             if market.swap:
                 fund(ex, ex.swap_status(market.symbol), now)
+                retry = market_orders.follow(ex, market, now, ex.last_reprice)
+                if retry is not None and (next_reprice is None or retry < next_reprice):
+                    next_reprice = retry
         ex._check_triggers()
         grouped: defaultdict[str, list[Position]] = defaultdict(list)
         for row in ex.store.records(Position, active=True):
@@ -1007,4 +1014,7 @@ def tick(ex: Exchange) -> Receipt:
                     clear_dry_book(ex, v.row)
         return ''
 
-    return ex.store.execute('@engine', None, ['tick'], run)
+    result = ex.store.execute('@engine', None, ['tick'], run)
+    ex.last_reprice = now
+    ex.next_reprice = next_reprice
+    return result

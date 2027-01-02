@@ -27,7 +27,7 @@ def test_empty_balance_requires_prior_ownership_and_an_explicit_currency() -> No
 def test_closed_position_visibility_and_id_reuse_at_expiry(age: int) -> None:
     clock = Clock(1704067200000)
     with Exchange(clock=clock) as ex:
-        setup(ex, '0.001')
+        setup(ex, '0.001', initial_limit='0.05')
         trade(ex)
         (start,) = private_data(ex, 'a', POSITIONS, {})
         key = start['posId']
@@ -84,7 +84,7 @@ def test_positions_qualified_by_instrument_mode_and_trade() -> None:
 
 def test_history_separates_full_closures_even_at_the_same_millisecond() -> None:
     with Exchange(clock=Clock()) as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.05')
         trade(ex, size='3')
         trade(ex, '102', '2', buyer='b', seller='a')
         trade(ex, '105', '1', buyer='b', seller='a')
