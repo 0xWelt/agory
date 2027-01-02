@@ -4,14 +4,16 @@ import re
 from dataclasses import replace
 from typing import TypedDict, Unpack
 
-from agory import attached, bands, chase, iceberg, market_orders, pending, spot, swap, trigger
+from agory import attached, bands, chase, iceberg, market_orders, pending, rpi, spot, swap, trigger
 from agory.book import STP_MODES, Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
-from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
+from agory.models import ExchangeError, Fill, Instrument, Receipt, RpiRules, Trade, fixed, multiply
 
 
 class OrderOptions(TypedDict, total=False):
     ban_amend: bool
+    rpi_taker_access: bool
+    rpi_px_round: bool
     amend_price: bool
     attachments: tuple[Attachment, ...]
 
@@ -28,6 +30,38 @@ class Exchange(swap.SwapLedger):
             current = self.account(owner)
             if current.stp_mode != mode:
                 self.store.put(owner, replace(current, stp_mode=mode), owner=owner)
+
+    def configure_rpi(
+        self,
+        symbol: str,
+        makers: tuple[str, ...] | None,
+        *,
+        levels: int = 4,
+        bps: int = 20,
+        limit: int = 0,
+        excluded: tuple[str, ...] = (),
+    ) -> None:
+        """Opt a local USDT market into RPI. A None roster disables it."""
+        if any(type(n) is not int or n < 0 for n in (levels, bps, limit)) or bps >= 10_000:
+            raise ValueError('Expected nonnegative counts and a price band below 10000 bps')
+        with self.store.transaction(write=True):
+            market = self.instrument(symbol)
+            if market.quote != 'USDT':
+                raise ValueError('RPI minimum notionals require a USDT market')
+            rules = (
+                None
+                if makers is None
+                else RpiRules(tuple(makers), levels, bps, limit, tuple(excluded))
+            )
+            if rules == market.rpi:
+                return
+            book = self.store.book(symbol)
+            if book.rpi_bids.prices or book.rpi_asks.prices:
+                raise ValueError('Cancel resting RPI orders before changing the roster')
+            if rules:
+                for owner in (*rules.makers, *rules.excluded):
+                    self.account(owner)
+            self.store.put(symbol, replace(market, rpi=rules), symbol=symbol)
 
     def set_market_enabled(self, symbol: str, *, enabled: bool) -> Instrument:
         """Change listing state without stranding orders or open risk."""
@@ -124,12 +158,14 @@ class Exchange(swap.SwapLedger):
         size: str | None = None,
         cancel_on_fail: bool = False,
         amend_price: bool = False,
+        rpi_taker_access: bool = False,
+        rpi_px_round: bool = False,
         request_id: str = '',
         attachments: tuple[Attachment, ...] = (),
         command_id: str | None = None,
     ) -> Receipt:
         """Amend total size. A price change or increase loses time priority."""
-        if not isinstance(amend_price, bool):
+        if not all(isinstance(x, bool) for x in (amend_price, rpi_taker_access, rpi_px_round)):
             raise ExchangeError('51000', 'Invalid price adjustment')
         original: Order | None = None
 
@@ -151,10 +187,31 @@ class Exchange(swap.SwapLedger):
             px = current.price if price is None else fixed(price)
             qty = current.size if size is None else fixed(size)
             market = self.instrument(current.symbol)
-            if price is not None:
+            rounded = False
+            if current.kind == 'rpi':
+                if attachments:
+                    raise ExchangeError('54040', 'RPI orders cannot include TP/SL')
+                offered = rpi.price(
+                    self.store.book(market.symbol),
+                    market,
+                    replace(current, price=px, size=qty),
+                    round_price=rpi_px_round,
+                    check_size=size is not None,
+                    amend=True,
+                )
+                if not offered:
+                    raise ExchangeError('51511', 'RPI amendment violates post-only pricing')
+                rounded = offered != px
+                px = bands.check(self, market, current.side, offered, False)
+            elif price is not None:
                 px = bands.check(self, market, current.side, px, amend_price)
             updated = replace(
-                current, updated=self.store.clock(), request_id=request_id, amend_result='0'
+                current,
+                updated=self.store.clock(),
+                request_id=request_id,
+                amend_result='0',
+                rpi_access=rpi.access(market, owner, current.kind, rpi_taker_access),
+                rpi_rounded=rounded,
             )
             if attachments or current.attachments:
                 updated = attached.amend(
@@ -189,6 +246,8 @@ class Exchange(swap.SwapLedger):
             command_id,
             ['amend', order_id, price, size, cancel_on_fail, request_id]
             + (['pxAmendType'] if amend_price else [])
+            + (['rpiTakerAccess'] if rpi_taker_access else [])
+            + (['rpiPxRound'] if rpi_px_round else [])
             + [dict(i.fields) for i in attachments],
             amend,
             on_failure=failed,
@@ -346,6 +405,7 @@ class Exchange(swap.SwapLedger):
             paid.fee - previous.fee,
             paid.fee_ccy,
             paid.pnl - previous.pnl,
+            rpi=trade.rpi,
         )
         self.store.put(fill.id, fill, owner=order.owner, symbol=order.symbol)
         return order
@@ -366,6 +426,7 @@ class Exchange(swap.SwapLedger):
                 maker.price,
                 action.size,
                 taker.side,
+                rpi=maker.kind == 'rpi',
             )
             self.store.put(trade.id, trade, symbol=market.symbol)
             paid_maker, paid_taker = settlement.settle(self, market, maker, taker, trade)
@@ -393,6 +454,18 @@ class Exchange(swap.SwapLedger):
             raise ExchangeError('51511', 'Amended post-only order would take liquidity')
         return order, matched
 
+    def _quote_improvement(self, market: Instrument, order: Order, *, rounding: bool) -> str:
+        validate_kind(order)
+        proposed = rpi.price(
+            self.store.book(order.symbol), market, order, round_price=rounding, check_size=True
+        )
+        if not proposed:
+            self._save(replace(order, state='canceled', reason='rpi_price'))
+            return order.id
+        px = bands.check(self, market, order.side, proposed, False)
+        self._submit(market, replace(order, price=px, rpi_rounded=px != order.price))
+        return order.id
+
     def place_order(
         self,
         owner: str,
@@ -416,6 +489,8 @@ class Exchange(swap.SwapLedger):
             raise ExchangeError('51000', 'Unknown order control')
         ban_amend = options.get('ban_amend', False)
         amend_price = options.get('amend_price', False)
+        access = options.get('rpi_taker_access', False)
+        rounding = options.get('rpi_px_round', False)
         attachments = options.get('attachments', ())
         if not re.fullmatch('[a-zA-Z0-9]{0,32}', client_id) or not re.fullmatch(
             '[a-zA-Z0-9]{0,16}', tag
@@ -425,6 +500,8 @@ class Exchange(swap.SwapLedger):
         if (
             not isinstance(reduce_only, bool)
             or not isinstance(ban_amend, bool)
+            or not isinstance(access, bool)
+            or not isinstance(rounding, bool)
             or not isinstance(amend_price, bool)
             or (ban_amend and (derivative or kind != 'market'))
             or (derivative and target)
@@ -466,6 +543,8 @@ class Exchange(swap.SwapLedger):
                 side,
                 bands.aggressive(self, market, side, now)
                 if kind == 'optimal_limit_ioc'
+                else px
+                if kind == 'rpi'
                 else bands.check(self, market, side, px, amend_price),
                 quantity,
                 seq,
@@ -480,7 +559,12 @@ class Exchange(swap.SwapLedger):
                 pos_side=pos_side,
                 reduce_only=reduce_only,
                 quote_fee=side == 'buy' and account.fee_type == '1',
+                rpi_access=rpi.access(market, owner, kind, access),
             )
+            if kind == 'rpi':
+                return self._quote_improvement(
+                    market, replace(order, attachments=attachments), rounding=rounding
+                )
             if attachments:
                 order = attached.prepare(self, market, order, attachments)
             self._submit(market, order, ban_amend=ban_amend)
@@ -502,6 +586,8 @@ class Exchange(swap.SwapLedger):
             + ([mode, pos_side, reduce_only] if derivative else [])
             + (['banAmend'] if ban_amend else [])
             + (['pxAmendType'] if amend_price else [])
+            + (['rpiTakerAccess'] if access else [])
+            + (['rpiPxRound'] if rounding else [])
             + [dict(i.fields) for i in attachments]
         )
         # Old receipts conflated the default with an explicit cancel_maker.

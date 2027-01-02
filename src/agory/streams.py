@@ -101,7 +101,9 @@ def _trades(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Fra
         if not fill.maker
     )
     frames: list[Frame] = []
-    for _, group in groupby(fills, lambda f: (f.order_id if aggregate else f.trade_id, f.price)):
+    for _, group in groupby(
+        fills, lambda f: (f.order_id if aggregate else f.trade_id, f.price, f.rpi)
+    ):
         last = None
         size, count = 0, 0
         for fill in group:
@@ -116,7 +118,7 @@ def _trades(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Fra
             'sz': fmt(size),
             'side': last.side,
             'ts': str(last.time),
-            'source': '0',
+            'source': '1' if last.rpi else '0',
         }
         if aggregate:
             row.update(count=str(count), seqId=int(last.trade_id))

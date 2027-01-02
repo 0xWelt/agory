@@ -43,6 +43,15 @@ def multiply(price: int, size: int) -> int:
 
 
 @dataclass(frozen=True, slots=True)
+class RpiRules:
+    makers: tuple[str, ...]
+    levels: int = 4
+    bps: int = 20
+    limit: int = 0
+    excluded: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Instrument:
     symbol: str
     base: str
@@ -56,6 +65,7 @@ class Instrument:
     swap: bool = False
     listed: int | None = None
     initial_limit: int = UNIT // 50
+    rpi: RpiRules | None = None
 
     def __post_init__(self) -> None:
         if self.base == self.quote or self.minimum % self.lot:
@@ -143,6 +153,7 @@ class Trade:
     price: int
     size: int
     side: str
+    rpi: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,3 +171,4 @@ class Fill:
     fee: int
     fee_ccy: str
     pnl: int = 0
+    rpi: bool = False
