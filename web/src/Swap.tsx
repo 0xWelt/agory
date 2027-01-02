@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { PositionHeaders, PositionHistory } from './PositionHistory';
 import { useExecution } from './execution';
 import { Execution } from './ExecutionControls';
 import { Leverage } from './Leverage';
@@ -513,31 +514,6 @@ export function Positions({
     epoch,
   );
   const rows = history ? past.data : state.positions;
-  const headers = history
-    ? [
-        '合约',
-        '方向',
-        '模式',
-        '开仓均价',
-        '平仓均价',
-        '累计平仓 (张)',
-        '已实现盈亏',
-        '资金费',
-        '更新时间',
-      ]
-    : [
-        '合约',
-        '方向',
-        '模式',
-        '数量 (张)',
-        '持仓均价',
-        '标记价格',
-        '保证金 (USDT)',
-        '未实现盈亏',
-        '保证金率',
-        '预估强平价',
-        '操作',
-      ];
   return (
     <section className="activity positions">
       <nav>
@@ -558,58 +534,41 @@ export function Positions({
       <div className="scroll">
         <table>
           <thead>
-            <tr>
-              {headers.map((h) => (
-                <th key={h}>{h}</th>
-              ))}
-            </tr>
+            <PositionHeaders history={history} />
           </thead>
           <tbody>
             {rows?.map((r, i) => {
-              const short = r.posSide === 'short' || r.direction === 'short' || +r.pos < 0;
+              if (history)
+                return (
+                  <PositionHistory
+                    key={[r.posId, r.cTime, r.uTime, i].join('-')}
+                    row={r}
+                    updated={time(r.uTime)}
+                  />
+                );
+              const short = r.posSide === 'short' || +r.pos < 0;
               return (
-                <tr
-                  key={
-                    history
-                      ? [r.posId, r.uTime, i].join('-')
-                      : r.posId || [r.mgnMode, r.posSide, i].join('-')
-                  }
-                >
+                <tr key={r.posId || [r.mgnMode, r.posSide, i].join('-')}>
                   <td>{r.instId}</td>
                   <td className={short ? 'neg' : 'pos'}>{short ? '空' : '多'}</td>
                   <td>
                     {r.mgnMode === 'cross' ? '全仓' : '逐仓'} {r.lever && r.lever + '×'}
                   </td>
-                  {history ? (
-                    <>
-                      <td>{r.openAvgPx || r.avgPx || '—'}</td>
-                      <td>{r.closeAvgPx || '—'}</td>
-                      <td>{r.closeTotalPos || '—'}</td>
-                      <td>{r.realizedPnl || r.pnl || '—'}</td>
-                      <td>{r.fundingFee || '—'}</td>
-                      <td>{time(r.uTime)}</td>
-                    </>
-                  ) : (
-                    <>
-                      <td>{r.pos.replace(/^-/, '')}</td>
-                      <td>{r.avgPx}</td>
-                      <td>{r.markPx || '—'}</td>
-                      <td>{r.margin || r.imr || '—'}</td>
-                      <td className={+r.upl < 0 ? 'neg' : +r.upl > 0 ? 'pos' : ''}>
-                        {r.upl || '—'}
-                      </td>
-                      <td>{percent(r.mgnRatio || r.mmrRatio)}</td>
-                      <td>{r.liqPx || '—'}</td>
-                      <td>
-                        <PositionActions
-                          row={r}
-                          refresh={refresh}
-                          closing={!!pending}
-                          close={(row) => void verify(closeRequest(row), true)}
-                        />
-                      </td>
-                    </>
-                  )}
+                  <td>{r.pos.replace(/^-/, '')}</td>
+                  <td>{r.avgPx}</td>
+                  <td>{r.markPx || '—'}</td>
+                  <td>{r.margin || r.imr || '—'}</td>
+                  <td className={+r.upl < 0 ? 'neg' : +r.upl > 0 ? 'pos' : ''}>{r.upl || '—'}</td>
+                  <td>{percent(r.mgnRatio)}</td>
+                  <td>{r.liqPx || '—'}</td>
+                  <td>
+                    <PositionActions
+                      row={r}
+                      refresh={refresh}
+                      closing={!!pending}
+                      close={(row) => void verify(closeRequest(row), true)}
+                    />
+                  </td>
                 </tr>
               );
             })}
