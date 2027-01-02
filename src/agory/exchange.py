@@ -91,6 +91,18 @@ class Exchange(swap.SwapLedger):
                     self.account(owner)
             self.store.put(symbol, replace(market, rpi=rules), symbol=symbol)
 
+    def set_depth_protection(self, symbol: str, *, enabled: bool) -> Instrument:
+        """Operator control for the SWAP post-only window. No depth threshold is inferred."""
+        with self.store.transaction(write=True):
+            market = self.instrument(symbol)
+            if not isinstance(enabled, bool) or not market.swap or not market.enabled:
+                raise ValueError('Expected an enabled perpetual and a boolean')
+            if market.depth_protection == enabled:
+                return market
+            updated = replace(market, depth_protection=enabled)
+            self.store.put(symbol, updated, symbol=symbol)
+            return updated
+
     def set_market_enabled(self, symbol: str, *, enabled: bool) -> Instrument:
         """Change listing state without stranding orders or open risk."""
         with self.store.transaction(write=True):
@@ -113,7 +125,7 @@ class Exchange(swap.SwapLedger):
                 derivative = self.store.get(Instrument, symbol + '-SWAP')
                 if derivative and derivative.enabled:
                     raise ExchangeError('51000', 'Suspend the swap market first')
-            updated = replace(market, enabled=enabled)
+            updated = replace(market, enabled=enabled, depth_protection=False)
             self.store.put(symbol, updated, symbol=symbol)
             return updated
 
@@ -253,6 +265,7 @@ class Exchange(swap.SwapLedger):
             px = current.price if price is None else fixed(price)
             qty = current.size if size is None else fixed(size)
             market = self.instrument(current.symbol)
+            market.require_trading(current.kind)
             rounded = False
             if current.kind == 'rpi':
                 if attachments:
@@ -337,6 +350,7 @@ class Exchange(swap.SwapLedger):
             account = self.account(owner)
             account.require_futures()
             market = self.instrument(symbol)
+            market.require_trading()
             p = self.store.get(swap.Position, swap.key(owner, symbol, mode, pos_side))
             if not market.swap or not p or not p.size:
                 raise ExchangeError('51023', 'Position does not exist')
@@ -539,6 +553,8 @@ class Exchange(swap.SwapLedger):
 
     def _prepare(self, market: Instrument, order: Order, *, ban_amend: bool) -> tuple[Order, Plan]:
         validate_kind(order)
+        # Strategy children can enter here without going through place_order.
+        market.require_trading(order.kind)
         market.validate(
             order.price or market.tick,
             order.size if not order.budget and not order.reduce_only else market.minimum,
@@ -628,6 +644,7 @@ class Exchange(swap.SwapLedger):
             market = self.instrument(symbol)
             if market.swap:
                 account.require_futures()
+                market.require_trading(kind)
             if client_id:
                 # Reuse is allowed only once the previous order is terminal.
                 # Check across products under the same lock as the placement.

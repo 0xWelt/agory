@@ -67,8 +67,11 @@ class Instrument:
     listed: int | None = None
     initial_limit: int = UNIT // 50
     rpi: RpiRules | None = None
+    depth_protection: bool = False
 
     def __post_init__(self) -> None:
+        if self.depth_protection and not (self.swap and self.enabled):
+            raise ValueError('Depth protection needs an enabled perpetual')
         if self.base == self.quote or self.minimum % self.lot:
             raise ExchangeError('51000', 'Invalid pair or minimum size')
         multiply(self.tick, self.lot)
@@ -76,6 +79,15 @@ class Instrument:
             raise ExchangeError('51000', 'Invalid initial price limit')
         if not 0 <= min(self.maker, self.taker) <= max(self.maker, self.taker) < UNIT:
             raise ExchangeError('51000', 'Invalid fee rate')
+
+    def require_trading(self, kind: str = '') -> None:
+        if self.depth_protection and kind != 'post_only':
+            raise ExchangeError(
+                '54012',
+                'Due to insufficient order book depth, we are now taking measures to protect your positions. '
+                'Currently, you can only cancel orders, add margin to your positions, and place post-only orders. '
+                'Your positions will not be liquidated. Trade will resume once order book depth returns to a safe level.',
+            )
 
     def validate(self, price: int, size: int) -> None:
         if not self.enabled:

@@ -283,6 +283,8 @@ class SwapLedger(Ledger):
             p = self.store.get(Position, key(owner, symbol, 'isolated', pos_side))
             if not p or not p.size or not isinstance(add, bool):
                 raise ExchangeError('51000', 'Expected an isolated position')
+            if not add:
+                self.instrument(symbol).require_trading()
             delta = units if add else -units
             if add:
                 check_collateral(self, owner, units, require_mark=True)
@@ -444,6 +446,7 @@ class SwapLedger(Ledger):
 
         def change() -> str:
             self.account(owner).require_futures()
+            self.instrument(symbol).require_trading()
             status = self.swap_status(symbol)
             k = key(owner, symbol, mode, pos_side)
             hedge = self.position_mode(owner) == 'long_short_mode'
@@ -975,7 +978,9 @@ def _at_risk(ex: Exchange, identity: Position) -> list[Position]:
     if not group or not all(leg.mark_price for leg in group):
         return []
     if _breached(ex, group[0], positions):
-        return group
+        # Retain every leg in the account's equity calculation. Only unprotected
+        # markets are eligible for a liquidation order.
+        return [leg for leg in group if not ex.instrument(leg.symbol).depth_protection]
     for leg in group:
         clear_dry_book(ex, leg)
     return []
@@ -1090,6 +1095,8 @@ def _offset_hedges(ex: Exchange, owner: str, now: int) -> None:
         leg.symbol for leg in legs if leg.mode == 'cross' and leg.pos_side == 'short'
     }
     for symbol in sorted(pairs):
+        if ex.instrument(symbol).depth_protection:
+            continue
         # Each pair changes shared equity and the collateral left on other legs.
         cross = [leg for leg in ex.positions(owner) if leg.mode == 'cross']
         if (
@@ -1200,6 +1207,8 @@ def tick(ex: Exchange) -> Receipt:
             bands.sample(ex, market, now)
             if market.swap:
                 fund(ex, ex.swap_status(market.symbol), now)
+                if market.depth_protection:
+                    continue
                 retry = market_orders.follow(ex, market, now, ex.last_reprice)
                 if retry is not None and (next_reprice is None or retry < next_reprice):
                     next_reprice = retry

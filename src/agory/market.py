@@ -137,7 +137,7 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
         'minSz': fmt(m.minimum),
         'rpiMinLevel': str(m.rpi.levels) if m.rpi else '',
         'rpiMinPxBand': str(m.rpi.bps) if m.rpi else '',
-        'state': 'live' if m.enabled else 'suspend',
+        'state': 'post_only' if m.depth_protection else 'live' if m.enabled else 'suspend',
         'ctVal': '1' if swap else '',
         'ctMult': '1' if swap else '',
         'ctValCcy': m.base if swap else '',
