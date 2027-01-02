@@ -32,6 +32,7 @@ export interface Account {
   balances: { ccy: string; availBal: string; frozenBal: string }[];
 }
 export interface KeyInfo {
+  ip: string;
   apiKey: string;
   label: string;
   trade: boolean;
@@ -51,6 +52,15 @@ export async function manage<T>(path: string, body?: object, method?: string) {
   if (String(result.code) !== '0') throw Error(result.msg || '操作失败');
   return result.data;
 }
+export function keyNetworks(input: FormDataEntryValue | null) {
+  if (typeof input !== 'string') throw Error('未能读取 IP 绑定，请重新确认。');
+  if (!input.trim()) return '';
+  const items = input.split(',').map((part) => part.trim());
+  if (items.length > 20) throw Error('每把密钥最多可绑定 20 个地址或网段。');
+  if (items.some((part) => !part)) throw Error('请补全 IP 地址，或删掉多余的逗号。');
+  return items.join(',');
+}
+
 export function revoke(apiKey: string) {
   return manage('keys?apiKey=' + encodeURIComponent(apiKey), undefined, 'DELETE');
 }

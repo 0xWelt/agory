@@ -62,6 +62,10 @@ The browser uses the following local routes. These are separate from the [signed
 | `GET POST /api/admin/instruments` | List instruments or register a spot pair or swap |
 | `POST /api/admin/instruments/status` | Suspend or resume an instrument |
 
+On **API 密钥**, use the optional IP field to limit a labeled key to specific addresses
+or CIDR networks. Separate entries with commas. Check the saved list in the key table
+before handing the credential to an agent. An empty field leaves source addresses unrestricted.
+
 ## Health, access and recovery
 
 `GET /health` checks that the HTTP service responds. For market readiness inspect the order book, the latest trade and the `markPx` and `idxPx` price strings. Empty markets have no synthetic counterparties. Two different accounts need to trade spot to establish the first index.
