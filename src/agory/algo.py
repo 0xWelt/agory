@@ -30,6 +30,7 @@ PENDING = BASE + 'orders-algo-pending'
 HISTORY = BASE + 'orders-algo-history'
 _EXECUTION = {chase.KIND: chase.place, twap.KIND: twap.place, iceberg.KIND: iceberg.place}
 KINDS = ('trigger', *stops.KINDS, trailing.KIND, *_EXECUTION)
+QUERY_KINDS = (*KINDS, 'conditional,oco', 'oco,conditional')
 _EXECUTION_FIELDS = set((twap.FIELDS + ' ' + iceberg.FIELDS + ' ' + chase.FIELDS).split())
 READ = (PLACE, PENDING, HISTORY)
 WRITE = (PLACE, CANCEL, AMEND)
@@ -400,8 +401,9 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
         if not found:
             raise ExchangeError('51603', 'Order does not exist')
         return [row(found)]
-    if p.get('ordType') not in KINDS:
+    if p.get('ordType') not in QUERY_KINDS:
         raise ExchangeError('51000', 'Invalid ordType')
+    kinds = p['ordType'].split(',')
     state = p.get('state', '')
     if path == HISTORY:
         if oid and state:
@@ -428,7 +430,7 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
     matches = (
         order
         for order in orders
-        if order.kind == p['ordType']
+        if order.kind in kinds
         and order.updated >= since
         and (not oid or oid == order.id)
         and (not state or state == order.state)

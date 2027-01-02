@@ -597,7 +597,7 @@ def describe(doc: Schema) -> None:
 def _strategy_query(operation: Schema, path: str) -> None:
     for param in operation['parameters']:
         if param['name'] == 'ordType':
-            param['schema']['enum'] = list(algo.KINDS)
+            param['schema']['enum'] = list(algo.QUERY_KINDS)
     if path == algo.PLACE:
         operation['description'] += ' Supply algoId or algoClOrdId.'
     elif path == algo.HISTORY:

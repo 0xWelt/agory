@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from agory import Exchange, fmt
+from agory import Exchange, ExchangeError, fmt
 from agory.models import fixed
 from agory.trading import private_data, trade_request
 from agory.ws import Subscription
@@ -73,6 +73,59 @@ def test_oco_fires_once_after_rebuild(
         assert len(ex.orders('a', active=None)) == 1
         assert private_data(ex, 'a', HISTORY, {'ordType': 'oco', 'state': 'effective'}) == [order]
         check(ex)
+
+
+@pytest.mark.parametrize('pair', ['conditional,oco', 'oco,conditional'])
+def test_combined_stops_share_page_order_cursor_and_limit(pair: str):
+    with Exchange() as ex:
+        setup(ex)
+        for owner in ('a', 'b'):
+            ex.credit(owner, 'BTC', '25')
+        stop = {**OCO, 'ordType': 'conditional'}
+        del stop['tpTriggerPx'], stop['tpOrdPx']
+        ids = []
+        for i in range(6):
+            ids.append(submit(ex, stop if i % 2 else OCO))
+            submit(ex, OCO, 'b')
+        q = {'ordType': pair, 'instId': SPOT, 'limit': '2'}
+
+        def page(path: str, **params: str) -> list[str]:
+            return [r['algoId'] for r in private_data(ex, 'a', path, q | params)]
+
+        assert page(PENDING) == ids[4:][::-1]
+        assert page(PENDING, before=ids[1]) == ids[2:4][::-1]
+        assert page(PENDING, after=ids[4]) == ids[2:4][::-1]
+        assert page(PENDING, algoId=ids[2]) == [ids[2]]
+        assert not page(PENDING, instType='SWAP')
+        assert page(PENDING, ordType='oco') == [ids[4], ids[2]]
+        trade_request(ex, 'a', CANCEL, [{'instId': SPOT, 'algoId': oid} for oid in ids])
+        assert not page(PENDING)
+        assert page(HISTORY, state='canceled') == ids[4:][::-1]
+        assert page(HISTORY, state='canceled', after=ids[4]) == ids[2:4][::-1]
+        assert page(HISTORY, algoId=ids[3]) == [ids[3]]
+        assert not page(HISTORY, state='effective')
+        assert trade_request(ex, 'a', NEW, {**OCO, 'ordType': pair})['code'] == '1'
+        check(ex)
+
+
+@pytest.mark.parametrize(
+    'kind',
+    [
+        'conditional,',
+        'oco,oco',
+        'oco,trigger',
+        'twap,conditional',
+        'conditional,oco,chase',
+        'conditional, oco',
+    ],
+)
+def test_unrelated_strategy_filters_cannot_be_combined(kind: str):
+    with Exchange() as ex:
+        setup(ex)
+        for path, p in [(PENDING, {}), (HISTORY, {'state': 'effective'})]:
+            with pytest.raises(ExchangeError) as info:
+                private_data(ex, 'a', path, dict(p, ordType=kind))
+            assert info.value.code == '51000'
 
 
 def test_net_conditional_with_both_prices_only_executes_sl() -> None:
