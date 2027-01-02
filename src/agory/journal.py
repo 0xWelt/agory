@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS latest(
     kind TEXT NOT NULL, key TEXT NOT NULL, owner TEXT NOT NULL, symbol TEXT NOT NULL,
     active INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(kind,key)
 );
+-- Keep the predicate distinct from the parameterized single-column lookups.
+CREATE INDEX IF NOT EXISTS live_order_counts ON latest(owner,symbol) WHERE kind IS 'Order' AND active IS 1;
 CREATE INDEX IF NOT EXISTS listings ON events(key,seq) WHERE kind='Instrument';
 CREATE INDEX IF NOT EXISTS account_seq ON latest(kind,owner,seq) WHERE owner<>'';
 DROP INDEX IF EXISTS by_owner;
