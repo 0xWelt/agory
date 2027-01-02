@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from agory import algo, attached, stops, trailing
+from agory import algo, attached, caa, stops, trailing
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -16,7 +16,6 @@ from agory.trading import (
     PLACE,
     PRIVATE_GET,
     PRIVATE_POST,
-    TRADE,
 )
 
 
@@ -72,12 +71,14 @@ _ENUMS = {
 }
 _SETTINGS = {
     **algo.BODIES,
+    caa.PATH: ('timeOut tag', 'timeOut'),
     CLOSE: ('instId mgnMode posSide ccy autoCxl clOrdId tag', 'instId mgnMode'),
     ACCOUNT + 'set-position-mode': ('posMode', 'posMode'),
     ACCOUNT + 'set-leverage': ('instId mgnMode lever posSide', 'instId mgnMode lever'),
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'cancel-all-after': {'timeOut': '60', 'tag': 'deskA'},
     'order-algo': {
         'instId': 'BTC-USDT',
         'tdMode': 'cash',
@@ -162,6 +163,9 @@ def _instructions(path: str) -> Schema:
                 rules.append(_choices('newPx', 'newSz', 'attachAlgoOrds'))
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
+    if path == caa.PATH:
+        item['properties']['timeOut']['pattern'] = f'^({caa.TIMEOUT.pattern})$'
+        item['properties']['tag']['pattern'] = f'^{caa.TAG.pattern}$'
     if path in ORDER_POST and action in ('order', 'amend-order'):
         keys = attached.FIELDS if action == 'order' else attached.CHANGES
         item['properties']['attachAlgoOrds'] = {
@@ -345,7 +349,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         )
     if path in algo.READ:
         return _reference('StrategyOrder')
-    if write and path.startswith(TRADE) and path != CLOSE:
+    if write and path in ORDER_POST:
         receipt = {
             'order': 'PlaceReceipt',
             'amend-order': 'AmendReceipt',
@@ -381,6 +385,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         return _reference(refs[name])
     names = {
         'time': 'ts',
+        'cancel-all-after': 'triggerTime tag ts',
         'status': '',
         'mark-price': 'instType instId markPx ts',
         'funding-rate': 'instId instType fundingRate nextFundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate premium settState settFundingRate ts',

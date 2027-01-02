@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from agory import caa
 from agory.models import ExchangeError, Instrument
 from agory.trading import ws_symbol
 
@@ -75,6 +76,7 @@ RULES = {
     'POST /api/v5/account/set-leverage': Rule(20),
     'POST /api/v5/account/set-position-mode': Rule(5),
     'POST /api/v5/trade/close-position': Rule(20, 'instId'),
+    'POST ' + caa.PATH: Rule(1, 'tag', ms=1000),
     'POST /api/v5/trade/amend-batch-orders': Rule(300, 'instId'),
     'POST /api/v5/trade/amend-order': Rule(60, 'instId'),
     'POST /api/v5/trade/batch-orders': Rule(300, 'instId'),
@@ -130,7 +132,9 @@ def _scope(ex: Exchange, rule: Rule, params: object, websocket: bool) -> str:
             return ''
     value = params.get(rule.field)
     if not isinstance(value, str):
-        return ''
+        value = ''
+    if rule.field == 'tag':
+        return value if caa.TAG.fullmatch(value) else ''
     if rule.field == 'instType':
         return value if value in ('SPOT', 'SWAP') else ''
     # Unknown symbols cannot create arbitrary persistent keys.

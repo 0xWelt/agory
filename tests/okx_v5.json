@@ -355,6 +355,12 @@
       "params": "!ordType state algoId instType instId after before limit",
       "data": "instType instId ccy ordId ordIdList:array subAlgoIdList:array algoId clOrdId sz closeFraction ordType side posSide tdMode tgtCcy state lever tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx triggerPx triggerPxType ordPx advanceOrdType advChaseParams:array actualSz actualPx tag actualSide triggerTime pxVar pxSpread szLimit pxLimit lmtOrderNumber aggressiveness triggerParams:array timeInterval callbackRatio callbackSpread activePx moveTriggerPx reduceOnly quickMgnType last failCode algoClOrdId amendPxOnTriggerType attachAlgoOrds:array linkedOrd:object cTime uTime isTradeBorrowMode chaseType chaseVal maxChaseType maxChaseVal tradeQuoteCcy",
       "attachAlgoOrds": "attachAlgoClOrdId tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx callbackRatio callbackSpread activePx"
+    },
+    "POST /api/v5/trade/cancel-all-after": {
+      "id": "R56",
+      "reference": "order-book-trading-trade-post-cancel-all-after",
+      "params": "!timeOut tag",
+      "data": "triggerTime tag ts"
     }
   },
   "ws": {

@@ -4,6 +4,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
+from agory import caa
 from agory.models import ExchangeError
 from agory.swap import Funding
 from agory.swap_prices import MAX_AGE, Premium
@@ -30,6 +31,7 @@ class RiskDriver:
         self.cursor = receipt.first_seq - 1
         with store.transaction():
             due = [f.next_time for f in store.records(Funding)]
+            due.extend(timer.deadline for timer in caa.active(self.ex))
             due.extend(
                 p.time + MAX_AGE + 1 for p in store.records(Premium) if p.time + MAX_AGE >= now
             )

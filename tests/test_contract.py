@@ -106,6 +106,7 @@ def test_post_examples_in_order_and_batch_forms():
         ex.place_order('other', SPOT, side='buy', size='1', price='100')
         ex.place_order('admin', SYM, side='buy', mode='isolated', size='1', price='100')
         ex.place_order('other', SYM, side='sell', mode='cross', size='1', price='100')
+        assert send(TRADE + 'cancel-all-after')['tag'] == 'deskA'
         strategy = send(TRADE + 'order-algo')['algoId']
         send(TRADE + 'amend-algos', strategy)
         send(TRADE + 'cancel-algos', strategy)

@@ -104,6 +104,7 @@ def _envelope(name: str, *, post: bool) -> set[str]:
         and name
         not in (
             'trade/close-position',
+            'trade/cancel-all-after',
             'trade/order-algo',
             'trade/cancel-algos',
             'trade/amend-algos',
@@ -290,6 +291,7 @@ def test_signed_rest_examples() -> None:
         wire = Wire(web, creds)
         send = wire.send
         _spot_orders(wire)
+        send('trade/cancel-all-after', {'timeOut': '0'}, post=True)
         send('account/set-position-mode', {'posMode': 'net_mode'}, post=True)
         isolated = {'instId': SWAP, 'mgnMode': 'isolated'}
         send('account/set-leverage', isolated | {'lever': '5'}, post=True)

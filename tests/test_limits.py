@@ -17,9 +17,9 @@ from tests.test_swap import SPOT, SYM, Clock
 from tests.test_ws import PRIVATE, login
 
 
-# R01-R55 in the external reference, checked against each endpoint's rate block.
+# R01-R56 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
-    1: 'R33',
+    1: 'R33 R56',
     5: 'R03 R04 R05 R12 R42',
     10: 'R01 R02 R10 R11 R14 R17 R26 R27 R29 R32 R35',
     20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55',
@@ -134,7 +134,7 @@ def test_one_order_batches_share_single_quota_across_rest_and_ws() -> None:
 def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> None:
     n = int(REST[operation]['id'][1:])
     cap = CAPS[REST[operation]['id']]
-    span = {3: 1000, 33: 5000}.get(n, 2000)
+    span = {3: 1000, 33: 5000, 56: 1000}.get(n, 2000)
     clock = Clock()
     limits = Limits(clock)
     with Exchange() as ex:
