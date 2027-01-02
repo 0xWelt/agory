@@ -3,13 +3,14 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import swap
+from agory import bands, swap
+from agory.book import Plan, plan
 from agory.ledger import FEES, Ledger
 from agory.models import UNIT, ExchangeError, Movement, multiply
 
 
 if TYPE_CHECKING:
-    from agory.book import Order, Plan
+    from agory.book import Order, OrderBook
     from agory.models import Instrument, Trade
 
 
@@ -69,6 +70,57 @@ def fit_market_order(
             return replace(order, size=base, budget=0 if order.buying else quote)
         funds -= cost * (size // market.lot)
     return order
+
+
+def _protected(order: Order, book: OrderBook, matched: Plan) -> bool:
+    # Estimate the fill as a single volume-weighted price, before settlement
+    # and fees. Compare exact products so equality at five percent passes.
+    if len(matched.actions) < 2:
+        return False
+    prices = book.opposite(order).prices
+    best = abs(prices[0])
+    value = quantity = 0
+    for action in matched.actions:
+        value += action.maker.price * action.size
+        quantity += action.size
+    reference = best * quantity
+    return value * 100 > reference * 105 if order.buying else value * 100 < reference * 95
+
+
+def prepare(
+    ledger: swap.SwapLedger, market: Instrument, order: Order, book: OrderBook, *, ban_amend: bool
+) -> tuple[Order, Plan]:
+    """Plan a cash sweep against the band before touching collateral or depth."""
+    band = 0
+    if order.kind == 'market':
+        band = bands.aggressive(ledger, market, order.side, ledger.store.clock())
+    if order.budget:
+        order = replace(order, size=book.opposite(order).size)
+
+    # Keep the admission cap out of the order's px and its cash reservation.
+    matched = plan(replace(order, price=band) if band else order, book, market.lot)
+    if order.kind == 'market' and not ban_amend:
+        funded = fit_market_order(ledger, market, order, matched)
+        if funded is not order:
+            order = funded
+            matched = plan(replace(order, price=band) if band else order, book, market.lot)
+    if band and matched.cancel_reason == 'unfilled' and (levels := book.opposite(order).prices):
+        worst = abs(levels[-1])
+        if (order.buying and worst > band) or (not order.buying and worst < band):
+            matched = Plan(matched.actions, 'price_limit')
+    if _protected(order, book, matched):
+        matched = Plan((), 'price_protection')
+    if order.budget:
+        if matched.filled < market.minimum and matched.cancel_reason not in (
+            'price_limit',
+            'price_protection',
+        ):
+            raise ExchangeError('51020', 'Budget too small or book empty')
+        if order.buying and ledger.balance(order.owner, market.quote).available < order.budget:
+            raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
+        # sz stays in quote currency while fills accumulate in the base currency.
+        order = replace(order, size=matched.filled)
+    return order, matched
 
 
 def reserve(ledger: Ledger, market: Instrument, order: Order, plan: Plan) -> Order:

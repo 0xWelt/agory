@@ -135,7 +135,9 @@ def test_edit_by_both_ids_then_arm_on_maker_fill() -> None:
 def test_earlier_prices_in_entry_sweep_do_not_trigger_the_attachment() -> None:
     with Exchange() as ex:
         setup(ex)
-        ex.place_order('seller', SPOT, side='sell', price='90', size='1')
+        # The first fill is below the 95 stop. The whole sweep stays inside
+        # the 5% price guard, so the final fill must still arm the attachment.
+        ex.place_order('seller', SPOT, side='sell', price='94', size='1')
         ex.place_order('seller', SPOT, side='sell', price='100', size='2')
         feed = Subscription({'channel': 'orders', 'instType': 'SPOT'})
         feed.read(ex, 'a')

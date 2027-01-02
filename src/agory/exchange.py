@@ -349,23 +349,12 @@ class Exchange(swap.SwapLedger):
         if order.reduce_only and order.size % market.lot:
             raise ExchangeError('51121', 'Invalid order size')
         book = self.store.book(order.symbol)
-        if order.budget:
-            order = replace(order, size=book.opposite(order).size)
-        matched = plan(order, book, market.lot)
-        if not market.swap and order.kind == 'market' and not ban_amend:
-            funded = spot.fit_market_order(self, market, order, matched)
-            if funded is not order:
-                order = funded
-                matched = plan(order, book, market.lot)
+        if market.swap:
+            matched = plan(order, book, market.lot)
+        else:
+            order, matched = spot.prepare(self, market, order, book, ban_amend=ban_amend)
         if order.amend_result and matched.cancel_reason == 'post_only':
             raise ExchangeError('51511', 'Amended post-only order would take liquidity')
-        if order.budget:
-            if matched.filled < market.minimum:
-                raise ExchangeError('51020', 'Budget too small or book empty')
-            if order.buying and self.balance(order.owner, market.quote).available < order.budget:
-                raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
-            # Quote-denominated market orders report sz in quote units and fills in base.
-            order = replace(order, size=matched.filled)
         return order, matched
 
     def place_order(

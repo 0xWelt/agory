@@ -250,7 +250,7 @@ def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
     if left and taker.kind == 'fok':
         return Plan((), 'fok')
     immediate = taker.kind in ('ioc', 'optimal_limit_ioc') or (
-        taker.kind == 'market' and not taker.price
+        taker.kind == 'market' and (taker.mode == 'cash' or not taker.price)
     )
     incomplete = (left or budget) and immediate
     return Plan(tuple(actions), reason or ('unfilled' if incomplete else ''))
