@@ -177,6 +177,13 @@ can still be shown, but cross ratios and marked requirements are unavailable.
 The internal ledger reserves collateral at entry. The displayed cross
 requirement moves with the mark and does not itself move funds.
 
+A position's [breakeven estimate](https://www.okx.com/help/auto-breakeven-introduction-and-faq)
+(`bePx`) includes booked trade fees, funding, realized PnL, liquidation
+charges and the estimated taker cost of closing the remainder. The local
+linear calculation truncates at eight decimals and leaves the field empty
+for a flat position or when there is no positive solution. This estimate
+does not place an order or change attached stops.
+
 The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-positions) identifies a leg by account, instrument, margin mode, side and settlement currency. Reopening within 30 days of a full close reuses the ID. The same ID can appear in several history rows. A net reversal can change the sign of `pos` without changing the ID. The terminal derives closable size from nonzero positions and pending orders.
 
 [Pagination](https://www.okx.com/docs-v5/trick_en/) uses exclusive `after` (older) and `before` (newer) cursors. Orders use `ordId`, fills and bills use their own `billId` cursors, and position history uses `uTime`. Use `tradeId` and `ordId` to match executions to ledger entries. Results are newest first. With only `before`, the closest newer IDs are returned. Position history instead returns the most recent entries and keeps equal timestamps together. Private pages default to 100 records. The activity table shows the latest page.

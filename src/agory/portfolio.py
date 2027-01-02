@@ -66,6 +66,7 @@ def _closed(ex: Exchange, owner: str, old: Frame, now: int) -> Frame:
         closeOrderAlgo=[],
         availPos='',
         avgPx='',
+        bePx='',
         margin='',
         imr='',
         mmr='',

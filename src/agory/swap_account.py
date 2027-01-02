@@ -101,6 +101,17 @@ def close_orders(ex: Exchange, p: Position) -> list[Row]:
     return result
 
 
+def _breakeven(p: Position, realized: int) -> str:
+    """Solve realized + signed price PnL - estimated taker fee = 0."""
+    if not p.size:
+        return ''
+    side = 1 if p.size > 0 else -1
+    outstanding = p.cost - side * realized
+    if outstanding <= 0:
+        return ''
+    return fmt(outstanding * UNIT**2 // (abs(p.size) * (UNIT - side * p.close_rate)))
+
+
 def _notional_usd(p: Position) -> str:
     if not p.size:
         return '0'
@@ -125,6 +136,7 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
     last = last_price(ex, p.symbol)
     latest = unrealized(p, last) if last and p.size else 0
     initial = _initial(p) if p.size else 0
+    realized = p.realized_pnl + p.funding - (p.fees if p.size else 0) - p.penalty
     valid = p.mark_price and (
         p.mode == 'isolated' or all(q.mark_price for q in positions if q.mode == 'cross')
     )
@@ -141,6 +153,7 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
         'ccy': CCY,
         'lever': str(p.leverage),
         'avgPx': fmt(p.avg_price) if p.size else '',
+        'bePx': _breakeven(p, realized),
         'markPx': fmt(p.mark_price) if p.mark_price else '',
         'idxPx': fmt(status.index_price) if status.valid else '',
         'last': fmt(last) if last else '',
@@ -159,7 +172,7 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
         'fee': fmt(-p.fees) if p.size else '0',
         'liqPenalty': fmt(-p.penalty) if p.penalty else '',
         'fundingFee': fmt(p.funding),
-        'realizedPnl': fmt(p.realized_pnl + p.funding - (p.fees if p.size else 0) - p.penalty),
+        'realizedPnl': fmt(realized),
         'cTime': str(p.opened),
         'uTime': str(p.updated),
     }
