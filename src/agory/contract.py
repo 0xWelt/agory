@@ -566,7 +566,7 @@ def _components() -> dict[str, Schema]:
     integer = {'type': 'integer'}
     levels = _array(_array({'type': 'string'}))
     balance = _object(
-        'ccy eq cashBal availBal availEq frozenBal ordFrozen uTime eqUsd upl liab isoEq imr mmr mgnRatio'
+        'ccy eq cashBal availBal availEq frozenBal ordFrozen uTime eqUsd upl isoUpl liab isoEq imr mmr mgnRatio'
     )
     position = _object(
         'instType instId posId tradeId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee liqPenalty realizedPnl cTime uTime',
@@ -638,7 +638,7 @@ def _components() -> dict[str, Schema]:
         'Bill': _object(
             'billId ccy ts bal balChg posBalChg type subType instId instType ordId clOrdId tag tradeId fillTime execType px sz pnl fee notes mgnMode'
         ),
-        'Balance': _object('uTime totalEq adjEq ordFroz', details=_array(balance)),
+        'Balance': _object('uTime totalEq isoEq adjEq ordFroz', details=_array(balance)),
         'Position': position,
         'ClosedPosition': _object(
             'instId instType posId mgnMode posSide direction lever ccy openAvgPx closeAvgPx openMaxPos closeTotalPos pnl fee fundingFee liqPenalty realizedPnl type cTime uTime'

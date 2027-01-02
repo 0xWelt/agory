@@ -3,7 +3,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from agory import tiers
+from agory import tiers, valuation
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago
@@ -137,31 +137,65 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
     }
 
 
-def balance_row(ex: Exchange, b: Balance, now: str, positions: list[Position]) -> Row:
-    rows = positions if b.currency == CCY else []
-    cross = [p for p in rows if p.mode == 'cross']
-    cross_valid = bool(cross) and all(p.mark_price for p in cross)
-    margin = sum(p.margin for p in rows)
-    valid = all(p.mark_price for p in rows)
-    upl = sum(p.upl for p in rows)
-    available = free_collateral(ex, b.owner) if rows else b.available
-    return {
+def _equity(balance: Balance, pnl: int | None) -> str:
+    if balance.currency != CCY:
+        return fmt(balance.total)
+    return fmt(balance.total + pnl) if pnl is not None else ''
+
+
+def isolated_equity(positions: list[Position]) -> str:
+    isolated = [p for p in positions if p.mode == 'isolated']
+    return (
+        fmt(sum(p.margin + p.upl for p in isolated)) if all(p.mark_price for p in isolated) else ''
+    )
+
+
+def balance_row(
+    ex: Exchange, b: Balance, now: str, positions: list[Position], *, futures: bool, usd: str
+) -> Row:
+    cash = fmt(b.total)
+    available = fmt(b.available)
+    frozen = fmt(b.frozen)
+    zero = '0' if futures else ''
+    result = {
         'ccy': b.currency,
-        'eq': fmt(b.total + upl) if valid else '',
-        'cashBal': fmt(b.total),
-        'availBal': fmt(available),
-        'availEq': fmt(available),
-        'frozenBal': fmt(b.frozen),
-        'ordFrozen': fmt(b.frozen - margin),
+        'eq': cash,
+        'cashBal': cash,
+        'availBal': available,
+        'availEq': available if futures else '',
+        'frozenBal': frozen,
+        'ordFrozen': frozen,
         'uTime': now,
-        'eqUsd': '',
-        'upl': fmt(upl) if valid else '',
+        'eqUsd': usd,
+        'upl': zero,
+        'isoUpl': zero,
         'liab': '0',
-        'isoEq': fmt(sum(p.margin + p.upl for p in rows if p.mode == 'isolated')) if valid else '',
-        'imr': fmt(sum(p.margin for p in rows if p.mode == 'cross')),
-        'mmr': fmt(sum(p.mmr for p in cross)) if cross_valid else '',
-        'mgnRatio': fmt(cross[0].margin_ratio) if cross_valid else '',
+        'isoEq': zero,
+        'imr': '',
+        'mmr': '',
+        'mgnRatio': '',
     }
+    if b.currency != CCY or not positions:
+        return result
+    cross = [p for p in positions if p.mode == 'cross']
+    isolated = isolated_equity(positions)
+    upl = valuation.pnl(positions)
+    available = fmt(free_collateral(ex, b.owner))
+    result.update(
+        eq=_equity(b, upl),
+        availBal=available,
+        availEq=available,
+        ordFrozen=fmt(b.frozen - sum(p.margin for p in positions)),
+        upl=fmt(upl) if upl is not None else '',
+        isoUpl=fmt(sum(p.upl for p in positions if p.mode == 'isolated')) if isolated else '',
+        isoEq=isolated,
+    )
+    if cross:
+        result['imr'] = fmt(sum(p.margin for p in cross))
+        if all(p.mark_price for p in cross):
+            result['mmr'] = fmt(sum(p.mmr for p in cross))
+            result['mgnRatio'] = fmt(cross[0].margin_ratio)
+    return result
 
 
 def _closed(rows: list[PositionClose]) -> Row:
@@ -276,12 +310,13 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
         _fields(p, {'instType'})
         balances = ex.store.records(Balance, owner=owner)
         now = str(ex.store.clock())
+        pnl = valuation.pnl(positions)
         return [
             {
                 'ts': now,
                 'adjEq': '',
                 'balData': [
-                    {'ccy': b.currency, 'eq': balance_row(ex, b, now, positions)['eq'], 'disEq': ''}
+                    {'ccy': b.currency, 'eq': _equity(b, pnl), 'disEq': ''}
                     for b in balances
                     if b.total
                 ],
