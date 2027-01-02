@@ -20,7 +20,16 @@ from agory import (
 )
 from agory.book import STP_MODES, Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
-from agory.models import ExchangeError, Fill, Instrument, Receipt, RpiRules, Trade, fixed, multiply
+from agory.models import (
+    ExchangeError,
+    Execution,
+    Fill,
+    Instrument,
+    Receipt,
+    RpiRules,
+    Trade,
+    fixed,
+)
 
 
 class OrderOptions(TypedDict, total=False):
@@ -435,9 +444,9 @@ class Exchange(swap.SwapLedger):
         self,
         previous: Order,
         paid: Order,
-        trade: Trade,
+        trade: Execution,
         *,
-        maker: bool,
+        maker: bool | None,
         exits: list[Order] | None,
         partial: bool = False,
     ) -> Order:
@@ -446,7 +455,7 @@ class Exchange(swap.SwapLedger):
             paid,
             updated=trade.time,
             filled=filled,
-            value=paid.value + multiply(trade.price, trade.size),
+            value=paid.value + trade.notional,
             state='filled' if filled == paid.size and not partial else 'partially_filled',
         )
         if not order.active and order.held:

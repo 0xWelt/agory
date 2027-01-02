@@ -215,7 +215,9 @@ def test_linked_limit_and_stop_retire_once_before_the_position_closes():
         shock(ex)
         assert not ex.positions('a')
         assert not ex.orders('a')
-        assert parent(ex, take, SYM)['cancelSource'] == '3'
+        info = parent(ex, take, SYM)
+        assert info['cancelSource'] == '3'
+        assert 'Risk cancellation was triggered' in info['cancelSourceReason']
         assert detail(ex, stop)['state'] == 'canceled'
         changes = [r for frame in sub.read(ex, 'a') for r in frame['data']]
         assert [(r['algoId'], r['state']) for r in changes] == [(stop, 'canceled')]

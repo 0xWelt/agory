@@ -9,14 +9,24 @@ from agory.book import Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
 from agory.ledger import CLEARING, FEES, INSURANCE, Ledger
-from agory.models import UNIT, ExchangeError, Instrument, Movement, Receipt, fixed, fmt, multiply
+from agory.models import (
+    UNIT,
+    ExchangeError,
+    HedgeOffset,
+    Instrument,
+    Movement,
+    Receipt,
+    fixed,
+    fmt,
+    multiply,
+)
 from agory.swap_prices import MAX_AGE, MAX_RATE, RATE, IndexTrade, observe, prices
 
 
 if TYPE_CHECKING:
     from agory.book import Plan
     from agory.exchange import Exchange
-    from agory.models import Trade
+    from agory.models import Execution, Trade
 
 INTERVAL = 8 * 3600 * 1000
 CCY = 'USDT'
@@ -703,14 +713,16 @@ def cancel_for_close(ex: Ledger, position: Position, child: Order, now: int) -> 
         ex.store.put(item.id, updated, owner=item.owner, symbol=item.symbol, active=False)
 
 
-def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int, penalty: int) -> Order:
+def pay(ex: Ledger, market: Instrument, o: Order, t: Execution, rate: int, penalty: int) -> Order:
     p = position(ex, o)
     closed = min(t.size, abs(p.size)) if closing(p, o) else 0
     opened = t.size - closed
     basis = p.cost * closed // abs(p.size) if closed else 0
     released = p.margin * closed // abs(p.size) if closed else 0
-    pnl = (multiply(t.price, closed) - basis) * (-1 if o.buying else 1)
-    fee = multiply(t.price, t.size) * rate // UNIT
+    notional = t.notional
+    closing_value = notional if closed == t.size else multiply(t.price, closed)
+    pnl = (closing_value - basis) * (-1 if o.buying else 1)
+    fee = notional * rate // UNIT
     value = multiply(t.price, opened)
     cost = p.cost - basis + value
     margin = (
@@ -1005,6 +1017,8 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
     if not _at_risk(ex, p):
         return
     ex._cancel_for_risk(p, now)
+    if p.mode == 'cross' and p.pos_side != 'net':
+        _offset_hedges(ex, p.owner, now)
     market = ex.instrument(p.symbol)
     previous = None
     while current := _at_risk(ex, p):
@@ -1019,10 +1033,9 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
         previous = size
 
 
-def _reduce(ex: Exchange, market: Instrument, p: Position, now: int, quantity: int) -> bool:
-    """A dry book or a partial execution leaves the next attempt to a later tick."""
+def _liquidation_order(ex: Exchange, p: Position, now: int, quantity: int) -> Order:
     seq = ex.store.sequence + 1
-    order = Order(
+    return Order(
         str(seq),
         p.owner,
         p.symbol,
@@ -1036,8 +1049,50 @@ def _reduce(ex: Exchange, market: Instrument, p: Position, now: int, quantity: i
         mode=p.mode,
         pos_side=p.pos_side,
         reduce_only=True,
+        leverage=p.leverage,
         liquidation='partial' if quantity < abs(p.size) else True,
     )
+
+
+def _offset_hedges(ex: Exchange, owner: str, now: int) -> None:
+    """Retire matched cross legs before exposing any residual to the book."""
+    legs = ex.positions(owner)
+    pairs = {leg.symbol for leg in legs if leg.mode == 'cross' and leg.pos_side == 'long'} & {
+        leg.symbol for leg in legs if leg.mode == 'cross' and leg.pos_side == 'short'
+    }
+    for symbol in sorted(pairs):
+        # Each pair changes shared equity and the collateral left on other legs.
+        cross = [leg for leg in ex.positions(owner) if leg.mode == 'cross']
+        if (
+            not cross
+            or not all(leg.mark_price for leg in cross)
+            or not _breached(ex, cross[0], cross)
+        ):
+            return
+        pair = [leg for leg in cross if leg.symbol == symbol]
+        quantity = min(abs(leg.size) for leg in pair)
+        mark = pair[0].mark_price
+        market = ex.instrument(symbol)
+        penalty = ceil_div(quantity * clearance_rate(symbol, mark, quantity), UNIT**2)
+
+        # The pair is one atomic transfer. Release the winning leg first so
+        # its proceeds cover the other leg instead of drawing on the fund.
+        for leg in sorted(pair, key=lambda r: r.upl * UNIT // abs(r.size), reverse=True):
+            order = _liquidation_order(ex, leg, now, quantity)
+            ex._save(order)
+            fill = HedgeOffset(str(ex.store.sequence + 1), symbol, now, mark, quantity, order.side)
+            ex.store.put(fill.id, fill, owner=owner, symbol=symbol)
+            before = ex.balance(INSURANCE, CCY).total
+            paid = pay(ex, market, order, fill, market.taker, penalty)
+            ex._record_fill(order, paid, fill, maker=None, exits=None)
+            liquidation_event(
+                ex, leg, now, quantity, order.id, max(0, before - ex.balance(INSURANCE, CCY).total)
+            )
+
+
+def _reduce(ex: Exchange, market: Instrument, p: Position, now: int, quantity: int) -> bool:
+    """A dry book or a partial execution leaves the next attempt to a later tick."""
+    order = _liquidation_order(ex, p, now, quantity)
     # A resting close may have lost its collateral since placement. Remove
     # that maker and replan without replaying any earlier fills in this sweep.
     while True:
