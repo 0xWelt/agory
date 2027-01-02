@@ -18,6 +18,7 @@ from agory import (
     subkeys,
     trailing,
     twap,
+    valuation,
 )
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
@@ -47,6 +48,7 @@ _QUERIES = {
     **algo.QUERIES,
     'balance': 'ccy',
     'balances': 'ccy',
+    'asset-valuation': 'ccy',
     'list': subaccounts.FILTERS,
     'apikey': '!subAcct apiKey',
     'transfer-state': 'transId clientId type',
@@ -629,6 +631,7 @@ def _components() -> dict[str, Schema]:
             frozenFunc=_array({'type': 'string'}),
             **{k: {'type': 'boolean'} for k in ('enable', 'gAuth', 'canTransOut', 'ifDma')},
         ),
+        'AssetValuation': _object('totalBal ts', details=_object('funding trading classic earn')),
         'FundingBalance': _object('ccy bal frozenBal availBal'),
         'MemberBill': _object('billId ccy amt type subAcct ts'),
         'FundingBill': _object('billId ccy clientId balChg bal type notes ts'),
@@ -693,6 +696,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'fills': 'Fill',
         'fills-history': 'Fill',
         'balance': 'Balance',
+        'asset-valuation': 'AssetValuation',
         'balances': 'Balance' if path == subaccounts.TRADING else 'FundingBalance',
         'subtypes': 'BillType',
         'bills': {asset_bills.RECENT: 'FundingBill', asset_bills.MEMBERS: 'MemberBill'}.get(
@@ -781,6 +785,8 @@ def _strategy_query(operation: Schema, path: str) -> None:
 
 
 def _account_query(operation: Schema, path: str, fields_by_name: Schema) -> None:
+    if path == valuation.PATH:
+        fields_by_name['ccy'].update(enum=valuation.CURRENCIES, default='BTC')
     if path in asset_bills.PARAMS:
         fields_by_name['thirdPartyType']['enum'] = ['1', '2', '5']
         fields_by_name['limit']['default'] = '100'

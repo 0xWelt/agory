@@ -570,6 +570,13 @@
       "reference": "sub-account-rest-api-master-accounts-manage-the-transfers-between-sub-accounts",
       "params": "!ccy !amt !from !to !fromSubAccount !toSubAccount loanTrans:boolean omitPosRisk",
       "data": "transId"
+    },
+    "GET /api/v5/asset/asset-valuation": {
+      "id": "R88",
+      "details": "funding trading classic earn",
+      "reference": "funding-account-rest-api-get-account-asset-valuation",
+      "params": "ccy",
+      "data": "totalBal ts details:object"
     }
   },
   "ws": {
