@@ -209,6 +209,8 @@ A live partially filled order keeps its attachment pending. On full execution or
 
 A perpetual entry can use [dynamic TP/SL](https://www.okx.com/help/xi-strategy-order-types). For a buy, use a positive `tpTriggerRatio` and an `slTriggerRatio` between -1 and 0. Reverse the signs for a sell. Use multiples of 0.0001, the last price and market execution. The local engine applies the signed change to the actual average fill price, rounding once to the nearest tick (ties up). The parent retains the ratios and the activated strategy reports absolute prices. To change or delete a leg, supply `newTpTriggerRatio` or `newSlTriggerRatio`, with `"0"` meaning delete. Never supply a ratio and a fixed trigger for the same leg in one request.
 
+The terminal accepts positive percentage magnitudes and displays the direction of the change. For a buy, Agory follows [error 54078](https://www.okx.com/docs-v5/en/#error-code) and sends a negative stop-loss ratio. The [request table](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order) lists a positive range for that case. This discrepancy remains unverified against the venue.
+
 ```json
 {"instId":"BTC-USDT-SWAP","tdMode":"cross","side":"buy","ordType":"limit","sz":"1","px":"100","attachAlgoOrds":[{"tpTriggerRatio":"0.05","tpOrdPx":"-1","slTriggerRatio":"-0.02","slOrdPx":"-1"}]}
 ```

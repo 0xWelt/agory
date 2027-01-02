@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { magnitude, toChange } from './change';
 import type { Row } from './market';
 import { aligned, positive } from './orders';
 import { leg, percentRatio, type Leg } from './strategies';
@@ -7,6 +8,7 @@ export const modes = { none: '不附带', stops: '止盈止损', trailing: '移�
 export const splitLeg = () => ({ trigger: '', size: '' });
 export const protection = () => ({
   mode: 'none' as keyof typeof modes,
+  dynamic: false,
   tp: leg(),
   sl: leg(),
   levels: [splitLeg(), splitLeg()],
@@ -23,8 +25,29 @@ function units(n: string) {
   const [i, f = ''] = n.split('.');
   return BigInt(i + f.padEnd(40, '0'));
 }
-function protectedPrice(value: Leg, side: 'tp' | 'sl', { instrument: m, buy, price }: Entry): Out {
+function protectedPrice(
+  value: Leg,
+  side: 'tp' | 'sl',
+  { instrument: m, buy, price }: Entry,
+  dynamic: boolean,
+): Out {
   const name = side === 'tp' ? '止盈' : '止损';
+  if (dynamic) {
+    const decrease = buy === (side === 'sl');
+    const change = toChange(value.trigger, decrease);
+    if (!m.instId.endsWith('-SWAP')) return { error: '动态止盈止损仅支持永续合约' };
+    if (!change)
+      return { error: name + '幅度请用 0.01% 的整数倍' + (decrease ? '，且小于 100%' : '') };
+    return {
+      attachAlgoOrds: [
+        {
+          [side + 'TriggerRatio']: change,
+          [side + 'OrdPx']: '-1',
+          [side + 'TriggerPxType']: 'last',
+        },
+      ],
+    };
+  }
   if (!aligned(value.trigger, m.tickSz)) return { error: name + '触发价须符合价格步长' };
   if (!value.market && !aligned(value.px, m.tickSz))
     return { error: '请填写有效的' + name + '委托价' };
@@ -68,7 +91,7 @@ export function attach(p: Protection, entry: Entry): Out {
     for (const side of ['tp', 'sl'] as const) {
       const v = p[side];
       if (!v.trigger && v.market) continue;
-      const value = protectedPrice(v, side, entry);
+      const value = protectedPrice(v, side, entry, p.dynamic);
       if (value.error) return value;
       Object.assign(combined, value.attachAlgoOrds?.[0]);
     }
@@ -81,7 +104,7 @@ export function attach(p: Protection, entry: Entry): Out {
   const seen = new Set<bigint>();
   let total = 0n;
   for (const { trigger, size } of p.levels) {
-    const result = protectedPrice({ ...p.tp, trigger, market: true }, 'tp', entry);
+    const result = protectedPrice({ ...p.tp, trigger, market: true }, 'tp', entry, p.dynamic);
     if (result.error) return result;
     if (seen.has(units(trigger))) return { error: '止盈触发价不能重复' };
     seen.add(units(trigger));
@@ -92,7 +115,7 @@ export function attach(p: Protection, entry: Entry): Out {
   if (!aligned(qty, m.lotSz, m.minSz) || total !== units(qty))
     return { error: '各档张数之和应等于主单张数' };
   if (p.sl.trigger || !p.sl.market || p.breakEven) {
-    const sl = protectedPrice(p.sl, 'sl', entry);
+    const sl = protectedPrice(p.sl, 'sl', entry, p.dynamic);
     if (sl.error) return sl;
     rows.push({ ...sl.attachAlgoOrds?.[0], amendPxOnTriggerType: p.breakEven ? '1' : '0' });
   }
@@ -116,6 +139,7 @@ export function protectionChanges(original: Row[], pending: Row[], entry: Entry)
   const m = entry.instrument;
   if (original.length !== pending.length) return { error: '请重新打开附带策略' };
   const seen = new Set<bigint>();
+  const ratios = new Set<bigint>();
   let qty = 0n;
   for (const [i, item] of original.entries()) {
     const row = pending[i];
@@ -125,11 +149,32 @@ export function protectionChanges(original: Row[], pending: Row[], entry: Entry)
     for (const side of ['tp', 'sl'] as const) {
       const key = side + 'TriggerPx',
         ord = side + 'OrdPx';
+      const signed = side + 'TriggerRatio';
+      if (item[signed]) {
+        const next = row[signed];
+        if (next === '0' && original.length === 1) {
+          change[side === 'tp' ? 'newTpTriggerRatio' : 'newSlTriggerRatio'] = '0';
+          continue;
+        }
+        const percent = next && magnitude(next);
+        const decrease = entry.buy === (side === 'sl');
+        if (!percent || next.startsWith('-') !== decrease || !toChange(percent, decrease))
+          return { error: '请检查动态止盈止损幅度' };
+        if (side === 'tp') {
+          const normalized = units(percent);
+          if (ratios.has(normalized)) return { error: '止盈幅度不能重复' };
+          ratios.add(normalized);
+        }
+        if (percent !== magnitude(item[signed]))
+          change[side === 'tp' ? 'newTpTriggerRatio' : 'newSlTriggerRatio'] = next;
+        continue;
+      }
       if (!item[key]) continue;
       const price = protectedPrice(
         { ...leg(), trigger: row[key], market: row[ord] === '-1', px: row[ord] },
         side,
         entry,
+        false,
       );
       if (price.error) return price;
       if (side === 'tp') {
@@ -166,7 +211,7 @@ export function useProtection(entry: Entry, enabled = true) {
   const [draft, update] = useState(protection);
   const { attachAlgoOrds, error } = enabled ? attach(draft, entry) : {};
   return {
-    form: enabled ? { value: draft, update, instrument: entry.instrument } : null,
+    form: enabled ? { value: draft, update, instrument: entry.instrument, buy: entry.buy } : null,
     request: attachAlgoOrds ? { attachAlgoOrds } : {},
     error,
     reset: () => update(protection()),

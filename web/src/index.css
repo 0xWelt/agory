@@ -1077,6 +1077,20 @@ td input {
   padding: 0;
 }
 
+.edit-protection .check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.edit-protection .check input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--up);
+}
+
 .child-size {
   display: block;
   margin-top: 4px;
