@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 
+MAX_MATCHES = 1000
+
+
 @dataclass(frozen=True, slots=True)
 class Attachment:
     id: str
@@ -204,6 +207,7 @@ def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
     """Plan all effects up front so failed FOK and post-only cannot mutate the book."""
     validate_kind(taker)
     actions: list[Match] = []
+    fills = 0
     left = taker.remaining
     budget = taker.budget
     reason = ''
@@ -224,7 +228,12 @@ def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
                 reason = 'self_trade'
                 break
             continue
+        # Trigger the cap only if another actual execution would be needed.
+        # Self-trade cancellations and untouched depth are not fills.
+        if fills == MAX_MATCHES:
+            return Plan(() if taker.kind == 'fok' else tuple(actions), 'match_limit')
         actions.append(Match(maker, size))
+        fills += 1
         left -= size
         if taker.budget:
             budget -= multiply(maker.price, size)
@@ -232,9 +241,8 @@ def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
                 return Plan(tuple(actions))
     if left and taker.kind == 'fok':
         return Plan((), 'fok')
-    if (left or budget) and taker.kind in ('ioc', 'market') and not reason:
-        reason = 'unfilled'
-    return Plan(tuple(actions), reason)
+    incomplete = (left or budget) and taker.kind in ('ioc', 'market')
+    return Plan(tuple(actions), reason or ('unfilled' if incomplete else ''))
 
 
 def depth(orders: Iterable[Order], limit: int = 20) -> dict[str, list[tuple[int, int, int]]]:

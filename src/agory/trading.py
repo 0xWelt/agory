@@ -328,6 +328,7 @@ def _cancel_source(order: Order) -> str:
         'insufficient_margin': '3',
         'close_position': '17',
         'cancel_all_after': '20',
+        'match_limit': '33',
         'unfilled': '14' if order.kind == 'ioc' else '0',
     }.get(order.reason, '0')
 
@@ -384,6 +385,8 @@ def order_row(ex: Exchange, order: Order) -> Row:
     reason = order.reason.replace('_', ' ') if order.state == 'canceled' else ''
     if order.reason == 'cancel_all_after':
         reason = 'Cancel all after triggered'
+    elif order.reason == 'match_limit':
+        reason = 'The order exceeds the maximum number of order matches per taker order'
     return dict(_order_fields(order), **_execution(latest), cancelSourceReason=reason)
 
 
