@@ -54,6 +54,9 @@ export class ApiError extends Error {
 
 export function message(error: unknown) {
   if (error instanceof ApiError) {
+    if (error.code === '51006') return '委托价格超出当前限价，请核对最新边界。';
+    if (error.code === '50016') return '委托参数不兼容，请核对成交设置。';
+    if (error.code === '51506') return '该委托类型不支持改单。';
     if (error.code === '50011') return '请求达到频率上限，请稍后再试。';
     if (error.code === '50061') return '账户下单和改单频率已达上限，请稍后再试。';
   }
@@ -319,6 +322,7 @@ type Channel =
   | 'books'
   | 'trades'
   | 'tickers'
+  | 'price-limit'
   | 'mark-price'
   | 'index-tickers'
   | 'funding-rate'
@@ -400,7 +404,10 @@ export function channels(kind: 'public' | 'private' | 'business', id: string, sw
       { channel: 'account' },
       ...(swap ? [{ channel: 'positions', instType }] : []),
     ];
-  const args = ['books', 'trades', 'tickers'].map((channel) => ({ channel, instId: id }));
+  const args = ['books', 'trades', 'tickers', 'price-limit'].map((channel) => ({
+    channel,
+    instId: id,
+  }));
   if (swap)
     args.push(
       { channel: 'mark-price', instId: id },

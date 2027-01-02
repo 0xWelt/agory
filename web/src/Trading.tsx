@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useExecution, type LiveRules } from './execution';
+import { Execution } from './ExecutionControls';
 import { EditProtection, ProtectionSummary, ProtectionForm } from './Attached';
 import { attachments, protectionChanges, useProtection } from './protection';
 import { api, number, message, product, useSnapshot, type Epoch, type Row } from './market';
@@ -6,6 +8,7 @@ import {
   aligned,
   billLabel,
   kinds,
+  swapKinds,
   payload,
   positive,
   size,
@@ -13,7 +16,7 @@ import {
   type TradeFees,
 } from './orders';
 
-export type Props = {
+export type Props = LiveRules & {
   instrument: Row;
   qty: string;
   setQty: (v: string) => void;
@@ -34,6 +37,8 @@ export function Ticket({
   setPrice,
   kind,
   setKind,
+  band,
+  accountStp,
   quoteFee,
 }: Props & { quoteFee: boolean }) {
   const [side, direction] = useState('buy'),
@@ -52,8 +57,14 @@ export function Ticket({
   );
   const rate = quoteFee && buy ? tradeFee(fees.data?.[0], m.groupId, false, kind) : '0';
   const validQty = budget ? aligned(qty, '0.00000001') : aligned(qty, m.lotSz, m.minSz);
-  const valid = validQty && (market || aligned(price, m.tickSz));
-  const protect = useProtection({ instrument: m, buy, price: market ? '' : price, qty });
+  const options = useExecution({ kind, price, buy, band, accountStp, swap: false });
+  const valid = !options.conflict && validQty && (market || aligned(price, m.tickSz));
+  const protect = useProtection({
+    instrument: m,
+    buy,
+    price: market ? '' : options.effective,
+    qty,
+  });
   async function submit() {
     if (!valid || busy || protect.error) return;
     lock(true);
@@ -61,10 +72,13 @@ export function Ticket({
     try {
       const [r] = await api('trade/order', {
         ...payload(m.instId, side, kind, price, qty),
+        ...options.fields,
         ...protect.request,
       });
       report('委托已提交 · ' + r.ordId);
       protect.reset();
+      if (options.beyond && options.prefs.adjust) setPrice('');
+      options.reset();
       setQty('');
     } catch (e) {
       report(message(e));
@@ -82,6 +96,7 @@ export function Ticket({
               key={s}
               className={s === side ? s + 'Act' : ''}
               onClick={() => {
+                options.reset();
                 direction(s);
                 protect.reset();
                 setQty('');
@@ -107,6 +122,7 @@ export function Ticket({
                 )[k]
               }
               onClick={() => {
+                options.reset();
                 setKind(k);
                 setQty('');
                 report('');
@@ -150,7 +166,7 @@ export function Ticket({
                 setQty(
                   size(
                     available,
-                    buy && !market ? price : '1',
+                    buy && !market ? options.effective : '1',
                     budget ? '0.00000001' : m.lotSz,
                     n,
                     '1',
@@ -173,7 +189,14 @@ export function Ticket({
         </div>
         <div className="row">
           <small>委托金额</small>
-          {!valid ? '—' : budget ? qty : market ? '按成交价结算' : number(+price * +qty)} {quote}
+          {!valid
+            ? '—'
+            : budget
+              ? qty
+              : market
+                ? '按成交价结算'
+                : number(+options.effective * +qty)}{' '}
+          {quote}
         </div>
         {quoteFee && buy && (
           <div className="row">
@@ -181,6 +204,7 @@ export function Ticket({
             {rate === undefined ? fees.error || '读取中…' : number(+rate * 100) + '% · ' + quote}
           </div>
         )}
+        <Execution state={options} unit={quote} />
         {protect.form && <ProtectionForm {...protect.form} />}
         <button
           className={'submit ' + side + 'Act'}
@@ -213,7 +237,7 @@ const tabs = [
   [
     '历史委托',
     'trade/orders-history',
-    'uTime ordId instId side ordType px sz accFillSz avgPx state',
+    'uTime ordId instId side ordType px sz accFillSz avgPx state cancelSource',
   ],
   ['成交明细', 'trade/fills', 'ts instId side fillPx fillSz fee feeCcy ordId'],
   ['资金流水', 'account/bills', 'ts ccy type balChg posBalChg bal instId billId'],
@@ -231,6 +255,7 @@ const labels: Row = {
   sz: '委托量',
   accFillSz: '已成交',
   state: '状态',
+  cancelSource: '撤单原因',
   avgPx: '成交均价',
   fillPx: '成交价',
   fillSz: '成交量',
@@ -247,6 +272,20 @@ const labels: Row = {
   frozenBal: '冻结',
   cashBal: '总额',
 };
+const cancelReasons: Row = {
+  '0': '系统撤单',
+  '1': '用户撤单',
+  '3': '保证金风控',
+  '13': 'FOK 未全成',
+  '14': 'IOC 撤余',
+  '15': '价格超限',
+  '17': '已平仓',
+  '20': '定时撤单',
+  '27': '价格保护',
+  '31': '只挂单会吃单',
+  '32': '自成交保护',
+  '33': '成交笔数超限',
+};
 const states: Row = {
   live: '挂单中',
   partially_filled: '部分成交',
@@ -262,7 +301,8 @@ function cell(r: Row, key: string) {
   if (key === 'side')
     return <span className={v === 'buy' ? 'pos' : 'neg'}>{v === 'buy' ? '买入' : '卖出'}</span>;
   if (key === 'type') return billLabel(v, r.subType);
-  if (key === 'ordType') return kinds[v] || v;
+  if (key === 'cancelSource') return cancelReasons[v] || r.cancelSourceReason || v;
+  if (key === 'ordType') return swapKinds[v] || v;
   if (key === 'state') return states[v] || v;
   if (key === 'sz' && r.tgtCcy === 'quote_ccy') return v + ' ' + r.instId.split('-')[1];
   return v;
@@ -278,6 +318,7 @@ function Actions({
   refresh: () => void;
   report: (s: string) => void;
 }) {
+  const [adjust, allow] = useState(false);
   const [edit, set] = useState(false),
     [px, price] = useState(r.px),
     [sz, quantity] = useState(r.sz),
@@ -295,7 +336,7 @@ function Actions({
         })
       : {};
   const changes = {
-    ...(px !== r.px ? { newPx: px } : {}),
+    ...(px !== r.px ? { newPx: px, ...(adjust ? { pxAmendType: '1' } : {}) } : {}),
     ...(sz !== r.sz ? { newSz: sz } : {}),
     ...(attachAlgoOrds ? { attachAlgoOrds } : {}),
   };
@@ -330,6 +371,12 @@ function Actions({
         <>
           <input aria-label="新价格" value={px} onChange={(e) => price(e.target.value)} />
           <input aria-label="新总数量" value={sz} onChange={(e) => quantity(e.target.value)} />
+          {px !== r.px && (
+            <label className="adjust-edit">
+              <input type="checkbox" checked={adjust} onChange={(e) => allow(e.target.checked)} />
+              超限时允许调价
+            </label>
+          )}
           {local && pending.length > 0 && (
             <EditProtection
               original={original}
@@ -350,16 +397,19 @@ function Actions({
         </>
       ) : (
         <>
-          <button
-            onClick={() => {
-              price(r.px);
-              quantity(r.sz);
-              update(original);
-              set(true);
-            }}
-          >
-            改单
-          </button>
+          {r.ordType !== 'market' && (
+            <button
+              onClick={() => {
+                allow(false);
+                price(r.px);
+                quantity(r.sz);
+                update(original);
+                set(true);
+              }}
+            >
+              改单
+            </button>
+          )}
           <button onClick={() => void change(false)}>撤单</button>
         </>
       )}

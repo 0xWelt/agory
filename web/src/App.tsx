@@ -3,6 +3,7 @@ import { Admin, Keys, LoginFields } from './Management';
 import { isLocal, manage, type Credentials } from './accountApi';
 import { activate, disconnect } from './signing';
 import { SwapQuotes, SwapTicket, Positions } from './Swap';
+import type { Band } from './execution';
 import { AccountSettings } from './AccountSettings';
 import { useSwap } from './useSwap';
 import { Chart, OrderBook } from './Chart';
@@ -79,6 +80,8 @@ export function Terminal({
   const updating = changing || (!!settings && settings === beforeWrite);
   const state = useSwap(swap ? id : '', market.epoch, account.epoch, settings?.posMode);
   const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch('tickers'));
+  const limits = useSnapshot<Band>('public/price-limit' + query, market.epoch('price-limit'));
+  const rules = { band: limits.data?.[0], accountStp: settings?.acctStpMode };
   const books = useSnapshot<{ asks: Level[]; bids: Level[] }>(
     'market/books' + query + '&sz=50',
     market.epoch('books'),
@@ -156,7 +159,7 @@ export function Terminal({
           error={books.error}
           pick={(p) => {
             setPrice(p);
-            if (kind === 'market') {
+            if (kind === 'market' || kind === 'optimal_limit_ioc') {
               setQty('');
               setKind('limit');
             }
@@ -195,6 +198,7 @@ export function Terminal({
                 />
               ) : swap ? (
                 <SwapTicket
+                  {...rules}
                   state={state}
                   epoch={
                     account.epoch('positions', 'orders', 'account') + market.epoch('mark-price')
@@ -213,6 +217,7 @@ export function Terminal({
                 />
               ) : (
                 <Ticket
+                  {...rules}
                   quoteFee={settings?.feeType === '1'}
                   {...{
                     instrument: m,

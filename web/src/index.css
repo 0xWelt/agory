@@ -1071,3 +1071,78 @@ td input {
   display: block;
   margin-top: 4px;
 }
+
+/* Execution limits and optional order instructions. */
+.desk .swap-types {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.desk .swap-types button {
+  white-space: nowrap;
+}
+.execution {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 8px 0 4px;
+  color: var(--sub);
+}
+.execution .band-info,
+.execution label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.execution b {
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.execution small {
+  display: block;
+  margin: 4px 0;
+}
+.execution details {
+  margin-top: 8px;
+  border-block: 1px solid var(--line);
+  padding: 8px 0;
+}
+.execution summary {
+  cursor: pointer;
+}
+.execution summary span {
+  float: right;
+  color: var(--ink);
+}
+.execution label {
+  margin: 8px 0 2px;
+}
+.execution select {
+  font-size: 12px;
+  margin: 0;
+  padding: 5px 7px;
+  max-width: 70%;
+}
+.execution label:has(input) {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.execution input[type='checkbox'],
+.desk .adjust-edit input[type='checkbox'] {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--up);
+  cursor: pointer;
+}
+.desk .adjust-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  margin-inline: 6px;
+}
+
+.positions [role='status'] button {
+  margin-inline-start: 8px;
+}
