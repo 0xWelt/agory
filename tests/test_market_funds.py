@@ -96,10 +96,10 @@ def test_ws_market_buy_uses_the_listed_quote_currency(op: str) -> None:
 def test_quote_limit_and_insufficient_depth_are_different() -> None:
     with Exchange() as ex:
         setup(ex, fees=True)
-        ex.place_order('A', PAIR, side='sell', price='100', size='2')
-        ex.place_order('A', PAIR, side='sell', price='300', size='6')
-        # Only two BTC at the first price are available. The second level must
-        # use the remaining quote funds rounded down to the 0.01 BTC step.
+        ex.place_order('A', PAIR, side='sell', price='210.39', size='2')
+        ex.place_order('A', PAIR, side='sell', price='217', size='6')
+        # Stay inside price protection and spend 420.78 + 577.22. The remaining
+        # 2 USDT cannot buy another 0.01 BTC at the second price.
         body = dict(MARKET, side='buy', tgtCcy='base_ccy', sz='7')
         reply = trade_request(ex, 'B', ORDER, body)
         order = ex.get_order('B', reply['data'][0]['ordId'])

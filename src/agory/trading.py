@@ -350,6 +350,8 @@ def _cancel_source(order: Order) -> str:
         'self_trade': '32',
         'fok': '13',
         'post_only': '31',
+        'price_limit': '15',
+        'price_protection': '27',
         'liquidation': '3',
         'insufficient_margin': '3',
         'close_position': '17',
@@ -413,6 +415,10 @@ def order_row(ex: Exchange, order: Order) -> Row:
         reason = 'Cancel all after triggered'
     elif order.reason == 'match_limit':
         reason = 'The order exceeds the maximum number of order matches per taker order'
+    elif order.reason == 'price_limit':
+        reason = 'Order canceled: The order price is beyond the limit'
+    elif order.reason == 'price_protection':
+        reason = 'Order canceled: Price limit verification failed because the price difference between counterparties exceeds 5%'
     return dict(_order_fields(order), **_execution(latest), cancelSourceReason=reason)
 
 
