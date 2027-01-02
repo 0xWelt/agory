@@ -56,7 +56,7 @@ def signed_div(value: int, denominator: int) -> int:
 
 
 def observe(ex: Ledger, market: Instrument, maker: Order, taker: Order, trade: Trade) -> None:
-    if market.quote != 'USDT' or maker.owner == taker.owner or taker.liquidation:
+    if trade.rpi or market.quote != 'USDT' or maker.owner == taker.owner or taker.liquidation:
         return
     buyer, seller = (taker, maker) if taker.buying else (maker, taker)
     pair = ':'.join((market.symbol, *sorted((buyer.owner, seller.owner))))

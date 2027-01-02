@@ -199,7 +199,7 @@ def _trades(ex: Exchange, symbol: str, p: Mapping[str, str], *, history: bool) -
                 'sz': fmt(t.size),
                 'side': t.side,
                 'ts': str(t.time),
-                'source': '0',
+                'source': '1' if t.rpi else '0',
             }
         )
         if len(rows) == limit:

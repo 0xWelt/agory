@@ -350,6 +350,7 @@ def _cancel_source(order: Order) -> str:
         'self_trade': '32',
         'fok': '13',
         'post_only': '31',
+        'rpi_price': '45',
         'price_limit': '15',
         'price_protection': '27',
         'liquidation': '3',
@@ -420,6 +421,8 @@ def order_row(ex: Exchange, order: Order) -> Row:
         reason = 'The maximum chase distance was reached'
     elif order.reason == 'self_trade':
         reason = 'Self trade prevention'
+    elif order.reason == 'rpi_price':
+        reason = 'Order cancelled because RPI order price verification failed'
     elif order.reason == 'price_limit':
         reason = 'Order canceled: The order price is beyond the limit'
     elif order.reason == 'price_protection':

@@ -2,6 +2,7 @@
 
 from bisect import bisect_left, insort
 from dataclasses import dataclass, field
+from heapq import merge
 from itertools import takewhile
 from typing import TYPE_CHECKING
 
@@ -60,6 +61,8 @@ class Order:
     source: str = ''
     attachments: tuple[Attachment, ...] = ()
     quote_fee: bool = False
+    rpi_access: bool = False
+    rpi_rounded: bool = False
 
     @property
     def active(self) -> bool:
@@ -101,6 +104,7 @@ def validate_kind(taker: Order) -> None:
         'optimal_limit_ioc',
         'fok',
         'post_only',
+        'rpi',
         'market',
     ):
         raise ExchangeError('51000', 'Invalid side or order type')
@@ -179,6 +183,29 @@ class OrderBook:
     orders: dict[str, Order] = field(default_factory=dict)
     markets: dict[str, Order] = field(default_factory=dict)
     chases: dict[str, Order] = field(default_factory=dict)
+    rpi_bids: _Side = field(default_factory=_Side)
+    rpi_asks: _Side = field(default_factory=_Side)
+
+    def _side(self, order: Order) -> _Side:
+        if order.kind == 'rpi':
+            return self.rpi_bids if order.buying else self.rpi_asks
+        return self.bids if order.buying else self.asks
+
+    def improvement(self, taker: Order) -> _Side | None:
+        if not taker.rpi_access:
+            return None
+        return self.rpi_asks if taker.buying else self.rpi_bids
+
+    def available(self, taker: Order) -> int:
+        extra = self.improvement(taker)
+        return self.opposite(taker).size + (extra.size if extra else 0)
+
+    def worst(self, taker: Order) -> int:
+        prices = self.opposite(taker).prices
+        extra = self.improvement(taker)
+        if not extra or not extra.prices:
+            return abs(prices[-1]) if prices else 0
+        return abs(max(prices[-1], extra.prices[-1]) if prices else extra.prices[-1])
 
     def opposite(self, taker: Order) -> _Side:
         return self.asks if taker.buying else self.bids
@@ -188,10 +215,10 @@ class OrderBook:
             if old := self.orders.pop(key, None):
                 self.markets.pop(key, None)
                 self.chases.pop(key, None)
-                (self.bids if old.buying else self.asks).remove(old)
+                self._side(old).remove(old)
         # Last update time can differ from queue priority, including at startup.
         for order in sorted(active, key=lambda o: o.priority):
-            side = self.bids if order.buying else self.asks
+            side = self._side(order)
             old = self.orders.get(order.id)
             if old and old.priority != order.priority:
                 side.remove(old)
@@ -208,11 +235,21 @@ class OrderBook:
 
 
 def _makers(taker: Order, book: Iterable[Order] | OrderBook) -> Iterable[Order]:
+    if taker.kind == 'rpi':
+        # Price verification and outward rounding happen at admission.
+        return ()
     if isinstance(book, OrderBook):
-        return takewhile(lambda o: crosses(taker, o), book.opposite(taker))
+        opposite = book.opposite(taker)
+        extra = book.improvement(taker)
+        if extra and extra.prices:
+            # merge() is stable. Organic orders precede RPI at equal prices,
+            # even if the RPI order has an earlier timestamp.
+            candidates = merge(opposite, extra, key=lambda o: o.price if taker.buying else -o.price)
+            return takewhile(lambda o: crosses(taker, o), candidates)
+        return takewhile(lambda o: crosses(taker, o), opposite)
     return sorted(
-        (o for o in book if crosses(taker, o)),
-        key=lambda o: (o.price if taker.buying else -o.price, o.priority),
+        (o for o in book if (taker.rpi_access or o.kind != 'rpi') and crosses(taker, o)),
+        key=lambda o: (o.price if taker.buying else -o.price, o.kind == 'rpi', o.priority),
     )
 
 
@@ -265,7 +302,7 @@ def depth(orders: Iterable[Order], limit: int = 20) -> dict[str, list[tuple[int,
     """Return price, aggregated open size and order count for each level."""
     levels: dict[str, dict[int, tuple[int, int]]] = {'bids': {}, 'asks': {}}
     for order in orders:
-        if order.active:
+        if order.active and order.kind != 'rpi':
             prices = levels['bids' if order.buying else 'asks']
             quantity, count = prices.get(order.price, (0, 0))
             prices[order.price] = (quantity + order.remaining, count + 1)

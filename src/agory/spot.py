@@ -78,6 +78,8 @@ def _protected(order: Order, book: OrderBook, matched: Plan) -> bool:
     if len(matched.actions) < 2:
         return False
     prices = book.opposite(order).prices
+    if not prices:
+        return False
     best = abs(prices[0])
     value = quantity = 0
     for action in matched.actions:
@@ -95,7 +97,7 @@ def prepare(
     if order.kind == 'market':
         band = bands.aggressive(ledger, market, order.side, ledger.store.clock())
     if order.budget:
-        order = replace(order, size=book.opposite(order).size)
+        order = replace(order, size=book.available(order))
 
     # Keep the admission cap out of the order's px and its cash reservation.
     matched = plan(replace(order, price=band) if band else order, book, market.lot)
@@ -104,10 +106,13 @@ def prepare(
         if funded is not order:
             order = funded
             matched = plan(replace(order, price=band) if band else order, book, market.lot)
-    if band and matched.cancel_reason == 'unfilled' and (levels := book.opposite(order).prices):
-        worst = abs(levels[-1])
-        if (order.buying and worst > band) or (not order.buying and worst < band):
-            matched = Plan(matched.actions, 'price_limit')
+    if (
+        band
+        and matched.cancel_reason == 'unfilled'
+        and (worst := book.worst(order))
+        and (worst > band if order.buying else worst < band)
+    ):
+        matched = Plan(matched.actions, 'price_limit')
     if _protected(order, book, matched):
         matched = Plan((), 'price_protection')
     if order.budget:
