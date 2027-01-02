@@ -18,6 +18,11 @@ CREATE INDEX IF NOT EXISTS by_threshold ON armed(symbol,rising,threshold);
 CREATE TABLE IF NOT EXISTS timed (id INTEGER PRIMARY KEY,due INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS timed_deadlines ON timed(due);
 CREATE TABLE IF NOT EXISTS iceberg_quotes(id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS rsi_waiting(id INTEGER PRIMARY KEY,due INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS rsi_deadlines ON rsi_waiting(due);
+CREATE TABLE IF NOT EXISTS rsi_cache(
+  symbol TEXT NOT NULL,frame TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(symbol,frame)
+);
 """
 
 
@@ -53,6 +58,13 @@ class Slices:
 
 
 @dataclass(frozen=True, slots=True)
+class Signal:
+    frame: str
+    condition: str
+    threshold: int
+
+
+@dataclass(frozen=True, slots=True)
 class Ice:
     amount: int
     limit: int
@@ -60,6 +72,7 @@ class Ice:
     preference: str
     start: str
     started: bool
+    signal: Signal | None = None
     children: tuple[str, ...] = ()
     stopping: bool = False
     count: int = 0
@@ -144,6 +157,11 @@ def update(db: sqlite3.Connection, order: Trigger) -> None:
     # key is a second, private index entry for the stop-loss of the same order.
     # The journal and all client-facing IDs always use the original positive ID.
     db.execute('DELETE FROM armed WHERE id IN (?,?)', (key, -key))
+    if order.ice and order.ice.signal:
+        if order.active and not order.ice.started:
+            db.execute('INSERT OR REPLACE INTO rsi_waiting VALUES(?,?)', (key, order.created))
+            return
+        db.execute('DELETE FROM rsi_waiting WHERE id=?', (key,))
     if order.ice and (order.ice.started or not order.active):
         if order.active:
             db.execute('INSERT OR IGNORE INTO iceberg_quotes VALUES(?)', (key,))
@@ -177,6 +195,8 @@ def rebuild(db: sqlite3.Connection) -> None:
     db.execute('DELETE FROM armed')
     db.execute('DELETE FROM timed')
     db.execute('DELETE FROM iceberg_quotes')
+    db.execute('DELETE FROM rsi_waiting')
+    db.execute('DELETE FROM rsi_cache')
     decode = decoder(Trigger).decode
     for row in db.execute("""SELECT e.payload FROM latest l JOIN events e USING(seq)
             WHERE l.kind='Trigger' AND l.active=1"""):

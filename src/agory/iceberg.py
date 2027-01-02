@@ -4,9 +4,9 @@ from collections import Counter
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from agory import bands
+from agory import bands, rsi
 from agory.book import Order
-from agory.conditions import Ice, Trigger
+from agory.conditions import Ice, Signal, Trigger
 from agory.models import UNIT, ExchangeError, fixed, fmt
 
 
@@ -17,27 +17,35 @@ if TYPE_CHECKING:
 
 KIND = 'smart_iceberg'
 FIELDS = 'szLimit pxLimit lmtOrderNumber aggressiveness triggerParams'
-START = 'triggerAction triggerStrategy triggerPx'
+START = 'triggerAction triggerStrategy triggerPx ' + rsi.PARAMS
 PREFERENCES = ('conservative', 'mid', 'radical')
 _ALLOWED = set(
     ('instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy ' + FIELDS).split()
 )
 
 
-def _start(raw: object) -> tuple[str, int]:
+def _start(raw: object) -> tuple[str, int, Signal | None]:
     if raw == []:
-        return '', 0
+        return '', 0, None
     if not isinstance(raw, list) or len(raw) != 1 or not isinstance(raw[0], dict):
         raise ExchangeError('51000', 'Expected one start condition')
     entry = raw[0]
-    if entry.get('triggerAction') != 'start' or entry.keys() - set(START.split()):
+    if (
+        entry.get('triggerAction') != 'start'
+        or entry.keys() - set(START.split())
+        or not all(isinstance(value, str) for value in entry.values())
+    ):
         raise ExchangeError('51000', 'Invalid triggerParams')
     strategy = entry.get('triggerStrategy')
+    if strategy == 'rsi':
+        return strategy, 0, rsi.parse(entry)
+    if entry.keys() & set(rsi.PARAMS.split()):
+        raise ExchangeError('51000', 'Unexpected RSI arguments')
     if strategy == 'price':
-        return strategy, fixed(entry.get('triggerPx', ''))
+        return strategy, fixed(entry.get('triggerPx', '')), None
     if strategy != 'instant' or 'triggerPx' in entry:
         raise ExchangeError('51000', 'Invalid start condition')
-    return strategy, 0
+    return strategy, 0, None
 
 
 def place(
@@ -55,7 +63,7 @@ def place(
     total = fixed(p.get('sz', ''))
     amount = fixed(p.get('szLimit', ''))
     limit = fixed(p['pxLimit']) if 'pxLimit' in p else 0
-    start, threshold = _start(p.get('triggerParams', []))
+    start, threshold, signal = _start(p.get('triggerParams', []))
     market.validate(limit or market.tick, total)
     market.validate(threshold or market.tick, amount)
     if total >= 1000 * amount or amount > total:
@@ -71,7 +79,8 @@ def place(
         int(p['lmtOrderNumber']),
         p['aggressiveness'],
         start,
-        not threshold or last == threshold,
+        signal is None and (not threshold or last == threshold),
+        signal=signal,
     )
     return Trigger(
         str(ex.store.sequence + 1),
@@ -111,6 +120,13 @@ def fields(order: Trigger, *, listing: bool = False) -> dict[str, Any]:
     }
     if listing:
         start = {'triggerAction': 'start', 'triggerStrategy': ice.start}
+        if ice.signal:
+            start.update(
+                triggerCond=ice.signal.condition,
+                timeframe=ice.signal.frame,
+                thold=str(ice.signal.threshold),
+                timePeriod='14',
+            )
         if order.threshold:
             start['triggerPx'] = fmt(order.threshold)
         data.update(
@@ -285,6 +301,7 @@ def _balance(ex: Exchange, p: Trigger, market: Instrument, ice: Ice, now: int) -
 
 
 def run(ex: Exchange, now: int) -> None:
+    rsi.activate(ex, now)
     db = ex.store.db
     for (oid,) in db.execute('SELECT id FROM iceberg_quotes ORDER BY id').fetchall():
         parent = ex.store.get(Trigger, str(oid))

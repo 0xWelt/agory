@@ -2,7 +2,18 @@
 
 from typing import Any
 
-from agory import account_mode, algo, attached, caa, chase, contract_data, iceberg, trailing, twap
+from agory import (
+    account_mode,
+    algo,
+    attached,
+    caa,
+    chase,
+    contract_data,
+    iceberg,
+    rsi,
+    trailing,
+    twap,
+)
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -253,14 +264,23 @@ def _strategy(item: Schema, path: str) -> None:
         start = _object(iceberg.START)
         start.update(required=['triggerAction', 'triggerStrategy'], additionalProperties=False)
         start['properties']['triggerAction']['const'] = 'start'
-        start['properties']['triggerStrategy']['enum'] = ['instant', 'price']
-        start.update(
+        start['properties']['triggerStrategy']['enum'] = ['instant', 'price', 'rsi']
+        start['properties']['timePeriod']['const'] = '14'
+        start['properties']['triggerCond']['enum'] = list(rsi.CONDITIONS)
+        start['properties']['timeframe']['enum'] = list(rsi.FRAMES)
+        start['properties']['thold']['pattern'] = '^(?:00?[1-9]|0?[1-9][0-9]?|100)$'
+        start['allOf'] = [
             {
                 'if': {'properties': {'triggerStrategy': {'const': 'price'}}},
                 'then': {'required': ['triggerPx']},
                 'else': {'not': {'required': ['triggerPx']}},
-            }
-        )
+            },
+            {
+                'if': {'properties': {'triggerStrategy': {'const': 'rsi'}}},
+                'then': {'required': ['triggerCond', 'timeframe', 'thold']},
+                'else': {'not': {'anyOf': [{'required': [f]} for f in rsi.PARAMS.split()]}},
+            },
+        ]
         item['properties']['triggerParams'] = {**_array(start), 'maxItems': 1}
         for k in ('chaseType', 'maxChaseType'):
             item['properties'][k]['enum'] = list(chase.UNITS)
