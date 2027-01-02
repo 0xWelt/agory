@@ -243,6 +243,7 @@ def _submit(ex: Exchange, market: Instrument, p: Trigger, qty: int, px: int, now
         algo_client=p.client,
         source='13',
         stp=account.stp_mode,
+        master=account.master,
         quote_fee=p.side == 'buy' and account.fee_type == '1',
     )
     ex._submit(market, child)

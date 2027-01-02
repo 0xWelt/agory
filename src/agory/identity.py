@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from agory import ip_binding
 from agory.conditions import Trigger
-from agory.models import Account, ExchangeError
+from agory.models import Account, ExchangeError, SubAccount
 
 
 if TYPE_CHECKING:
@@ -133,8 +133,18 @@ class Identity:
     def enabled(self, user: str, *, value: bool) -> None:
         with self.store.transaction(write=True):
             row = self.db.execute('SELECT admin FROM users WHERE name=?', (user,)).fetchone()
-            if not row or row['admin']:
+            current = self.store.get(Account, user)
+            if not current or (not current.master and (not row or row['admin'])):
                 raise ExchangeError('50120', 'Only managed accounts can be suspended')
+            if current.master:
+                if value:
+                    self.ex.account(current.master)
+                link = self.store.get(SubAccount, user)
+                if not link:
+                    raise ExchangeError('50120', 'Account unavailable')
+                self.store.put(user, link, owner=current.master, active=value)
+            elif not value and self.store.records(SubAccount, owner=user, active=True, limit=1):
+                raise ExchangeError('51000', 'Suspend the sub-accounts first')
             if not value:
                 if self.ex.orders(user) or self.store.records(
                     Trigger, owner=user, active=True, limit=1
@@ -145,9 +155,6 @@ class Identity:
                 self.db.execute('DELETE FROM sessions WHERE owner=?', (user,))
                 self.db.execute('DELETE FROM api_keys WHERE owner=?', (user,))
                 self._temporary = {key: k for key, k in self._temporary.items() if k.owner != user}
-            current = self.store.get(Account, user)
-            if current is None:
-                raise ExchangeError('50120', 'Account unavailable')
             self.store.put(user, replace(current, enabled=value), owner=user)
 
     def terminal_key(self, token: str, *, trade: bool) -> dict[str, str]:

@@ -985,7 +985,8 @@ def _depth(ex: Exchange, leg: Position) -> int:
     """Local opposing depth in marked quote units within the match budget."""
     book = ex.store.book(leg.symbol)
     side = book.bids if leg.size > 0 else book.asks
-    quantities = (o.remaining for o in side if o.owner != leg.owner)
+    main_uid = ex.account(leg.owner).main_uid
+    quantities = (o.remaining for o in side if o.main_uid != main_uid)
     return sum(islice(quantities, MAX_MATCHES)) * leg.mark_price
 
 
@@ -1077,6 +1078,7 @@ def _liquidation_order(ex: Exchange, p: Position, now: int, quantity: int) -> Or
         pos_side=p.pos_side,
         reduce_only=True,
         leverage=p.leverage,
+        master=ex.account(p.owner).master,
         liquidation='partial' if quantity < abs(p.size) else True,
     )
 

@@ -65,6 +65,7 @@ def submit(
         pos_side=parent.pos_side,
         reduce_only=True,
         stp=account.stp_mode,
+        master=account.master,
         tag=parent.tag,
         tp_limit=True,
         tp_group=parent.id if part else '',

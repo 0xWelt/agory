@@ -115,6 +115,7 @@ def place(
     )
     # Save the link first. A rejection rolls both records back together.
     ex.store.put(algo.id, algo, owner=owner, symbol=market.symbol)
+    account = ex.account(owner)
     child = Order(
         algo.child,
         owner,
@@ -133,7 +134,8 @@ def place(
         source=SOURCE,
         algo_id=algo.id,
         algo_client=algo.client,
-        stp=ex.account(owner).stp_mode,
+        stp=account.stp_mode,
+        master=account.master,
     )
     ex._submit(market, child)
     return algo

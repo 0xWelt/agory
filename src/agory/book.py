@@ -67,6 +67,12 @@ class Order:
     tp_limit: bool = False
     linked_stop: str = ''
     tp_group: str = ''
+    master: str = ''
+
+    @property
+    def main_uid(self) -> str:
+        """Match by master without an account lookup at every book level."""
+        return self.master or self.owner
 
     @property
     def active(self) -> bool:
@@ -275,7 +281,7 @@ def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
             size = min(size, budget * UNIT // (maker.price * lot) * lot)
             if not size:
                 return Plan(tuple(actions))
-        if maker.owner == taker.owner:
+        if maker.main_uid == taker.main_uid:
             if taker.stp != 'cancel_taker':
                 actions.append(Match(maker, 0))
             if taker.stp != 'cancel_maker':

@@ -170,6 +170,7 @@ def _slice(ex: Exchange, market: Instrument, parent: Trigger, px: int, qty: int,
         algo_id=parent.id,
         algo_client=parent.client,
         stp=account.stp_mode,
+        master=account.master,
         quote_fee=parent.side == 'buy' and account.fee_type == '1',
     )
     ex._submit(market, child)

@@ -158,6 +158,7 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         now,
         now,
         stp=account.stp_mode,
+        master=account.master,
         kind=parent.advanced or ('limit' if parent.price else 'market'),
         budget=quantity
         if buy and not parent.price and not market.swap and parent.target != 'base_ccy'

@@ -2,11 +2,22 @@
 
 import re
 from collections import defaultdict
+from dataclasses import replace
 from typing import TYPE_CHECKING, Self
 
 from agory.depth import DepthView
 from agory.journal import Journal, milliseconds
-from agory.models import Account, Balance, Bill, ExchangeError, Instrument, Movement, Receipt, fixed
+from agory.models import (
+    Account,
+    Balance,
+    Bill,
+    ExchangeError,
+    Instrument,
+    Movement,
+    Receipt,
+    SubAccount,
+    fixed,
+)
 from agory.ticker import Day, Ticker
 
 
@@ -92,13 +103,24 @@ class Ledger:
             raise ExchangeError('51001', 'Unknown instrument')
         return market
 
-    def create_account(self, name: str) -> Account:
+    def create_account(self, name: str, *, master: str = '', label: str = '') -> Account:
         if not re.fullmatch('[a-zA-Z0-9_-]{1,48}', name):
             raise ExchangeError('51000', 'Invalid account name')
-        account = Account(name)
+        if label and not master:
+            raise ExchangeError('51000', 'Expected a sub-account')
+        account = Account(name, master=master)
         with self.store.transaction(write=True):
+            if master:
+                parent = self.account(master)
+                if parent.master:
+                    raise ExchangeError(
+                        '59500', 'Only the API key of the main account has permission.'
+                    )
+                account = replace(account, stp_mode=parent.stp_mode)
             if self.store.get(Account, name):
                 raise ExchangeError('51000', 'Account already exists')
+            if master:
+                self.store.put(name, SubAccount(name, self.store.clock(), label), owner=master)
             self.store.put(name, account, owner=name)
         return account
 
@@ -106,6 +128,13 @@ class Ledger:
         account = self.store.get(Account, name)
         if not account or not account.enabled:
             raise ExchangeError('50120', 'Account unavailable')
+        if account.master:
+            # A master link is assigned only at creation and cannot be nested.
+            master = self.store.get(Account, account.master)
+            if not master or not master.enabled:
+                raise ExchangeError('50120', 'Account unavailable')
+            if account.stp_mode != master.stp_mode:
+                return replace(account, stp_mode=master.stp_mode)
         return account
 
     def balance(self, owner: str, currency: str) -> Balance:

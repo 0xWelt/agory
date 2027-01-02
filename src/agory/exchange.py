@@ -50,6 +50,8 @@ class Exchange(swap.SwapLedger):
             raise ExchangeError('51000', 'Invalid self-trade prevention mode')
         with self.store.transaction(write=True):
             current = self.account(owner)
+            if current.master:
+                raise ExchangeError('59500', 'Only the API key of the main account has permission.')
             if current.stp_mode != mode:
                 self.store.put(owner, replace(current, stp_mode=mode), owner=owner)
 
@@ -370,6 +372,7 @@ class Exchange(swap.SwapLedger):
                 'market',
                 client_id,
                 stp=account.stp_mode,
+                master=account.master,
                 tag=tag,
                 mode=mode,
                 pos_side=pos_side,
@@ -650,6 +653,7 @@ class Exchange(swap.SwapLedger):
                 kind,
                 client_id,
                 account.stp_mode if stp is None else stp,
+                master=account.master,
                 budget=quantity if target == 'quote_ccy' else 0,
                 tag=tag,
                 mode=mode,
