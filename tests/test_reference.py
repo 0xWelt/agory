@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 
 OBJECTS = {'R61', 'R92'}
-SERIES = {'R93', 'R94'}
+SERIES = {'R93', 'R94', 'R95', 'R96'}
 
 
 def test_reference_inventory() -> None:

@@ -619,6 +619,18 @@
       "reference": "trading-statistics-rest-api-get-contract-taker-volume",
       "params": "!instId period unit end begin limit",
       "data": "ts sellVol buyVol"
+    },
+    "GET /api/v5/rubik/stat/contracts/open-interest-history": {
+      "id": "R95",
+      "reference": "trading-statistics-rest-api-get-contract-open-interest-history",
+      "params": "!instId period end begin limit",
+      "data": "ts oi oiCcy oiUsd"
+    },
+    "GET /api/v5/rubik/stat/contracts/open-interest-volume": {
+      "id": "R96",
+      "reference": "trading-statistics-rest-api-get-contracts-open-interest-and-volume",
+      "params": "!ccy begin end period",
+      "data": "ts oi vol"
     }
   },
   "ws": {
