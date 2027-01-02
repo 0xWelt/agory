@@ -319,6 +319,7 @@
     },
     "POST /api/v5/trade/order-algo": {
       "id": "R50",
+      "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-post-place-algo-order",
       "params": "!instId !tdMode ccy !side posSide !ordType sz tag tgtCcy algoClOrdId closeFraction tradeQuoteCcy tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx cxlOnClosePos:boolean reduceOnly:boolean chaseType chaseVal maxChaseType maxChaseVal triggerPx orderPx advanceOrdType advChaseParams:array triggerPxType attachAlgoOrds:array callbackRatio callbackSpread activePx",
       "data": "algoId clOrdId algoClOrdId sCode sMsg tag"
@@ -331,12 +332,14 @@
     },
     "POST /api/v5/trade/amend-algos": {
       "id": "R52",
+      "advChaseParams": "newChaseVal newMaxChaseVal",
       "reference": "order-book-trading-algo-trading-post-amend-algo-order",
       "params": "!instId algoId algoClOrdId cxlOnFail:boolean reqId newSz newTpTriggerPx newTpOrdPx newSlTriggerPx newSlOrdPx newTpTriggerPxType newSlTriggerPxType newTriggerPx newOrdPx newTriggerPxType attachAlgoOrds:array advChaseParams:array",
       "data": "algoId algoClOrdId reqId sCode sMsg"
     },
     "GET /api/v5/trade/order-algo": {
       "id": "R53",
+      "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-get-algo-order-details",
       "params": "algoId algoClOrdId",
       "data": "instType instId ccy ordId ordIdList:array subAlgoIdList:array algoId clOrdId sz closeFraction ordType side posSide tdMode tgtCcy state lever tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx triggerPx triggerPxType ordPx advanceOrdType advChaseParams:array actualSz actualPx tag actualSide triggerTime pxVar pxSpread szLimit pxLimit timeInterval callbackRatio callbackSpread activePx moveTriggerPx reduceOnly quickMgnType last failCode algoClOrdId amendPxOnTriggerType attachAlgoOrds:array linkedOrd:object cTime uTime isTradeBorrowMode chaseType chaseVal maxChaseType maxChaseVal tradeQuoteCcy",
@@ -344,6 +347,7 @@
     },
     "GET /api/v5/trade/orders-algo-pending": {
       "id": "R54",
+      "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-get-algo-order-list",
       "params": "!ordType algoId instType instId after before limit",
       "data": "instType instId ccy ordId ordIdList:array subAlgoIdList:array algoId clOrdId sz closeFraction ordType side posSide tdMode tgtCcy state lever tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx triggerPx triggerPxType ordPx advanceOrdType advChaseParams:array actualSz tag actualPx actualSide triggerTime pxVar pxSpread szLimit pxLimit lmtOrderNumber aggressiveness triggerParams:array timeInterval callbackRatio callbackSpread activePx moveTriggerPx reduceOnly quickMgnType last failCode algoClOrdId amendPxOnTriggerType attachAlgoOrds:array linkedOrd:object cTime uTime isTradeBorrowMode chaseType chaseVal maxChaseType maxChaseVal tradeQuoteCcy",
@@ -351,6 +355,7 @@
     },
     "GET /api/v5/trade/orders-algo-history": {
       "id": "R55",
+      "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-get-algo-order-history",
       "params": "!ordType state algoId instType instId after before limit",
       "data": "instType instId ccy ordId ordIdList:array subAlgoIdList:array algoId clOrdId sz closeFraction ordType side posSide tdMode tgtCcy state lever tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx triggerPx triggerPxType ordPx advanceOrdType advChaseParams:array actualSz actualPx tag actualSide triggerTime pxVar pxSpread szLimit pxLimit lmtOrderNumber aggressiveness triggerParams:array timeInterval callbackRatio callbackSpread activePx moveTriggerPx reduceOnly quickMgnType last failCode algoClOrdId amendPxOnTriggerType attachAlgoOrds:array linkedOrd:object cTime uTime isTradeBorrowMode chaseType chaseVal maxChaseType maxChaseVal tradeQuoteCcy",
@@ -611,6 +616,7 @@
     },
     "/ws/v5/business channel orders-algo": {
       "id": "W27",
+      "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-ws-algo-orders-channel",
       "params": "!channel !instType instFamily instId",
       "data": "instType instId ccy ordId ordIdList:array subAlgoIdList:array algoId clOrdId sz ordType side posSide tdMode tgtCcy lever state tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx triggerPx triggerPxType ordPx advanceOrdType advChaseParams:array last actualSz actualPx notionalUsd tag actualSide triggerTime reduceOnly failCode algoClOrdId reqId amendResult amendPxOnTriggerType attachAlgoOrds:array linkedOrd:object cTime uTime isTradeBorrowMode chaseType chaseVal maxChaseType maxChaseVal tradeQuoteCcy",

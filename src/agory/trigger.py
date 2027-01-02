@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import bands, market_orders, pending, split, spot, swap, trailing
+from agory import bands, chase, market_orders, pending, split, spot, swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -57,10 +57,10 @@ def reference(ex: Exchange, market: Instrument, feed: str) -> tuple[int, int]:
 
 
 def prices(
-    market: Instrument, side: str, qty: int, threshold: str, price: str, ref: int
+    market: Instrument, side: str, qty: int, threshold: str, price: str | None, ref: int
 ) -> tuple[int, int]:
     trigger = fixed(threshold)
-    limit = 0 if price == '-1' else fixed(price)
+    limit = 0 if price is None or price == '-1' else fixed(price)
     quote = not market.swap and not limit and side == 'buy'
     market.validate(trigger, market.minimum if quote else qty)
     if limit:
@@ -174,6 +174,10 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
     try:
         if market.swap:
             swap.fund(ex, ex.swap_status(market.symbol), now)
+        if parent.advanced == chase.KIND:
+            sub = chase.spawn(ex, market, parent)
+            save(ex, replace(final, state='effective', spawned=sub.id))
+            return None
         # A TP/SL child replaces its counted parent. Other triggers need a new slot.
         if not parent.stops:
             pending.admit(ex, parent.owner, parent.symbol)

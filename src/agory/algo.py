@@ -39,7 +39,7 @@ QUERIES = {
 }
 BODIES = {
     PLACE: (
-        'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType reduceOnly tgtCcy '
+        'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType advChaseParams reduceOnly tgtCcy '
         + stops.FIELDS
         + ' '
         + trailing.FIELDS
@@ -48,7 +48,7 @@ BODIES = {
         'instId tdMode side ordType',
     ),
     AMEND: (
-        'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType '
+        'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType advChaseParams '
         + stops.CHANGES,
         'instId',
     ),
@@ -68,6 +68,7 @@ def _validate(p: Row, path: str) -> None:
     if p.keys() - set(allowed.split()) or any(
         not isinstance(value, bool if key in ('cxlOnFail', 'reduceOnly', 'cxlOnClosePos') else str)
         for key, value in p.items()
+        if key != 'advChaseParams'
     ):
         raise ExchangeError('51000', 'Invalid strategy order parameter')
     for name, length in (('algoClOrdId', 32), ('reqId', 32), ('tag', 16)):
@@ -111,6 +112,7 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         raise ExchangeError('51068', 'Duplicate attached strategy ID')
     if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
         raise ExchangeError('51065', 'algoClOrdId already exists')
+    settings = chase.nested(p, market)
     if p['ordType'] == chase.KIND:
         pos, lever = stops.mode_for(ex, owner, market, p)
         return chase.place(ex, owner, market, p, pos, lever)
@@ -134,7 +136,7 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     feed = p.get('triggerPxType', 'last')
     last, ref = reference(ex, market, feed)
     advanced = p.get('advanceOrdType', '')
-    if advanced not in ('', 'ioc', 'fok') or (advanced and p.get('orderPx') == '-1'):
+    if advanced not in ('', 'ioc', 'fok', chase.KIND) or (advanced and p.get('orderPx') == '-1'):
         raise ExchangeError('51000', 'Invalid advanceOrdType')
     count = ex.store.db.execute(
         """SELECT count(*) FROM latest l JOIN events e USING(seq)
@@ -146,7 +148,12 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         raise ExchangeError('51261', 'Too many pending stop orders')
     qty = fixed(p.get('sz', ''))
     threshold, limit = prices(
-        market, p['side'], qty, p.get('triggerPx', ''), p.get('orderPx', ''), ref
+        market,
+        p['side'],
+        qty,
+        p.get('triggerPx', ''),
+        None if settings else p.get('orderPx', ''),
+        ref,
     )
     now = ex.store.clock()
     return Trigger(
@@ -164,6 +171,7 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         client,
         p.get('tag', ''),
         advanced=advanced,
+        chase=settings,
         mode=p['tdMode'],
         pos_side=p.get('posSide', ''),
         feed=feed,
@@ -172,6 +180,7 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
 
 
 def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
+    settings = chase.amend(old, p)
     if old.stops:
         return stops.amend(ex, old, p)
     if p.keys() & set(stops.CHANGES.split()):
@@ -187,7 +196,7 @@ def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
         old.side,
         qty,
         p.get('newTriggerPx', ''),
-        p.get('newOrdPx', ''),
+        None if settings else p.get('newOrdPx', ''),
         ref,
     )
     return replace(
@@ -200,6 +209,7 @@ def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
         updated=ex.store.clock(),
         request=p.get('reqId', ''),
         amendment='0',
+        chase=settings,
     )
 
 
@@ -303,7 +313,7 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'clOrdId': '',
         'ordId': order.child,
         'ordIdList': [order.child] if order.child else [],
-        'subAlgoIdList': [],
+        'subAlgoIdList': [order.spawned] if order.spawned else [],
         'tdMode': order.mode,
         'ccy': '',
         'posSide': order.pos_side,
@@ -330,6 +340,8 @@ def row(order: Trigger, *, event: bool = False) -> Row:
     }
     if order.kind == chase.KIND:
         value.update(chase.fields(order))
+    elif order.chase:
+        value.update(ordPx='', advChaseParams=[chase.parameters(order.chase)])
     if order.kind == trailing.KIND:
         value.update(trailing.fields(order))
         value['triggerPxType'] = ''
