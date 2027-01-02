@@ -70,7 +70,10 @@ To inspect members, open **子账户** beside a listed local key and enter
 its secret and passphrase. A newly issued key also offers a direct connection.
 The panel signs with the selected key in browser memory. Use an IP-bound trade
 key for standard account creation. Filter by full name or status and expand a
-member to inspect both wallets and the current transferable amount. Disconnect
+member to inspect both wallets and the current transferable amount. The member view
+shows the last ten master/member movements. A trade key can fund the selected member
+or move funds back. Choose both wallets and verify the direction before submitting.
+The panel keeps the original request while a receipt is unresolved. Disconnect
 to return to the key list.
 
 ## Health, access and recovery
