@@ -428,6 +428,13 @@
       "reference": "public-data-rest-api-get-position-tiers",
       "params": "!instType !tdMode instFamily instId ccy tier",
       "data": "uly instFamily instId tier minSz maxSz mmr imr maxLever optMgnFactor quoteMaxLoan baseMaxLoan"
+    },
+    "GET /api/v5/account/subtypes": {
+      "id": "R67",
+      "reference": "trading-account-rest-api-get-bill-types",
+      "params": "type",
+      "data": "type typeDesc subTypeDetails:array",
+      "subTypeDetails": "subType subTypeDesc"
     }
   },
   "ws": {

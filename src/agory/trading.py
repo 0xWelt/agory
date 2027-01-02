@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from agory import account_mode, algo, attached, caa, spot, swap_account
 from agory.bars import number
+from agory.bill_types import subtypes
 from agory.book import Order
 from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
 from agory.ledger import asset_code
@@ -42,7 +43,15 @@ PRIVATE_GET = (
     )
     + tuple(
         ACCOUNT + n
-        for n in ('balance', 'bills', 'trade-fee', 'max-size', 'max-avail-size', 'config')
+        for n in (
+            'balance',
+            'bills',
+            'subtypes',
+            'trade-fee',
+            'max-size',
+            'max-avail-size',
+            'config',
+        )
     )
 )
 SINGLE_ORDERS = tuple(TRADE + n for n in ('order', 'cancel-order', 'amend-order'))
@@ -751,6 +760,9 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
         isinstance(v, str) for v in params.values()
     ):
         raise _invalid('Expected SPOT or SWAP query')
+    if path == ACCOUNT + 'subtypes':
+        _fields(params, {'type'})
+        return subtypes(params.get('type'))
     if path == account_mode.PRECHECK:
         return [account_mode.check(ex, owner, dict(params))]
     if path == TRADE + 'account-rate-limit':
