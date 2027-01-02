@@ -140,7 +140,7 @@ class Exchange(swap.SwapLedger):
     ) -> list[Fill]:
         return self.store.records(Fill, owner=owner, symbol=symbol, limit=limit, before=before)
 
-    def _save(self, order: Order) -> None:
+    def _save(self, order: Order, *, exits: list[Order] | None = None) -> None:
         if order.linked_stop:
             take_profit.on_take(self, order)
         if order.source == chase.SOURCE:
@@ -149,15 +149,29 @@ class Exchange(swap.SwapLedger):
         elif order.source == '13' and order.kind == 'limit':
             iceberg.on_child(self, order)
         if order.attachments and not order.active:
+            if attached.resting(order):
+                # A newly resting exit must not trade against this parent or
+                # interfere with the remaining actions in the current sweep.
+                self.store.put(
+                    order.id, order, owner=order.owner, symbol=order.symbol, active=False
+                )
+                if exits is not None:
+                    exits.append(order)
+                else:
+                    attached.after_sweep(self, order)
+                return
             order = attached.finish(self, order)
         self.store.put(order.id, order, owner=order.owner, symbol=order.symbol, active=order.active)
 
-    def _cancel(self, order: Order, reason: str) -> None:
+    def _cancel(self, order: Order, reason: str, *, exits: list[Order] | None = None) -> None:
         if not order.active:
             raise ExchangeError('51400', 'Order already completed')
         market = self.instrument(order.symbol)
         canceled = (swap if market.swap else spot).release(self, market, order)
-        self._save(replace(canceled, state='canceled', reason=reason, updated=self.store.clock()))
+        self._save(
+            replace(canceled, state='canceled', reason=reason, updated=self.store.clock()),
+            exits=exits,
+        )
 
     def cancel_order(self, owner: str, order_id: str, *, command_id: str | None = None) -> Receipt:
         def cancel() -> str:
@@ -395,7 +409,14 @@ class Exchange(swap.SwapLedger):
                     self.store.db.execute('RELEASE sweep')
 
     def _record_fill(
-        self, previous: Order, paid: Order, trade: Trade, *, maker: bool, partial: bool = False
+        self,
+        previous: Order,
+        paid: Order,
+        trade: Trade,
+        *,
+        maker: bool,
+        exits: list[Order] | None,
+        partial: bool = False,
     ) -> Order:
         filled = paid.filled + trade.size
         order = replace(
@@ -408,7 +429,7 @@ class Exchange(swap.SwapLedger):
         if not order.active and order.held:
             market = self.instrument(order.symbol)
             order = (swap if market.swap else spot).release(self, market, order)
-        self._save(order)
+        self._save(order, exits=exits)
         fill = Fill(
             str(self.store.sequence + 1),
             trade.id,
@@ -437,10 +458,11 @@ class Exchange(swap.SwapLedger):
             self._cancel(taker, 'post_only')
             return
         self._save(taker)
+        exits: list[Order] | None = [] if market.swap and matched.actions else None
         for action in matched.actions:
             maker = action.maker
             if action.cancel_maker:
-                self._cancel(maker, 'self_trade')
+                self._cancel(maker, 'self_trade', exits=exits)
                 continue
             trade = Trade(
                 str(self.store.sequence + 1),
@@ -453,12 +475,20 @@ class Exchange(swap.SwapLedger):
             )
             self.store.put(trade.id, trade, symbol=market.symbol)
             paid_maker, paid_taker = settlement.settle(self, market, maker, taker, trade)
-            self._record_fill(maker, paid_maker, trade, maker=True)
+            self._record_fill(maker, paid_maker, trade, maker=True, exits=exits)
             taker = self._record_fill(
-                taker, paid_taker, trade, maker=False, partial=bool(matched.cancel_reason)
+                taker,
+                paid_taker,
+                trade,
+                maker=False,
+                exits=exits,
+                partial=bool(matched.cancel_reason),
             )
         if matched.cancel_reason and taker.active:
-            self._cancel(taker, matched.cancel_reason)
+            self._cancel(taker, matched.cancel_reason, exits=exits)
+        if exits:
+            for parent in exits:
+                attached.after_sweep(self, parent)
 
     def _prepare(self, market: Instrument, order: Order, *, ban_amend: bool) -> tuple[Order, Plan]:
         validate_kind(order)

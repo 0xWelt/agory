@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from agory import protection, split, stops, trailing
+from agory import protection, split, stops, take_profit, trailing
 from agory.book import Attachment, Order
 from agory.models import UNIT, ExchangeError, fixed, fmt
 from agory.trigger import lookup, save
@@ -95,7 +95,7 @@ def _validate_price(market: Instrument, order: Order, side: str, p: Row, anchor:
 def _validate(ex: Exchange, market: Instrument, order: Order, item: Attachment) -> None:
     p = dict(item.fields)
     protection.validate(market, order, p)
-    if p.get('tpOrdKind', 'condition') != 'condition':
+    if p.get('tpOrdKind', 'condition') not in ('condition', 'limit'):
         raise ExchangeError('51000', 'Invalid tpOrdKind')
     if set(trailing.FIELDS.split()) & p.keys():
         if p.keys() & set(LEG.split()) or ('callbackRatio' in p) == ('callbackSpread' in p):
@@ -114,6 +114,9 @@ def _validate(ex: Exchange, market: Instrument, order: Order, item: Attachment) 
     if not p.keys() & set(LEG.split()):
         raise ExchangeError('51178', 'Missing TP or SL')
     for name in ('tp', 'sl'):
+        if name == 'tp' and p.get('tpOrdKind') == 'limit':
+            take_profit.price(market, p.get('tpOrdPx', ''))
+            continue
         if name + 'TriggerRatio' not in p and any(key.startswith(name) for key in p):
             _validate_price(market, order, name, p, anchor)
 
@@ -147,6 +150,10 @@ def _updated(item: Attachment, changes: Row) -> Attachment | None:
         elif key.startswith('new'):
             name = key[3].lower() + key[4:]
             fields[name] = value
+    if changes.get('newTpOrdKind') == 'limit':
+        for key in ('tpTriggerPx', 'tpTriggerPxType', 'tpTriggerRatio'):
+            if 'newT' + key[1:] not in changes:
+                fields.pop(key, None)
     for leg in ('tp', 'sl'):
         protection.replace_mode(fields, changes, leg)
         if '0' in (
@@ -277,6 +284,13 @@ def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) 
     )
     if market.swap:
         fields.update(posSide=order.pos_side, reduceOnly=True)
+    if fields.get('tpOrdKind') == 'limit':
+        stop = None
+        if 'slTriggerPx' in fields:
+            fields.update(ordType='oco', cxlOnClosePos=True)
+            stop = stops.place(ex, order.owner, market, fields, completing=order.id)
+        take_profit.submit(ex, order, fields['tpOrdPx'], stop=stop, client=client)
+        return
     if 'callbackRatio' in fields or 'callbackSpread' in fields:
         fields.update(ordType=trailing.KIND)
         pos, lev = stops.mode_for(ex, order.owner, market, fields)
@@ -293,6 +307,20 @@ def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) 
     save(ex, strategy)
 
 
+def resting(order: Order) -> bool:
+    return bool(order.filled) and any(
+        ('tpOrdKind', 'limit') in item.fields for item in order.attachments
+    )
+
+
+def after_sweep(ex: Exchange, order: Order) -> None:
+    # The parent and matching fees are final. If the pair fails to arm,
+    # roll back the new exits only and persist the failure on the parent.
+    result = finish(ex, order)
+    if result != order:
+        ex.store.put(result.id, result, owner=result.owner, symbol=result.symbol, active=False)
+
+
 def finish(ex: Exchange, order: Order) -> Order:
     """Honor the July 2026 rule for partially filled orders with the rest canceled."""
     market = ex.instrument(order.symbol)
@@ -301,11 +329,16 @@ def finish(ex: Exchange, order: Order) -> Order:
         completed = item
         _claim(ex, order, item, active=False)
         if order.filled and (len(order.attachments) == 1 or order.state == 'filled'):
+            db = ex.store.db
+            db.execute('SAVEPOINT protective_exit')
             try:
                 _activate(ex, order, item, market)
             except ExchangeError as exc:
-                # An execution is final even if protection cannot be armed.
+                db.execute('ROLLBACK TO protective_exit')
                 completed = replace(item, code=exc.code, reason=str(exc))
+            finally:
+                if db.in_transaction:
+                    db.execute('RELEASE protective_exit')
         result.append(completed)
     return replace(order, attachments=tuple(result))
 
