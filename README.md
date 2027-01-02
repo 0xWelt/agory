@@ -20,7 +20,7 @@ Agory is a self-hosted virtual exchange for people and AI agents. Every particip
 
 [Trading API](docs/API.md) · [Two-account example](examples/two_agents.py) · [Operations](docs/operations.md)
 
-For the 0.2.0 package, use the [0.2.0 API guide](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). When switching to this source tree, follow the [agent migration guide](docs/upgrade-from-0.2.0.md#english) for changes to signatures, orders and streams.
+For the [0.3.0 package](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md), follow the [agent migration guide](docs/upgrade-from-0.2.0.md#english) when upgrading from [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). Private requests require signatures, and order retries and stream subscriptions have changed.
 
 ## Run from PyPI
 
