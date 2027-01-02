@@ -210,7 +210,7 @@ class Wire:
         body = json.dumps(payload, separators=(',', ':')).encode() if post else b''
         headers = (
             signed(self.creds, method, target, body)
-            if name.startswith(('trade/', 'account/', 'asset/'))
+            if name.startswith(('trade/', 'account/', 'asset/', 'users/'))
             else {}
         )
         res = self.web.request(method, target, content=body, headers=headers)
@@ -319,6 +319,13 @@ def _seed_funding(ex: Exchange, monkeypatch: pytest.MonkeyPatch) -> None:
         funding.move(ex, 'maker', {'ccy': 'BTC', 'amt': '1', 'from': '18', 'to': '6'})
 
 
+def _subaccounts(wire: Wire) -> None:
+    child = wire.send(
+        'users/subaccount/create-subaccount', {'subAcct': 'alpha01', 'type': '1'}, post=True
+    )
+    assert wire.send('users/subaccount/list')['uid'] == child['uid']
+
+
 def _funding(wire: Wire) -> None:
     send = wire.send
     moved = send(
@@ -334,7 +341,7 @@ def _funding(wire: Wire) -> None:
 
 def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
     app = create_app()
-    with TestClient(app) as web:
+    with TestClient(app, client=('127.0.0.1', 2345)) as web:
         ex = app.state.exchange
         ex.create_account('maker')
         ex.create_account('other')
@@ -342,7 +349,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
         for name in ('maker', 'other'):
             ex.credit(name, 'USDT', '10000')
         _seed_funding(ex, monkeypatch)
-        creds = app.state.identity.new_key('maker', 'wire', trade=True)
+        creds = app.state.identity.new_key('maker', 'wire', trade=True, ip='127.0.0.1')
         wire = Wire(web, creds)
         send = wire.send
         _settings_and_spot(wire)
@@ -366,6 +373,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
                 assert not ex.positions('maker')
         _strategies(wire)
         _funding(wire)
+        _subaccounts(wire)
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
         values = {
             'index': SPOT,

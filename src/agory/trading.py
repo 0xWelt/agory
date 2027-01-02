@@ -4,7 +4,17 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import account_mode, algo, asset_bills, attached, caa, funding, spot, swap_account
+from agory import (
+    account_mode,
+    algo,
+    asset_bills,
+    attached,
+    caa,
+    funding,
+    spot,
+    subaccounts,
+    swap_account,
+)
 from agory.bars import number
 from agory.bill_types import subtypes
 from agory.book import Order
@@ -27,7 +37,7 @@ TRADE = '/api/v5/trade/'
 ACCOUNT = '/api/v5/account/'
 ACCOUNT_ORDER_LIMIT = 1000
 PRIVATE_GET = (
-    (account_mode.PRECHECK,)
+    (account_mode.PRECHECK, subaccounts.LIST)
     + algo.READ
     + funding.READ
     + tuple(asset_bills.PARAMS)
@@ -65,6 +75,7 @@ PRIVATE_POST = (
     ORDER_POST
     + swap_account.WRITE
     + algo.WRITE
+    + subaccounts.WRITE
     + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER)
 )
 RPI_FLAGS = {'rpiTakerAccess', 'rpiPxRound'}
@@ -310,7 +321,7 @@ def trade_request(
     admission: Admission | None = None,
 ) -> Row:
     """Execute each batch item independently, preserving input order and per-item errors."""
-    if path not in PRIVATE_POST:
+    if path not in PRIVATE_POST or path in subaccounts.WRITE:
         raise ExchangeError('50115', 'Unknown trading endpoint')
     if path in (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER):
         operation = {
@@ -868,6 +879,8 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
                 'ts': str(ex.store.clock()),
             }
         ]
+    if path == subaccounts.LIST:
+        return subaccounts.listing(ex, owner, params)
     return _READERS.get(path, _query)(ex, owner, path, params)
 
 

@@ -17,14 +17,14 @@ from tests.test_swap import SPOT, SYM, Clock
 from tests.test_ws import PRIVATE, login
 
 
-# R01-R75 in the external reference, checked against each endpoint's rate block.
+# R01-R77 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
     2: 'R72',
     6: 'R71 R74',
-    1: 'R33 R56 R57 R75',
+    1: 'R33 R56 R57 R75 R76',
     5: 'R03 R04 R05 R12 R42 R62 R63 R64 R65',
     10: 'R01 R02 R10 R11 R14 R17 R26 R27 R29 R32 R35 R60 R66 R70 R73',
-    20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55 R58 R59 R61 R67 R68 R69',
+    20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55 R58 R59 R61 R67 R68 R69 R77',
     40: 'R13 R15 R37',
     60: 'R34 R36 R39 R44 R47 R49',
     100: 'R25',
@@ -146,6 +146,7 @@ def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> 
         73: 1000,
         74: 1000,
         75: 1000,
+        76: 1000,
     }.get(n, 2000)
     clock = Clock()
     limits = Limits(clock)

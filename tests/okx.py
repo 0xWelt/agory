@@ -76,6 +76,8 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R73': 'transId clientId ccy amt type from to state',
         'R74': 'billId ccy clientId balChg bal type notes ts',
         'R75': 'billId ccy clientId balChg bal type notes ts',
+        'R76': 'subAcct label uid ts',
+        'R77': 'type enable subAcct uid label mobile gAuth frozenFunc canTransOut ts subAcctLv firstLvSubAcct ifDma',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',
