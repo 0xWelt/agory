@@ -372,6 +372,8 @@ def _funding(wire: Wire) -> None:
     )
     assert send('asset/transfer-state', {'transId': moved['transId']})['state'] == 'success'
     assert send('asset/balances', {'ccy': 'USDT'})['bal'] == '1'
+    value = send('asset/asset-valuation', {'ccy': 'USDT'})
+    assert value['details']['funding'] == '101'
     assert send('asset/bills', {'clientId': 'sample'})['type'] == '130'
     assert send('asset/bills-history', {'ccy': 'BTC'})['bal'] == '1'
 

@@ -15,6 +15,7 @@ from agory import (
     subaccounts,
     subkeys,
     swap_account,
+    valuation,
 )
 from agory.bars import number
 from agory.bill_types import subtypes
@@ -41,7 +42,7 @@ PRIVATE_GET = (
     (account_mode.PRECHECK, subaccounts.LIST, subkeys.APIKEY)
     + algo.READ
     + funding.READ
-    + (asset_bills.MEMBERS,)
+    + (asset_bills.MEMBERS, valuation.PATH)
     + tuple(asset_bills.PARAMS)
     + tuple(subaccounts.BALANCES)
     + swap_account.READ
@@ -880,6 +881,7 @@ _MASTER_READERS = {
 _READERS = {
     **dict.fromkeys(subaccounts.BALANCES, _sub_balances),
     **dict.fromkeys(funding.READ, funding.query),
+    valuation.PATH: valuation.query,
     **dict.fromkeys(asset_bills.PARAMS, asset_bills.query),
     **dict.fromkeys(algo.READ, algo.query),
     **dict.fromkeys(swap_account.READ, swap_account.account_data),

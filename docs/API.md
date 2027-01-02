@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 87 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 88 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -112,6 +112,7 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | `GET /api/v5/account/subaccount/balances` | Trading balance for one member, all currencies |
 | `GET /api/v5/asset/subaccount/balances` | Funding balances for one member |
 | `GET /api/v5/account/subaccount/max-withdrawal` | Maximum transferable trading amounts for one member |
+| `GET /api/v5/asset/asset-valuation` | Combined trading and funding value of the signing account, in BTC by default. Supply `ccy` to change the unit |
 | `GET /api/v5/asset/balances` | Positive funding balances, optionally filtered by up to 20 comma-separated currencies |
 | `POST /api/v5/asset/transfer` | Move simulated assets between funding (`6`) and trading (`18`) wallets, including master/member transfers |
 | `POST /api/v5/users/subaccount/set-transfer-out` | Set direct sibling transfer permission for up to 20 members |
@@ -213,6 +214,20 @@ business sockets and check pending orders. The simulator invalidates any earlier
 including when the permissions change back, and rechecks delayed instructions before execution.
 
 ## Funding account
+
+[Asset valuation](https://www.okx.com/docs-v5/en/#funding-account-rest-api-get-account-asset-valuation)
+uses the signing account's cash, including holds, and unrealized perpetual PnL.
+It excludes other members. Funding and trading values are computed separately
+and summed. Each wallet is truncated toward zero at eight decimal places.
+There are no local Classic or Earn holdings.
+
+The local USD convention is one simulated USDT. Conversion to a different
+currency requires fresh internal spot references against USDT, including
+for any non-USD fiat valuation unit. Holding only the requested unit needs
+no conversion. An unavailable conversion or stale position mark leaves the
+affected wallet and total empty. A known empty wallet is `"0"`.
+These pricing, rounding and cold-market conventions are local. Precision
+and missing-rate behavior on the venue have not been verified.
 
 The [funding balance](https://www.okx.com/docs-v5/en/#funding-account-rest-api-get-balance)
 is separate from available trading cash. The local administrator credits the trading account.
