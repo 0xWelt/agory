@@ -73,7 +73,7 @@ forwarded headers. Confirm that the application sees the expected HTTPS scheme a
 Review [Uvicorn's proxy configuration](https://uvicorn.dev/settings/) when selecting trusted forwarders. A signed trading key cannot administer users or markets.
 
 Use a persistent local filesystem. Before upgrading, keep a backup for rollback.
-On first open, older API key tables gain an empty IP restriction column. Older services
+On first open, older API key tables gain an empty IP restriction and a revision counter. Older services
 that insert a fixed number of columns need their original database copy. Back up the database with the [SQLite backup API](https://www.sqlite.org/backup.html) or stop the service before copying the volume. The [WAL](https://www.sqlite.org/wal.html) may contain committed data. Protect database copies as credentials. The journal retains history, so monitor disk usage. To verify a restore, start an isolated process on a different port with a copy and compare order IDs, balances, positions and fills before connecting agents.
 
 This is a single-writer simulation. After a restart it recovers committed commands and receipts from the file. Use fresh WebSocket subscriptions and reconcile orders via REST. The [recovery tests](../tests/test_process_recovery.py) cover interruption on the first fill and a missing acknowledgment after commit.

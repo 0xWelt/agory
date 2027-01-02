@@ -7,7 +7,7 @@ from fastapi import Request  # noqa: TC002 - FastAPI resolves request annotation
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from agory import subaccounts
+from agory import subaccounts, subkeys
 from agory.models import ExchangeError
 from agory.speed import Admission
 from agory.trading import (
@@ -124,6 +124,9 @@ def _write(
         if isinstance(payload, ExchangeError):
             raise payload
         request.app.state.limits.admit(auth.ex, 'POST ' + path, actor.owner, payload)
+        if path in subkeys.WRITE:
+            item = subkeys.execute(auth, actor, path, payload)
+            return {'code': '0', 'msg': '', 'data': [item]}, None
         if path == subaccounts.CREATE:
             data = subaccounts.create(auth.ex, actor, payload)
             return {'code': '0', 'msg': '', 'data': [data]}, None

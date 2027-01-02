@@ -282,7 +282,8 @@ class Socket:
         if not self.actor:
             return
         try:
-            self.auth.active_key(self.actor.key)
+            if self.auth.active_key(self.actor.key) != self.actor:
+                raise ExchangeError('50119', 'Updated API key')
         except ExchangeError as exc:
             # A key withdrawn after login terminates the authenticated connection.
             raise WebSocketException(

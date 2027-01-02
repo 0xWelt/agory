@@ -113,6 +113,7 @@ def test_database_upgrade_preserves_old_keys(tmp_path: Path):
         auth = Identity(ex)
         old = auth.new_key('a', 'older', trade=True)
         ex.store.db.execute('ALTER TABLE api_keys DROP COLUMN ip')
+        ex.store.db.execute('ALTER TABLE api_keys DROP COLUMN revision')
     with TestClient(create_app(path), client=LOCAL) as web:
         row = get(web, old, CONFIG)['data'][0]
         assert (row['ip'], row['label'], row['perm']) == ('', 'older', 'read_only,trade')

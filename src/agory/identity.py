@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS api_keys (
     key TEXT PRIMARY KEY, owner TEXT NOT NULL, label TEXT NOT NULL, trade INTEGER NOT NULL,
     secret TEXT NOT NULL, passphrase BLOB NOT NULL, created INTEGER NOT NULL,
-    ip TEXT NOT NULL DEFAULT ''
+    ip TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -55,6 +55,7 @@ class Principal:
     key: str = ''
     label: str = ''
     ip: str = ''
+    revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,8 +77,13 @@ class Identity:
         with self.store.lock:
             self.db.executescript(_SCHEMA)
         with self.store.transaction(write=True):
-            if 'ip' not in {r['name'] for r in self.db.execute('PRAGMA table_info(api_keys)')}:
+            columns = {r['name'] for r in self.db.execute('PRAGMA table_info(api_keys)')}
+            if 'ip' not in columns:
                 self.db.execute("ALTER TABLE api_keys ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
+            if 'revision' not in columns:
+                self.db.execute(
+                    'ALTER TABLE api_keys ADD COLUMN revision INTEGER NOT NULL DEFAULT 0'
+                )
 
     def setup_required(self) -> bool:
         with self.store.lock:
@@ -187,17 +193,25 @@ class Identity:
         ip_binding.validate(ip)
         if not 1 <= len(label.strip()) <= 64:
             raise ExchangeError('51000', 'Invalid key label')
+        with self.store.transaction(write=True):
+            return self._issue(user, label, trade=trade, ip=ip, phrase=secrets.token_urlsafe(18))
+
+    def _issue(self, user: str, label: str, *, trade: bool, ip: str, phrase: str) -> dict[str, str]:
+        """Insert an already validated key in the caller's write transaction."""
+        if not self.store.writing:
+            raise RuntimeError('Expected a write transaction')
+        self.ex.account(user)
+        if (
+            self.db.execute('SELECT count(*) FROM api_keys WHERE owner=?', (user,)).fetchone()[0]
+            >= 50
+        ):
+            raise ExchangeError('59501', 'Each account can create up to 50 API keys')
         key = secrets.token_hex(16)
         secret = secrets.token_urlsafe(32)
-        phrase = secrets.token_urlsafe(18)
-        with self.store.transaction(write=True):
-            self.ex.account(user)
-            if len(self.keys(user)) >= 20:
-                raise ExchangeError('51000', 'Too many active keys')
-            self.db.execute(
-                'INSERT INTO api_keys(key,owner,label,trade,secret,passphrase,created,ip) VALUES(?,?,?,?,?,?,?,?)',
-                (key, user, label, trade, secret, _digest(phrase), self.store.clock(), ip),
-            )
+        self.db.execute(
+            'INSERT INTO api_keys(key,owner,label,trade,secret,passphrase,created,ip) VALUES(?,?,?,?,?,?,?,?)',
+            (key, user, label, trade, secret, _digest(phrase), self.store.clock(), ip),
+        )
         return {'apiKey': key, 'secretKey': secret, 'passphrase': phrase}
 
     def keys(self, user: str) -> list[dict[str, object]]:
@@ -239,13 +253,18 @@ class Identity:
                 self.ex.account(item.owner)
                 return Principal(item.owner, trade=item.trade, key=key)
             row = self.db.execute(
-                'SELECT owner,trade,label,ip FROM api_keys WHERE key=?', (key,)
+                'SELECT owner,trade,label,ip,revision FROM api_keys WHERE key=?', (key,)
             ).fetchone()
             if not row:
                 raise ExchangeError('50119', 'Invalid API key')
             self.ex.account(row['owner'])
             return Principal(
-                row['owner'], trade=bool(row['trade']), key=key, label=row['label'], ip=row['ip']
+                row['owner'],
+                trade=bool(row['trade']),
+                key=key,
+                label=row['label'],
+                ip=row['ip'],
+                revision=row['revision'],
             )
 
     def verify(

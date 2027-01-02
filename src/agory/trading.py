@@ -13,6 +13,7 @@ from agory import (
     funding,
     spot,
     subaccounts,
+    subkeys,
     swap_account,
 )
 from agory.bars import number
@@ -37,7 +38,7 @@ TRADE = '/api/v5/trade/'
 ACCOUNT = '/api/v5/account/'
 ACCOUNT_ORDER_LIMIT = 1000
 PRIVATE_GET = (
-    (account_mode.PRECHECK, subaccounts.LIST)
+    (account_mode.PRECHECK, subaccounts.LIST, subkeys.APIKEY)
     + algo.READ
     + funding.READ
     + tuple(asset_bills.PARAMS)
@@ -77,6 +78,7 @@ PRIVATE_POST = (
     + swap_account.WRITE
     + algo.WRITE
     + subaccounts.WRITE
+    + subkeys.WRITE
     + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER)
 )
 RPI_FLAGS = {'rpiTakerAccess', 'rpiPxRound'}
@@ -322,7 +324,7 @@ def trade_request(
     admission: Admission | None = None,
 ) -> Row:
     """Execute each batch item independently, preserving input order and per-item errors."""
-    if path not in PRIVATE_POST or path in subaccounts.WRITE:
+    if path not in PRIVATE_POST or path in subaccounts.WRITE or path in subkeys.WRITE:
         raise ExchangeError('50115', 'Unknown trading endpoint')
     if path in (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER):
         operation = {
@@ -894,6 +896,8 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
                 'ts': str(ex.store.clock()),
             }
         ]
+    if path == subkeys.APIKEY:
+        return subkeys.query(ex, owner, params)
     if path == subaccounts.LIST:
         return subaccounts.listing(ex, owner, params)
     return _READERS.get(path, _query)(ex, owner, path, params)

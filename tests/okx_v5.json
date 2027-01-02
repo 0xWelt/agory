@@ -528,6 +528,30 @@
       "reference": "sub-account-rest-api-get-sub-account-maximum-withdrawals",
       "params": "!subAcct ccy",
       "data": "ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx"
+    },
+    "POST /api/v5/users/subaccount/apikey": {
+      "id": "R81",
+      "reference": "sub-account-rest-api-create-an-api-key-for-a-sub-account",
+      "params": "!subAcct !label !passphrase perm ip",
+      "data": "subAcct label apiKey secretKey passphrase perm ip ts"
+    },
+    "GET /api/v5/users/subaccount/apikey": {
+      "id": "R82",
+      "reference": "sub-account-rest-api-query-the-api-key-of-a-sub-account",
+      "params": "!subAcct apiKey",
+      "data": "label apiKey perm ip ts"
+    },
+    "POST /api/v5/users/subaccount/modify-apikey": {
+      "id": "R83",
+      "reference": "sub-account-rest-api-reset-the-api-key-of-a-sub-account",
+      "params": "!subAcct !apiKey label perm ip",
+      "data": "subAcct apiKey label perm ip ts"
+    },
+    "POST /api/v5/users/subaccount/delete-apikey": {
+      "id": "R84",
+      "reference": "sub-account-rest-api-delete-the-api-key-of-sub-accounts",
+      "params": "!subAcct !apiKey",
+      "data": "subAcct"
     }
   },
   "ws": {
