@@ -91,6 +91,7 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R88': 'totalBal ts details',
         'R89': 'clientId blockTdId state ts fromAcct toAcct legs',
         'R90': 'clientId blockTdId state ts fromAcct toAcct legs',
+        'R91': 'volUsd volCny ts',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',

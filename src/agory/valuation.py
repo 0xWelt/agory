@@ -119,9 +119,13 @@ def _value(ex: Exchange, owner: str, ccy: str, now: int, unrealized: int | None 
         return None
     amounts = {b.currency: b.total for b in ex.store.records(Balance, owner=owner)}
     amounts[CCY] = amounts.get(CCY, 0) + unrealized
-    # No conversion is necessary for the valuation currency itself.
-    native = amounts.pop(ccy, 0)
-    numerator = _total(_notionals(ex, amounts, now))
+    return convert(ex, amounts, ccy, now)
+
+
+def convert(ex: Exchange, amounts: dict[str, int], ccy: str, now: int) -> int | None:
+    """Value a basket without requiring a local quote for the target itself."""
+    native = amounts.get(ccy, 0)
+    numerator = _total(_notionals(ex, {k: v for k, v in amounts.items() if k != ccy}, now))
     if numerator is None:
         return None
     if not numerator:

@@ -17,9 +17,9 @@ from tests.test_swap import SPOT, SYM, Clock
 from tests.test_ws import PRIVATE, login
 
 
-# R01-R90 in the external reference, checked against each endpoint's rate block.
+# R01-R91 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
-    2: 'R72 R90',
+    2: 'R72 R90 R91',
     6: 'R71 R74 R78 R79 R85',
     1: 'R33 R56 R57 R75 R76 R81 R83 R84 R86 R87 R88 R89',
     5: 'R03 R04 R05 R12 R42 R62 R63 R64 R65',
@@ -161,7 +161,7 @@ def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> 
     with Exchange() as ex:
         ex.add_spot(SPOT)
         ex.add_swap(SYM)
-        actor = '192.0.2.1' if 13 <= n <= 33 or 59 <= n <= 61 else 'alice'
+        actor = '192.0.2.1' if 13 <= n <= 33 or 59 <= n <= 61 or n == 91 else 'alice'
 
         def charge(symbol: str = SPOT, kind: str = 'SPOT', principal: str = actor) -> None:
             params = {'instId': symbol, 'instType': kind}

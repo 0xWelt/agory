@@ -56,6 +56,7 @@ def test_openapi_describes_raw_request_handlers():
                 'status',
                 'config',
                 'account-rate-limit',
+                'platform-24-volume',
             ):
                 assert op['parameters']
             if path.endswith('/max-withdrawal'):

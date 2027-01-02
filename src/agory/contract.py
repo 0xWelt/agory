@@ -758,6 +758,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         return _reference(refs[name])
     names = {
         'time': 'ts',
+        'platform-24-volume': 'volUsd volCny ts',
         'create-subaccount': 'subAcct label uid ts',
         'apikey': 'subAcct label apiKey secretKey passphrase perm ip ts'
         if write

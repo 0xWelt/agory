@@ -595,6 +595,12 @@
       "legs": "from:object to:object",
       "from": "instId posId px side sz",
       "to": "instId px side sz tdMode posSide ccy"
+    },
+    "GET /api/v5/market/platform-24-volume": {
+      "id": "R91",
+      "reference": "order-book-trading-market-data-get-24h-total-volume",
+      "params": "",
+      "data": "volUsd volCny ts"
     }
   },
   "ws": {
