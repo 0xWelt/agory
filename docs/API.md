@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 84 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 85 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -113,7 +113,8 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | `GET /api/v5/asset/subaccount/balances` | Funding balances for one member |
 | `GET /api/v5/account/subaccount/max-withdrawal` | Maximum transferable trading amounts for one member |
 | `GET /api/v5/asset/balances` | Positive funding balances, optionally filtered by up to 20 comma-separated currencies |
-| `POST /api/v5/asset/transfer` | Move a simulated asset between the same owner's funding (`6`) and trading (`18`) accounts |
+| `POST /api/v5/asset/transfer` | Move simulated assets between funding (`6`) and trading (`18`) wallets, including master/member transfers |
+| `GET /api/v5/asset/subaccount/bills` | Master account's transfer history with its members since September 28, 2022 |
 | `GET /api/v5/asset/bills` | Funding movements over the past month |
 | `GET /api/v5/asset/bills-history` | Funding movements since February 2021 with a 30-second refresh |
 | `GET /api/v5/asset/transfer-state` | Look up a transfer in the last two weeks by `transId` or `clientId` |
@@ -219,7 +220,11 @@ one simulated USDT to funding. Reverse the two account codes and use a fresh ID 
 The engine settles both legs together. Frozen trading assets and collateral required by
 open positions cannot be moved. No external payments, borrowing or risk overrides are enabled.
 
-Only same-owner transfers (`type=0`) are supported here. Use a local trade key to move funds
+The default transfer type is `0` for one owner's two wallets. The master may send
+to a member (`1`) or move funds back (`2`), specifying `subAcct`. A member may send
+to its own master (`3`) without a target name. Different owners may use the same wallet
+code on both ends. The sender's trading collateral rules still apply. Look up state using
+the original signing account and transfer type. Use a local trade key to move funds
 and a read or trade key for queries. This follows the [key permission overview](https://www.okx.com/docs-v5/en/#overview-api-key-creation-api-key-permissions).
 The transfer endpoint separately mentions transfer privileges. Exact live entitlement mapping is unverified.
 If the response is lost, [query the state](https://www.okx.com/docs-v5/en/#funding-account-rest-api-get-funds-transfer-state)
@@ -229,7 +234,14 @@ including after the two-week lookup window. An unavailable record yields an empt
 The live reuse window and missing-record response are unverified.
 
 [Funding bills](https://www.okx.com/docs-v5/en/#funding-account-rest-api-asset-bills-details)
-use types `130` (from trading) and `131` (to trading). Each row includes its signed
+use types `130` (from trading) and `131` (to trading) for same-account moves.
+Funding legs on a master show `20` out and `21` in. A member sees `22` out and `23` in.
+The master's [member transfer history](https://www.okx.com/docs-v5/en/#sub-account-rest-api-get-history-of-sub-account-transfer)
+uses `0` for transfers to members and `1` for receipts from them. It accepts
+`subAcct`, `ccy`, `type`, exclusive millisecond `after` and `before` cursors, and
+`limit` up to 100. In the simulator its bill ID identifies the master's ledger leg.
+
+Each funding bill includes its signed
 change and the resulting funding balance, even when the last transfer emptied the wallet.
 Filter by `ccy`, `type` or `clientId`. The simulator has no custody-provider activity.
 For the recent month both cursors are exclusive millisecond timestamps.

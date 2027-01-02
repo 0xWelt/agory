@@ -552,6 +552,12 @@
       "reference": "sub-account-rest-api-delete-the-api-key-of-sub-accounts",
       "params": "!subAcct !apiKey",
       "data": "subAcct"
+    },
+    "GET /api/v5/asset/subaccount/bills": {
+      "id": "R85",
+      "reference": "sub-account-rest-api-get-history-of-sub-account-transfer",
+      "params": "ccy type subAcct after before limit",
+      "data": "billId ccy amt type subAcct ts"
     }
   },
   "ws": {

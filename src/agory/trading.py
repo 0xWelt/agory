@@ -41,6 +41,7 @@ PRIVATE_GET = (
     (account_mode.PRECHECK, subaccounts.LIST, subkeys.APIKEY)
     + algo.READ
     + funding.READ
+    + (asset_bills.MEMBERS,)
     + tuple(asset_bills.PARAMS)
     + tuple(subaccounts.BALANCES)
     + swap_account.READ
@@ -862,6 +863,13 @@ def _sub_balances(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> 
         return _withdrawals(ex, member, ccy)
 
 
+_MASTER_READERS = {
+    subaccounts.LIST: subaccounts.listing,
+    subkeys.APIKEY: subkeys.query,
+    asset_bills.MEMBERS: asset_bills.members,
+}
+
+
 _READERS = {
     **dict.fromkeys(subaccounts.BALANCES, _sub_balances),
     **dict.fromkeys(funding.READ, funding.query),
@@ -896,10 +904,8 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
                 'ts': str(ex.store.clock()),
             }
         ]
-    if path == subkeys.APIKEY:
-        return subkeys.query(ex, owner, params)
-    if path == subaccounts.LIST:
-        return subaccounts.listing(ex, owner, params)
+    if path in _MASTER_READERS:
+        return _MASTER_READERS[path](ex, owner, params)
     return _READERS.get(path, _query)(ex, owner, path, params)
 
 

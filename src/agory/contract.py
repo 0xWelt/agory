@@ -37,7 +37,11 @@ from agory.trading import (
 
 type Schema = dict[str, Any]
 _HEADER_AUTH = ('OK-ACCESS-KEY', 'OK-ACCESS-TIMESTAMP', 'OK-ACCESS-SIGN', 'OK-ACCESS-PASSPHRASE')
-_QUERY_PATHS = {**asset_bills.PARAMS, **subaccounts.BALANCES}
+_QUERY_PATHS = {
+    **asset_bills.PARAMS,
+    **subaccounts.BALANCES,
+    asset_bills.MEMBERS: asset_bills.MEMBER_FILTERS,
+}
 _QUERIES = {
     **PUBLIC_PARAMS,
     **algo.QUERIES,
@@ -102,7 +106,10 @@ _SETTINGS = {
     **algo.BODIES,
     **subkeys.BODIES,
     subaccounts.CREATE: ('subAcct type label', 'subAcct type'),
-    funding.TRANSFER: ('type ccy amt from to loanTrans omitPosRisk clientId', 'ccy amt from to'),
+    funding.TRANSFER: (
+        'type ccy amt from to subAcct loanTrans omitPosRisk clientId',
+        'ccy amt from to',
+    ),
     account_mode.SWITCH: ('acctLv', 'acctLv'),
     account_mode.FEE_TYPE: ('feeType', 'feeType'),
     caa.PATH: ('timeOut tag', 'timeOut'),
@@ -263,7 +270,14 @@ def _instructions(path: str) -> Schema:
     if path == funding.TRANSFER:
         props = item['properties']
         props['amt']['description'] = 'Positive amount in units of ccy.'
-        props['type'] = {'type': 'string', 'enum': ['0'], 'default': '0'}
+        props['type'] = {'type': 'string', 'enum': list(funding.KINDS), 'default': '0'}
+        item['allOf'] = [
+            {
+                'if': {'required': ['type'], 'properties': {'type': {'enum': ['1', '2']}}},
+                'then': {'required': ['subAcct']},
+                'else': {'not': {'required': ['subAcct']}},
+            }
+        ]
         props['from']['enum'] = props['to']['enum'] = ['6', '18']
         props['loanTrans'] = {'type': 'boolean', 'const': False}
         props['omitPosRisk'] = {'type': 'string', 'const': 'false'}
@@ -596,6 +610,7 @@ def _components() -> dict[str, Schema]:
             **{k: {'type': 'boolean'} for k in ('enable', 'gAuth', 'canTransOut', 'ifDma')},
         ),
         'FundingBalance': _object('ccy bal frozenBal availBal'),
+        'MemberBill': _object('billId ccy amt type subAcct ts'),
         'FundingBill': _object('billId ccy clientId balChg bal type notes ts'),
         'Bill': _object(
             'billId ccy ts bal balChg posBalChg type subType instId instType ordId clOrdId tag tradeId fillTime execType px sz pnl fee notes mgnMode'
@@ -660,7 +675,9 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'balance': 'Balance',
         'balances': 'Balance' if path == subaccounts.TRADING else 'FundingBalance',
         'subtypes': 'BillType',
-        'bills': 'FundingBill' if path in asset_bills.PARAMS else 'Bill',
+        'bills': {asset_bills.RECENT: 'FundingBill', asset_bills.MEMBERS: 'MemberBill'}.get(
+            path, 'Bill'
+        ),
         'bills-history': 'FundingBill',
         'list': 'SubAccount',
         'bills-archive': 'Bill',
@@ -760,7 +777,11 @@ def _account_query(operation: Schema, path: str, fields_by_name: Schema) -> None
         operation['description'] = (
             'Query one transfer within two weeks. Supply transId or clientId. transId takes precedence.'
         )
-        fields_by_name['type']['enum'] = ['0']
+        fields_by_name['type']['enum'] = list(funding.KINDS)
+    if path == asset_bills.MEMBERS:
+        fields_by_name['type']['enum'] = ['0', '1']
+        fields_by_name['after']['description'] = 'Older than this timestamp in milliseconds.'
+        fields_by_name['before']['description'] = 'Newer than this timestamp in milliseconds.'
 
 
 def _describe_query(operation: Schema, path: str, name: str) -> None:
