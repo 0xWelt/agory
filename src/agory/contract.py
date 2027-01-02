@@ -51,7 +51,7 @@ _DESCRIPTIONS = {
     'end': 'Inclusive Unix time in milliseconds.',
     'bar': 'Local candle interval, e.g. 1m, 5m, 1H or 1Dutc.',
     'clOrdId': 'Alphanumeric client ID, unique among active orders on the same account.',
-    'px': 'Positive decimal string aligned to tickSz. Omit for market orders.',
+    'px': 'Positive decimal string aligned to tickSz. Omit for market and optimal_limit_ioc.',
     'sz': 'Order size in base units or contracts. A spot market buy defaults to quote notional.',
     'newSz': 'New total size including previously executed quantity.',
     'newPx': 'New limit price aligned to tickSz.',
@@ -73,7 +73,7 @@ _ENUMS = {
     'mgnMode': ['isolated', 'cross'],
     'posSide': ['net', 'long', 'short'],
     'posMode': ['net_mode', 'long_short_mode'],
-    'ordType': ['limit', 'post_only', 'ioc', 'fok', 'market'],
+    'ordType': ['limit', 'post_only', 'ioc', 'fok', 'market', 'optimal_limit_ioc'],
     'stpMode': ['cancel_maker', 'cancel_taker', 'cancel_both'],
     'tgtCcy': ['base_ccy', 'quote_ccy'],
 }
@@ -164,9 +164,20 @@ def _instructions(path: str) -> Schema:
             item['required'] = ['instId', 'tdMode', 'ordType', 'side', 'sz']
             rules.append(
                 {
-                    'if': {'properties': {'ordType': {'const': 'market'}}},
+                    'if': {'properties': {'ordType': {'enum': ['market', 'optimal_limit_ioc']}}},
                     'then': {'not': {'required': ['px']}},
                     'else': {'required': ['px']},
+                }
+            )
+            rules.append(
+                {
+                    'if': {'properties': {'ordType': {'const': 'optimal_limit_ioc'}}},
+                    'then': {
+                        'properties': {
+                            'tdMode': {'enum': ['cross', 'isolated']},
+                            'instId': {'pattern': '-SWAP$'},
+                        }
+                    },
                 }
             )
         else:

@@ -125,6 +125,11 @@ def quote(ex: Ledger, m: Instrument, now: int) -> dict[str, object]:
     }
 
 
+def aggressive(ex: Ledger, m: Instrument, side: str, now: int) -> int:
+    band = limits(ex, m, now)
+    return (band[0] if side == 'buy' else band[1]) if band else 0
+
+
 def check(ex: Ledger, m: Instrument, side: str, px: int, amend: bool) -> int:
     if not px:
         return px

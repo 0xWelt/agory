@@ -97,6 +97,7 @@ def validate_kind(taker: Order) -> None:
     if taker.side not in ('buy', 'sell') or taker.kind not in (
         'limit',
         'ioc',
+        'optimal_limit_ioc',
         'fok',
         'post_only',
         'market',
@@ -113,6 +114,9 @@ def crosses(taker: Order, maker: Order) -> bool:
         return False
     if taker.kind == 'market':
         return True
+    if not taker.price:
+        # An unavailable side limit cannot be treated as an unbounded sweep.
+        return False
     return maker.price <= taker.price if taker.buying else maker.price >= taker.price
 
 
@@ -242,7 +246,7 @@ def plan(taker: Order, book: Iterable[Order] | OrderBook, lot: int) -> Plan:
                 return Plan(tuple(actions))
     if left and taker.kind == 'fok':
         return Plan((), 'fok')
-    incomplete = (left or budget) and taker.kind in ('ioc', 'market')
+    incomplete = (left or budget) and taker.kind in ('ioc', 'optimal_limit_ioc', 'market')
     return Plan(tuple(actions), reason or ('unfilled' if incomplete else ''))
 
 

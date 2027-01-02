@@ -355,7 +355,7 @@ def _cancel_source(order: Order) -> str:
         'close_position': '17',
         'cancel_all_after': '20',
         'match_limit': '33',
-        'unfilled': '14' if order.kind == 'ioc' else '0',
+        'unfilled': '14' if order.kind in ('ioc', 'optimal_limit_ioc') else '0',
     }.get(order.reason, '0')
 
 
