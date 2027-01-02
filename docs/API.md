@@ -150,6 +150,8 @@ Use `ordType=conditional` with `tpTriggerPx` and `tpOrdPx` for a take-profit ord
 
 Each leg takes a limit price or `-1` for a market execution. A spot market buy with `conditional` can select `tgtCcy`. Perpetual legs can select `last`, `mark` or `index` independently using `tpTriggerPxType` and `slTriggerPxType`. These strategies support net perpetual positions and long/short positions. Use `reduceOnly` for a net close. Use the corresponding `newTp…` or `newSl…` fields to modify a leg. Zeroing a price removes that leg. Keep at least one leg active. The strategy reports `actualSide` and the ordinary child reports `source` of `7`. Up to 100 TP/SL strategies may be pending per account and instrument.
 
+Use `closeFraction="1"` instead of `sz` for one market-executed full-position stop per perpetual leg. Net mode requires `reduceOnly=true`. [The parameter update](https://www.okx.com/docs-v5/log_en/#2023-06-20) also allows a long or short position side. At activation the child is sized to the available position, taking into account existing closing orders. Read `closeOrderAlgo` on the position for the current strategy ID and its trigger prices. A fixed-size TP/SL with both `cxlOnClosePos=true` and `reduceOnly=true` is canceled if its position is closed independently.
+
 ## Order rules
 
 - Use `limit`, `market`, `post_only`, `ioc` or `fok`. Supply `px` except for market orders. Self-trade prevention defaults to `cancel_maker`. The alternatives are `cancel_taker` and `cancel_both`, with the latter excluded for FOK.

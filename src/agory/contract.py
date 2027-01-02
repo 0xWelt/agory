@@ -121,7 +121,7 @@ def _field(field: str, *, body: bool = False) -> Schema:
         info['description'] = _DESCRIPTIONS[field]
     if field in _ENUMS and (body or field != 'ordType'):
         info['enum'] = _ENUMS[field]
-    if field in ('autoCxl', 'cxlOnFail', 'reduceOnly', 'banAmend'):
+    if field in ('autoCxl', 'cxlOnFail', 'reduceOnly', 'banAmend', 'cxlOnClosePos'):
         info['type'] = 'boolean'
     elif body and field == 'type':
         info['enum'] = ['add', 'reduce']
@@ -164,10 +164,12 @@ def _instructions(path: str) -> Schema:
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
     if path == algo.PLACE:
         item['properties']['ordType']['enum'] = ['trigger', *stops.KINDS]
+        item['properties']['closeFraction']['enum'] = ['1']
         item['allOf'] = [
+            {'oneOf': [{'required': ['sz']}, {'required': ['closeFraction']}]},
             {
                 'if': {'properties': {'ordType': {'const': 'trigger'}}},
-                'then': {'required': ['triggerPx', 'orderPx']},
+                'then': {'required': ['sz', 'triggerPx', 'orderPx']},
             },
             {
                 'if': {'properties': {'ordType': {'const': 'oco'}}},
@@ -252,7 +254,10 @@ def _components() -> dict[str, Schema]:
         'ccy eq cashBal availBal availEq frozenBal ordFrozen uTime eqUsd upl liab isoEq imr mmr'
     )
     position = _object(
-        'instType instId posId tradeId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee realizedPnl cTime uTime'
+        'instType instId posId tradeId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee realizedPnl cTime uTime',
+        closeOrderAlgo=_array(
+            _object('algoId slTriggerPx slTriggerPxType tpTriggerPx tpTriggerPxType closeFraction')
+        ),
     )
     execution = 'tradeId fillPx fillSz fillTime'
     listing = 'instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
@@ -275,7 +280,7 @@ def _components() -> dict[str, Schema]:
         'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
         'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
         'StrategyOrder': _object(
-            'tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
+            'closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
             ordIdList=_array({'type': 'string'}),
             subAlgoIdList=_array({'type': 'string'}),
             attachAlgoOrds=_array({'type': 'object'}),

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from agory.conditions import Stop, Trigger
 from agory.models import ExchangeError, fixed, fmt
+from agory.swap import Position, key
 from agory.trigger import reference
 
 
@@ -14,7 +15,7 @@ if TYPE_CHECKING:
 
 type Row = dict[str, Any]
 KINDS = ('conditional', 'oco')
-FIELDS = 'tpTriggerPx tpOrdPx tpTriggerPxType tpOrdKind slTriggerPx slOrdPx slTriggerPxType'
+FIELDS = 'closeFraction cxlOnClosePos tpTriggerPx tpOrdPx tpTriggerPxType tpOrdKind slTriggerPx slOrdPx slTriggerPxType'
 CHANGES = (
     'newTpTriggerPx newTpOrdPx newTpTriggerPxType newSlTriggerPx newSlOrdPx newSlTriggerPxType'
 )
@@ -93,17 +94,53 @@ def _mode(ex: Exchange, owner: str, market: Instrument, p: Row) -> tuple[str, in
     return pos, ex.leverage(owner, market.symbol, mode, pos)
 
 
+def _close_size(
+    ex: Exchange,
+    market: Instrument,
+    owner: str,
+    p: Row,
+    pos: str,
+    parts: tuple[Stop, ...],
+    current: list[Trigger],
+) -> int:
+    """Validate close-only linkage against the same leg used at activation."""
+    full = 'closeFraction' in p
+    linked = p.get('cxlOnClosePos', False)
+    if not full and not linked:
+        return fixed(p.get('sz', ''))
+    if not market.swap:
+        raise ExchangeError('51327' if full else '51000', 'Expected a perpetual instrument')
+    if (linked or pos == 'net') and not p.get('reduceOnly'):
+        raise ExchangeError('51328' if full else '51000', 'Expected reduceOnly')
+    if full:
+        if p['closeFraction'] != '1' or 'sz' in p:
+            raise ExchangeError('51000', 'Expected closeFraction of 1 without sz')
+        if any(leg.price for leg in parts):
+            raise ExchangeError('51330', 'Full close requires market execution')
+        if any(
+            item.full_close and item.mode == p['tdMode'] and item.pos_side == pos
+            for item in current
+        ):
+            raise ExchangeError('51342', 'Closing order already exists')
+    position = ex.store.get(Position, key(owner, market.symbol, p['tdMode'], pos))
+    if not position or not position.size:
+        raise ExchangeError('51058', 'No position available for this algo order')
+    if (position.size < 0) != (p['side'] == 'buy'):
+        raise ExchangeError('51331' if full else '51170', 'Expected closing side')
+    return abs(position.size) if full else fixed(p.get('sz', ''))
+
+
 def place(ex: Exchange, owner: str, market: Instrument, p: Row) -> Trigger:
     if p.keys() & {'triggerPx', 'triggerPxType', 'advanceOrdType', 'orderPx'}:
         raise ExchangeError('51000', 'Invalid stop parameters')
     pos, lever = _mode(ex, owner, market, p)
     parts = legs(ex, market, p)
-    qty = fixed(p.get('sz', ''))
+    current = ex.store.records(Trigger, owner=owner, symbol=market.symbol, active=True)
+    qty = _close_size(ex, market, owner, p, pos, parts, current)
     target = p.get('tgtCcy', '')
     if target and p['ordType'] != 'conditional':
         raise ExchangeError('51000', 'Invalid tgtCcy')
     amount(market, p['side'], target, parts, qty)
-    current = ex.store.records(Trigger, owner=owner, symbol=market.symbol, active=True)
     if sum(bool(item.stops) for item in current) >= 100:
         raise ExchangeError('51261', 'Too many pending stop orders')
     recent = ex.trades(market.symbol, limit=1)
@@ -128,6 +165,8 @@ def place(ex: Exchange, owner: str, market: Instrument, p: Row) -> Trigger:
         target=target,
         kind=p['ordType'],
         stops=parts,
+        full_close='closeFraction' in p,
+        cancel_on_close=p.get('cxlOnClosePos', False),
         reduce_only=p.get('reduceOnly', False),
     )
 
@@ -167,6 +206,10 @@ def _change(ex: Exchange, market: Instrument, old: Trigger, p: Row, name: str) -
 def amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
     if p.keys() & {'newTriggerPx', 'newOrdPx', 'newTriggerPxType'}:
         raise ExchangeError('51000', 'Invalid stop amendment')
+    if old.full_close and 'newSz' in p:
+        raise ExchangeError('51524', 'Cannot change size for a full position stop')
+    if old.full_close and {'newTpOrdPx', 'newSlOrdPx'} & p.keys():
+        raise ExchangeError('51523', 'Cannot change order price for a full position stop')
     if not p.keys() & set(CHANGES.split() + ['newSz']):
         raise ExchangeError('51500', 'Expected a new quantity or TP/SL')
     market = ex.instrument(old.symbol)
