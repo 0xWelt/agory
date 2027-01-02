@@ -144,6 +144,8 @@ export function snapshotReader<T>(
             'account/trade-fee',
             'account/adjust-leverage-info',
             'account/bills-archive',
+            'account/subaccount/balances',
+            'asset/subaccount/balances',
           ].includes(operation)
         ? 450
         : 225;

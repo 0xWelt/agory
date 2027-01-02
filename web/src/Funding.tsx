@@ -3,6 +3,7 @@ import { ApiError, message, useSnapshot, type Row } from './market';
 import { positive, scaled } from './orders';
 import {
   amountIssue,
+  fundingType,
   ReceiptMismatch,
   resolveTransfer,
   transfer,
@@ -59,9 +60,7 @@ function Bills({ ccy, revision }: { ccy: string; revision: number }) {
             {visible?.map((row) => (
               <tr key={row.billId}>
                 <td>{new Date(+row.ts).toLocaleString('zh-CN', { hour12: false })}</td>
-                <td>
-                  {row.type === '130' ? '交易转入' : row.type === '131' ? '转入交易' : row.type}
-                </td>
+                <td>{fundingType(row.type)}</td>
                 <td className={row.balChg.startsWith('-') ? 'neg' : 'pos'}>{row.balChg}</td>
                 <td>{row.bal}</td>
                 <td>{row.billId}</td>

@@ -722,6 +722,23 @@ td input {
   background: #292e36;
   padding: 8px 12px;
 }
+.member-move {
+  font-variant-numeric: tabular-nums;
+}
+.member-move .row > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.member-move .row > div:last-child {
+  text-align: right;
+}
+.member-move select {
+  margin: 0;
+}
+.member-move [role='status'] {
+  line-height: 1.6;
+}
 .members .member-detail {
   padding-top: 12px;
   border-top: 1px solid var(--line);
