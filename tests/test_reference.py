@@ -207,7 +207,7 @@ class Wire:
         body = json.dumps(payload, separators=(',', ':')).encode() if post else b''
         headers = (
             signed(self.creds, method, target, body)
-            if name.startswith(('trade/', 'account/'))
+            if name.startswith(('trade/', 'account/', 'asset/'))
             else {}
         )
         res = self.web.request(method, target, content=body, headers=headers)
@@ -341,6 +341,13 @@ def test_signed_rest_examples() -> None:
                 send('trade/close-position', isolated | {'posSide': 'net'}, post=True)
                 assert not ex.positions('maker')
         _strategies(wire)
+        moved = send(
+            'asset/transfer',
+            {'ccy': 'USDT', 'amt': '1', 'from': '18', 'to': '6', 'clientId': 'sample'},
+            post=True,
+        )
+        assert send('asset/transfer-state', {'transId': moved['transId']})['state'] == 'success'
+        assert send('asset/balances', {'ccy': 'USDT'})['bal'] == '1'
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
         values = {
             'index': SPOT,

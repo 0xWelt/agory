@@ -6,8 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from agory import caa
-from agory.models import ExchangeError, Instrument
+from agory import caa, funding
+from agory.models import Balance, ExchangeError, Instrument
 from agory.trading import ACCOUNT_ORDER_LIMIT, ws_symbol
 
 
@@ -22,11 +22,15 @@ class Rule:
     limit: int
     field: str = ''
     ms: int = 2000
+    denied: str = '50011'
 
 
 # Each key includes its HTTP method. A query and a placement share a path,
 # but must never share a window. The caller supplies the IP or authenticated UID.
 RULES = {
+    'GET /api/v5/asset/balances': Rule(6, ms=1000),
+    'POST /api/v5/asset/transfer': Rule(2, 'ccy', ms=1000, denied='58102'),
+    'GET /api/v5/asset/transfer-state': Rule(10, ms=1000),
     'GET /api/v5/public/insurance-fund': Rule(10),
     'GET /api/v5/market/books-rpi': Rule(20),
     'GET /api/v5/public/price-limit': Rule(20),
@@ -135,7 +139,7 @@ class Window:
         self.total += amount
 
 
-def _scope(ex: Exchange, rule: Rule, params: object, websocket: bool) -> str:
+def _scope(ex: Exchange, rule: Rule, params: object, websocket: bool, principal: str) -> str:
     if not rule.field or not isinstance(params, Mapping):
         return ''
     if websocket:
@@ -147,9 +151,27 @@ def _scope(ex: Exchange, rule: Rule, params: object, websocket: bool) -> str:
     value = params.get(rule.field)
     if not isinstance(value, str):
         value = ''
-    if rule.field == 'tag':
+    if rule.field == 'ccy':
+        return _currency(ex, principal, value)
+    return _instrument_scope(ex, rule.field, value)
+
+
+def _currency(ex: Exchange, principal: str, value: str) -> str:
+    if not value or len(value) > 16:
+        return ''
+    # Only known wallets can create a new currency bucket.
+    if any(
+        ex.store.get(Balance, owner + ':' + value)
+        for owner in (principal, funding.wallet(principal))
+    ):
+        return value
+    return value if any(value in (m.base, m.quote) for m in ex.store.records(Instrument)) else ''
+
+
+def _instrument_scope(ex: Exchange, field: str, value: str) -> str:
+    if field == 'tag':
         return value if caa.TAG.fullmatch(value) else ''
-    if rule.field == 'instType':
+    if field == 'instType':
         return value if value in ('SPOT', 'SWAP') else ''
     # Unknown symbols cannot create arbitrary persistent keys.
     return value if value and ex.store.get(Instrument, value) else ''
@@ -210,9 +232,9 @@ class Limits:
             if len(items) == 1:
                 operation = _SINGLE[operation]
         rule = RULES[operation]
-        counts = Counter(_scope(ex, rule, item, websocket) for item in items)
+        counts = Counter(_scope(ex, rule, item, websocket, principal) for item in items)
         charges = [
-            (self._window((operation, principal, scope), rule), count, '50011')
+            (self._window((operation, principal, scope), rule), count, rule.denied)
             for scope, count in counts.items()
         ]
         if _SINGLE.get(operation, operation) in _COMBINED:

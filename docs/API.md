@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 70 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 73 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -88,6 +88,9 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
+| `GET /api/v5/asset/balances` | Positive funding balances, optionally filtered by up to 20 comma-separated currencies |
+| `POST /api/v5/asset/transfer` | Move a simulated asset between the same owner's funding (`6`) and trading (`18`) accounts |
+| `GET /api/v5/asset/transfer-state` | Look up a transfer in the last two weeks by `transId` or `clientId` |
 | `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO, trailing stop, TWAP, smart iceberg or perpetual chase order |
 | `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
@@ -138,6 +141,25 @@ The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-p
 [Pagination](https://www.okx.com/docs-v5/trick_en/) uses exclusive `after` (older) and `before` (newer) cursors. Orders use `ordId`, fills and bills use their own `billId` cursors, and position history uses `uTime`. Use `tradeId` and `ordId` to match executions to ledger entries. Results are newest first. With only `before`, the closest newer IDs are returned. Position history instead returns the most recent entries and keeps equal timestamps together. Private pages default to 100 records. The activity table shows the latest page.
 
 Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
+
+## Funding account
+
+The [funding balance](https://www.okx.com/docs-v5/en/#funding-account-rest-api-get-balance)
+is separate from available trading cash. The local administrator credits the trading account.
+A signed [transfer](https://www.okx.com/docs-v5/en/#funding-account-rest-api-funds-transfer)
+with `{"ccy":"USDT","amt":"1","from":"18","to":"6","clientId":"walletA"}` moves
+one simulated USDT to funding. Reverse the two account codes and use a fresh ID to move it back.
+The engine settles both legs together. Frozen trading assets and collateral required by
+open positions cannot be moved. No external payments, borrowing or risk overrides are enabled.
+
+Only same-owner transfers (`type=0`) are supported here. Use a local trade key to move funds
+and a read or trade key for queries. This follows the [key permission overview](https://www.okx.com/docs-v5/en/#overview-api-key-permissions).
+The transfer endpoint separately mentions transfer privileges. Exact live entitlement mapping is unverified.
+If the response is lost, [query the state](https://www.okx.com/docs-v5/en/#funding-account-rest-api-get-funds-transfer-state)
+with the original `clientId` before submitting again. Supply 1–32 alphanumeric characters.
+A `transId` takes precedence when both IDs are specified. Local client IDs stay reserved per account,
+including after the two-week lookup window. An unavailable record yields an empty list locally.
+The live reuse window and missing-record response are unverified.
 
 ## Security fund
 
@@ -386,7 +408,7 @@ Agory uses per-process sliding windows. Public REST counts by client IP. Private
 - Balance allows 10 requests per 2 seconds per account. Other queries have their own windows.
 - Placement, amendment and cancellation each allow 60 single orders per 2 seconds per account and instrument. A batch of one consumes the single-order quota. Larger batches consume separate quotas of 300 orders per 2 seconds for each operation and instrument. A rejected quota check does not reserve capacity on another instrument.
 - New orders and amendments also share the [account cap](https://www.okx.com/docs-v5/en/#overview-rate-limits-sub-account-rate-limit) of 1,000 orders per 2 seconds. Cancels and position closes do not consume this cap. The service checks all quotas before processing a batch. After admission, each order can succeed or fail separately.
-- A refused request returns `50011` for the operation or `50061` for the combined cap. These business errors can use HTTP 200. No rejected order is submitted by the limiter. A restart clears the counters.
+- A refused request returns `50011` for most operations, `58102` for transfers (2 requests per second per account and currency) or `50061` for the combined cap. These business errors can use HTTP 200. No rejected order is submitted by the limiter. A restart clears the counters.
 
 The local transport accepts private request bodies and socket frames up to 128 KiB.
 

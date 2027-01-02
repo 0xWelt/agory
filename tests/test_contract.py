@@ -136,6 +136,7 @@ def test_post_examples_in_order_and_batch_forms():
             'tag': '',
         }
         assert not ex.positions('admin')
+        assert send('/api/v5/asset/transfer')['transId'].isdigit()
         assert seen == set(PRIVATE_POST)
 
 
@@ -159,6 +160,12 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         strategy = web.post(path, content=raw, headers=signed(key, 'POST', path, raw)).json()[
             'data'
         ][0]['algoId']
+        transfer = '/api/v5/asset/transfer'
+        raw = json.dumps(
+            spec[transfer]['post']['requestBody']['content']['application/json']['example']
+        ).encode()
+        moved = web.post(transfer, content=raw, headers=signed(key, 'POST', transfer, raw)).json()
+        assert moved['code'] == '0'
         values = {
             'ordType': 'trigger',
             'acctLv': '1',
@@ -177,6 +184,8 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             query = {k: values[k] for k, v in parameters.items() if v['required']}
             if 'index-' in path and not path.endswith('/index-components'):
                 query['instId'] = SPOT
+            elif path == '/api/v5/asset/transfer-state':
+                query.update(clientId=moved['data'][0]['clientId'])
             elif path == TRADE + 'order-algo':
                 query.update(algoId=strategy)
             elif path == TRADE + 'orders-algo-history':
@@ -190,4 +199,6 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             headers = signed(key, 'GET', target) if path in PRIVATE_GET else {}
             result = web.get(target, headers=headers).json()
             assert result['code'] == '0', (path, result)
+            if path == '/api/v5/asset/transfer-state':
+                assert result['data'][0]['transId'] == moved['data'][0]['transId']
             assert isinstance(result['data'], dict if path.endswith('/index-components') else list)
