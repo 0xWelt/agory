@@ -558,6 +558,18 @@
       "reference": "sub-account-rest-api-get-history-of-sub-account-transfer",
       "params": "ccy type subAcct after before limit",
       "data": "billId ccy amt type subAcct ts"
+    },
+    "POST /api/v5/users/subaccount/set-transfer-out": {
+      "id": "R86",
+      "reference": "sub-account-rest-api-set-permission-of-transfer-out",
+      "params": "!subAcct canTransOut:boolean",
+      "data": "subAcct canTransOut:boolean"
+    },
+    "POST /api/v5/asset/subaccount/transfer": {
+      "id": "R87",
+      "reference": "sub-account-rest-api-master-accounts-manage-the-transfers-between-sub-accounts",
+      "params": "!ccy !amt !from !to !fromSubAccount !toSubAccount loanTrans:boolean omitPosRisk",
+      "data": "transId"
     }
   },
   "ws": {

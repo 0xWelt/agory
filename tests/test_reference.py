@@ -347,6 +347,20 @@ def _subaccounts(wire: Wire, ex: Exchange) -> None:
         == 'read_only,trade'
     )
     assert wire.send(path + 'delete-apikey', ref, post=True) == target
+    ex.create_account('beta001', master='maker')
+    assert wire.send(path + 'set-transfer-out', target, post=True)['canTransOut'] is True
+    assert wire.send(
+        'asset/subaccount/transfer',
+        {
+            'ccy': 'USDT',
+            'amt': '1',
+            'from': '6',
+            'to': '6',
+            'fromSubAccount': child['subAcct'],
+            'toSubAccount': 'beta001',
+        },
+        post=True,
+    )['transId'].isdigit()
 
 
 def _funding(wire: Wire) -> None:

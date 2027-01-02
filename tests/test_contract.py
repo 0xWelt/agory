@@ -141,6 +141,10 @@ def test_post_examples_in_order_and_batch_forms():
         issued = send('/api/v5/users/subaccount/apikey')['apiKey']
         assert send('/api/v5/users/subaccount/modify-apikey', issued)['label'] == 'example2'
         assert send('/api/v5/users/subaccount/delete-apikey', issued) == {'subAcct': 'alpha01'}
+        ex.create_account('beta001', master='admin')
+        ex.credit('alpha01', 'USDT', '2')
+        assert send('/api/v5/users/subaccount/set-transfer-out')['canTransOut'] is True
+        assert send('/api/v5/asset/subaccount/transfer')['transId'].isdigit()
         assert seen == set(PRIVATE_POST)
 
 

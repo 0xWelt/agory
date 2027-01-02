@@ -77,7 +77,8 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[dic
         end if by_id else min(after, end),
     ]
     # account_seq seeks the funding wallet. Each reference is the immutable Transfer event sequence.
-    # Old records have no kind and represent same-owner transfers.
+    # Old records have no kind. Sibling funding-leg codes are undocumented,
+    # so never mislabel a sibling movement as a personal or master transfer.
     sql = """SELECT e.payload, json_extract(t.payload,'$.client') AS client,
         CASE json_extract(t.payload,'$.kind')
             WHEN '1' THEN CASE WHEN json_extract(e.payload,'$.available_change')>0 THEN 23 ELSE 20 END
@@ -88,6 +89,7 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[dic
         JOIN events t ON t.seq=CAST(json_extract(e.payload,'$.reference') AS INTEGER)
         WHERE l.kind='Bill' AND l.owner<>'' AND l.owner=? AND l.seq<?
         AND t.kind='Transfer' AND json_extract(e.payload,'$.reason')='transfer'
+        AND json_extract(t.payload,'$.kind') IS NOT '4'
         AND json_extract(e.payload,'$.time')>=? AND json_extract(e.payload,'$.time')<?"""
     if 'ccy' in p:
         sql += " AND json_extract(e.payload,'$.currency')=?"

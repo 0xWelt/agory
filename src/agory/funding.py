@@ -4,9 +4,10 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from agory import subaccounts
 from agory.history import DAY
 from agory.ledger import asset_code
-from agory.models import Account, Balance, ExchangeError, Movement, fixed, fmt
+from agory.models import Account, Balance, ExchangeError, Movement, SubAccount, fixed, fmt
 from agory.swap import CCY, check_collateral
 
 
@@ -24,7 +25,8 @@ FUNDING = '6'
 TRADING = '18'
 CLIENT = re.compile('[A-Za-z0-9]{1,32}')
 WINDOW = 14 * DAY
-KINDS = ('0', '1', '2', '3')
+KINDS = ('0', '1', '2', '3', '4')
+SIBLINGS = ASSET + 'subaccount/transfer'
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +41,7 @@ class Transfer:
     client: str
     kind: str = '0'
     member: str = ''
+    sender: str = ''
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +99,8 @@ def _receipt(t: Transfer) -> dict[str, str]:
 def _status(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[dict[str, str]]:
     if p.keys() - {'type', 'transId', 'clientId'} or p.get('type', '0') not in KINDS:
         raise ExchangeError('51000', 'Invalid transfer state parameters')
+    if p.get('type') == '4' and not ex.account(owner).master:
+        raise ExchangeError('58127', 'Unsupported master account transfer type')
     trans = p.get('transId', '')
     if not trans:
         client = p.get('clientId', '')
@@ -174,7 +179,7 @@ def _parties(ex: Exchange, owner: str, p: dict[str, str]) -> tuple[str, str]:
         return owner, owner
     if account.master and kind in ('1', '2'):
         raise ExchangeError('58128', 'Unsupported sub-account transfer type')
-    if not account.master and kind == '3':
+    if not account.master and kind in ('3', '4'):
         raise ExchangeError('58127', 'Unsupported master account transfer type')
     if kind == '3':
         if 'subAcct' in p:
@@ -183,11 +188,33 @@ def _parties(ex: Exchange, owner: str, p: dict[str, str]) -> tuple[str, str]:
     name = p.get('subAcct', '')
     if not name:
         raise ExchangeError('50014', 'Parameter subAcct can not be empty.')
+    if kind == '4':
+        return _siblings(ex, account.master, owner, name, direct=True)
     member = ex.store.get(Account, name)
     if not member or member.master != owner:
         raise ExchangeError('58115', 'Sub-account does not exist.')
     ex.account(name)
     return (owner, name) if kind == '1' else (name, owner)
+
+
+def _siblings(
+    ex: Exchange, master: str, source: str, target: str, *, direct: bool
+) -> tuple[str, str]:
+    if source == target:
+        raise ExchangeError('59507', 'Expected different sub-accounts under one master')
+    for name in (source, target):
+        account = ex.store.get(Account, name)
+        if not account or account.master != master:
+            raise ExchangeError('59507', 'Expected different sub-accounts under one master')
+        ex.account(name)
+    if direct:
+        link = ex.store.get(SubAccount, source)
+        if not link or not link.transfer_out:
+            raise ExchangeError(
+                '58119',
+                f'{source} Sub-account has no permission to transfer out, please set first.',
+            )
+    return source, target
 
 
 def _debit(ex: Exchange, source: str, ccy: str, units: int) -> None:
@@ -214,37 +241,68 @@ def _index_bill(ex: Exchange, t: Transfer, source: str, target: str, master: str
 
 def move(ex: Exchange, owner: str, body: object) -> dict[str, str]:
     p = _validate(body)
+    with ex.store.transaction(write=True):
+        sender, recipient = _parties(ex, owner, p)
+        return _settle(ex, owner, p, sender, recipient)
+
+
+def between(ex: Exchange, owner: str, body: object) -> dict[str, str]:
+    if not isinstance(body, dict) or body.keys() - {
+        'fromSubAccount',
+        'toSubAccount',
+        'ccy',
+        'amt',
+        'from',
+        'to',
+        'loanTrans',
+        'omitPosRisk',
+    }:
+        raise ExchangeError('51000', 'Invalid transfer parameters')
+    p = dict(body)
+    sender, recipient = p.pop('fromSubAccount', None), p.pop('toSubAccount', None)
+    if not sender or not recipient:
+        raise ExchangeError('50014', 'Expected both sub-account names')
+    if not isinstance(sender, str) or not isinstance(recipient, str):
+        raise ExchangeError('51000', 'Invalid account name')
+    params = _validate(dict(p, type='4'))
+    with ex.store.transaction(write=True):
+        subaccounts.master_only(ex, owner)
+        _siblings(ex, owner, sender, recipient, direct=False)
+        result = _settle(ex, owner, params, sender, recipient)
+        return {'transId': result['transId']}
+
+
+def _settle(
+    ex: Exchange, owner: str, p: dict[str, str], sender: str, recipient: str
+) -> dict[str, str]:
     client = p.get('clientId', '')
     ccy = asset_code(p['ccy'])
     units = _amount(p['amt'])
     kind = p.get('type', '0')
-    with ex.store.transaction(write=True):
-        sender, recipient = _parties(ex, owner, p)
-        source = sender if p['from'] == TRADING else wallet(sender)
-        target = recipient if p['to'] == TRADING else wallet(recipient)
-        key = owner + ':' + client
-        if client and ex.store.get(TransferClient, key):
-            raise ExchangeError('58404', 'ClientId already exists')
-        _debit(ex, source, ccy, units)
-        member = recipient if kind == '1' else sender if kind != '0' else ''
-        record = Transfer(
-            str(ex.store.sequence + 1),
-            owner,
-            ex.store.clock(),
-            ccy,
-            units,
-            p['from'],
-            p['to'],
-            client,
-            kind,
-            member,
-        )
-        ex.store.put(record.id, record, owner=owner)
-        ex._post(
-            'transfer', record.id, [Movement(source, ccy, -units), Movement(target, ccy, units)]
-        )
-        if member:
-            _index_bill(ex, record, source, target, sender if kind == '1' else recipient)
-        if client:
-            ex.store.put(key, TransferClient(record.id), owner=owner)
-        return _receipt(record)
+    source = sender if p['from'] == TRADING else wallet(sender)
+    target = recipient if p['to'] == TRADING else wallet(recipient)
+    key = owner + ':' + client
+    if client and ex.store.get(TransferClient, key):
+        raise ExchangeError('58404', 'ClientId already exists')
+    _debit(ex, source, ccy, units)
+    member = recipient if kind in ('1', '4') else sender if kind != '0' else ''
+    record = Transfer(
+        str(ex.store.sequence + 1),
+        owner,
+        ex.store.clock(),
+        ccy,
+        units,
+        p['from'],
+        p['to'],
+        client,
+        kind,
+        member,
+        sender if kind == '4' else '',
+    )
+    ex.store.put(record.id, record, owner=owner)
+    ex._post('transfer', record.id, [Movement(source, ccy, -units), Movement(target, ccy, units)])
+    if kind in ('1', '2', '3'):
+        _index_bill(ex, record, source, target, sender if kind == '1' else recipient)
+    if client:
+        ex.store.put(key, TransferClient(record.id), owner=owner)
+    return _receipt(record)

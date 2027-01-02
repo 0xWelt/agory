@@ -80,7 +80,7 @@ PRIVATE_POST = (
     + algo.WRITE
     + subaccounts.WRITE
     + subkeys.WRITE
-    + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER)
+    + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER, funding.SIBLINGS)
 )
 RPI_FLAGS = {'rpiTakerAccess', 'rpiPxRound'}
 SYMBOL = {'instId'}
@@ -327,10 +327,17 @@ def trade_request(
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST or path in subaccounts.WRITE or path in subkeys.WRITE:
         raise ExchangeError('50115', 'Unknown trading endpoint')
-    if path in (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER):
+    if path in (
+        caa.PATH,
+        account_mode.SWITCH,
+        account_mode.FEE_TYPE,
+        funding.TRANSFER,
+        funding.SIBLINGS,
+    ):
         operation = {
             caa.PATH: caa.configure,
             funding.TRANSFER: funding.move,
+            funding.SIBLINGS: funding.between,
             account_mode.SWITCH: account_mode.switch,
             account_mode.FEE_TYPE: account_mode.set_fee_type,
         }[path]

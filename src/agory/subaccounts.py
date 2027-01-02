@@ -1,6 +1,7 @@
 """First-level standard sub-accounts on a shared, self-trade-protected master."""
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from agory.bars import number
@@ -19,7 +20,8 @@ if TYPE_CHECKING:
 USERS = '/api/v5/users/subaccount/'
 CREATE = USERS + 'create-subaccount'
 LIST = USERS + 'list'
-WRITE = (CREATE,)
+PERMISSION = USERS + 'set-transfer-out'
+WRITE = (CREATE, PERMISSION)
 TRADING = '/api/v5/account/subaccount/balances'
 FUNDING = '/api/v5/asset/subaccount/balances'
 WITHDRAWAL = '/api/v5/account/subaccount/max-withdrawal'
@@ -120,3 +122,25 @@ def listing(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[dict[str, An
         page.reverse()
     decode = decoder(SubAccount).decode
     return [_row(decode(row['payload']), enabled=bool(row['active'])) for row in page]
+
+
+def permission(ex: Exchange, owner: str, body: object) -> list[dict[str, Any]]:
+    master_only(ex, owner)
+    if not isinstance(body, dict) or body.keys() - {'subAcct', 'canTransOut'}:
+        raise ExchangeError('51000', 'Invalid transfer permission')
+    raw = body.get('subAcct')
+    allowed = body.get('canTransOut', True)
+    if not raw:
+        raise ExchangeError('50014', 'Parameter subAcct can not be empty.')
+    if not isinstance(raw, str) or not isinstance(allowed, bool) or raw.count(',') >= 20:
+        raise ExchangeError('51000', 'Invalid transfer permission')
+    result = []
+    with ex.store.transaction(write=True):
+        for name in raw.split(','):
+            member(ex, owner, name)
+            current = ex.store.get(SubAccount, name)
+            assert current
+            if current.transfer_out != allowed:
+                ex.store.put(name, replace(current, transfer_out=allowed), owner=owner)
+            result.append({'subAcct': name, 'canTransOut': allowed})
+    return result
