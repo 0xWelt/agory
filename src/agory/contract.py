@@ -251,6 +251,12 @@ def _instructions(path: str) -> Schema:
 def _strategy(item: Schema, path: str) -> None:
     """Constrain nested parameters by the active strategy type."""
     if path in (algo.PLACE, algo.AMEND):
+        fields = attached.TRIGGER_FIELDS if path == algo.PLACE else attached.TRIGGER_CHANGES
+        item['properties']['attachAlgoOrds'] = {
+            **_array({**_object(fields), 'additionalProperties': False, 'minProperties': 1}),
+            'minItems': 1,
+            'maxItems': 1,
+        }
         keys = chase.FIELDS if path == algo.PLACE else chase.CHANGES
         nested = _object(keys)
         nested['additionalProperties'] = False
@@ -354,7 +360,9 @@ def _strategy(item: Schema, path: str) -> None:
                     },
                     'then': {
                         'required': ['advChaseParams'],
-                        'not': {'required': ['orderPx']},
+                        'not': {
+                            'anyOf': [{'required': ['orderPx']}, {'required': ['attachAlgoOrds']}]
+                        },
                         'properties': {
                             'instId': {'pattern': '-SWAP$'},
                             'tdMode': {'enum': ['cross', 'isolated']},
@@ -362,7 +370,14 @@ def _strategy(item: Schema, path: str) -> None:
                     },
                     'else': {'required': ['orderPx'], 'not': {'required': ['advChaseParams']}},
                 },
-                'else': {'not': {'required': ['advChaseParams']}},
+                'else': {
+                    'not': {
+                        'anyOf': [
+                            {'required': ['advChaseParams']},
+                            {'required': ['attachAlgoOrds']},
+                        ]
+                    }
+                },
             },
             {
                 'if': {'properties': {'ordType': {'const': 'oco'}}},
@@ -440,7 +455,7 @@ def _components() -> dict[str, Schema]:
         ordIdList=_array({'type': 'string'}),
         subAlgoIdList=_array({'type': 'string'}),
         advChaseParams=_array(_object(chase.FIELDS)),
-        attachAlgoOrds=_array({'type': 'object'}),
+        attachAlgoOrds=_array(_object(attached.TRIGGER_FIELDS)),
     )
     listing = 'initPxLmtPct floatPxLmtPct maxPxLmtPct instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
     return {

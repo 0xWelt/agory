@@ -5,13 +5,13 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from agory import protection, split, stops, trailing
-from agory.book import Attachment
+from agory.book import Attachment, Order
 from agory.models import UNIT, ExchangeError, fixed, fmt
 from agory.trigger import lookup, save
 
 
 if TYPE_CHECKING:
-    from agory.book import Order
+    from agory.conditions import Trigger
     from agory.exchange import Exchange
     from agory.models import Instrument
 
@@ -36,14 +36,14 @@ def reserved(ex: Exchange, owner: str, client: str) -> bool:
     return bool(row and row.parent)
 
 
-def _claim(ex: Exchange, order: Order, item: Attachment, *, active: bool) -> None:
+def _claim(ex: Exchange, order: Order | Trigger, item: Attachment, *, active: bool) -> None:
     client = dict(item.fields).get('attachAlgoClOrdId', '')
     if not client:
         return
     key = order.owner + ':' + client
     if active:
         live = lookup(ex, order.owner, '', client)
-        if (live and live.state == 'live') or reserved(ex, order.owner, client):
+        if (live and live.active) or reserved(ex, order.owner, client):
             raise ExchangeError('51068', 'Duplicate attached strategy ID')
     ex.store.put(
         key,
@@ -193,6 +193,74 @@ def amend(ex: Exchange, market: Instrument, order: Order, changes: tuple[Attachm
     for item in items:
         _validate(ex, market, order, item)
     return replace(order, attachments=tuple(items))
+
+
+TRIGGER_FIELDS = (
+    'attachAlgoClOrdId tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx '
+    + trailing.FIELDS
+)
+TRIGGER_CHANGES = (
+    stops.CHANGES
+    + ' newTpTriggerRatio newSlTriggerRatio newCallbackRatio newCallbackSpread newActivePx'
+)
+
+
+def _single(body: object, *, amend: bool) -> Attachment:
+    allowed = TRIGGER_CHANGES if amend else TRIGGER_FIELDS
+    result = parse(body, amend=amend)
+    if len(result) != 1 or dict(result[0].fields).keys() - set(allowed.split()):
+        raise ExchangeError('51000', 'Expected one attached order for the trigger')
+    return result[0]
+
+
+def release(ex: Exchange, parent: Trigger) -> None:
+    if parent.cover:
+        _claim(ex, parent, parent.cover, active=False)
+
+
+def link(
+    ex: Exchange, market: Instrument, parent: Trigger, body: dict[str, Any], *, amend: bool = False
+) -> Trigger:
+    """Reserve protection before the ordinary order exists. No collateral is held here."""
+    item = parent.cover
+    if 'attachAlgoOrds' in body:
+        if parent.chase:
+            raise ExchangeError('51000', 'Chase and attachments cannot be combined')
+        change = _single(body['attachAlgoOrds'], amend=amend)
+        if amend:
+            if not item:
+                raise ExchangeError('51538', 'Trigger had no attachment')
+            item = _updated(item, dict(change.fields))
+            if item is None:
+                release(ex, parent)
+                return replace(parent, cover=None)
+        else:
+            item = change
+    if not item:
+        return parent
+    ex.account(parent.owner).require_futures()
+    if market.swap and (parent.side == 'buy') == (parent.pos_side == 'short'):
+        raise ExchangeError('51333', 'Closing orders cannot attach TP/SL')
+    if parent.client and parent.client == dict(item.fields).get('attachAlgoClOrdId'):
+        raise ExchangeError('51068', 'Duplicate attached strategy ID')
+    # Before activation the trigger is the known reference for a market entry.
+    template = Order(
+        parent.id,
+        parent.owner,
+        parent.symbol,
+        parent.side,
+        parent.price or parent.threshold,
+        parent.size,
+        0,
+        parent.created,
+        parent.updated,
+        mode=parent.mode,
+        pos_side=parent.pos_side or 'net',
+    )
+    _validate(ex, market, template, item)
+    if not amend:
+        _claim(ex, parent, item, active=True)
+    return replace(parent, cover=item)
 
 
 def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) -> None:

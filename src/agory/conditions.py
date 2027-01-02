@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from agory.book import Attachment  # noqa: TC001 - msgspec resolves this nested type during replay
 from agory.codec import decoder
 
 
@@ -126,6 +127,7 @@ class Trigger:
     spawned: str = ''
     slices: Slices | None = None
     ice: Ice | None = None
+    cover: Attachment | None = None
 
     @property
     def active(self) -> bool:

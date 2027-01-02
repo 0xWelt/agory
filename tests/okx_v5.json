@@ -319,6 +319,7 @@
     },
     "POST /api/v5/trade/order-algo": {
       "id": "R50",
+      "attachAlgoOrds": "attachAlgoClOrdId tpTriggerPx tpTriggerRatio tpTriggerPxType tpOrdPx slTriggerPx slTriggerRatio slTriggerPxType slOrdPx callbackRatio callbackSpread activePx",
       "triggerParams": "triggerAction triggerStrategy triggerPx triggerCond timeframe thold timePeriod",
       "advChaseParams": "chaseType chaseVal maxChaseType maxChaseVal",
       "reference": "order-book-trading-algo-trading-post-place-algo-order",
@@ -333,6 +334,7 @@
     },
     "POST /api/v5/trade/amend-algos": {
       "id": "R52",
+      "attachAlgoOrds": "newTpTriggerPx newTpTriggerRatio newTpTriggerPxType newTpOrdPx newSlTriggerPx newSlTriggerRatio newSlTriggerPxType newSlOrdPx newCallbackRatio newCallbackSpread newActivePx",
       "advChaseParams": "newChaseVal newMaxChaseVal",
       "reference": "order-book-trading-algo-trading-post-amend-algo-order",
       "params": "!instId algoId algoClOrdId cxlOnFail:boolean reqId newSz newTpTriggerPx newTpOrdPx newSlTriggerPx newSlOrdPx newTpTriggerPxType newSlTriggerPxType newTriggerPx newOrdPx newTriggerPxType attachAlgoOrds:array advChaseParams:array",
