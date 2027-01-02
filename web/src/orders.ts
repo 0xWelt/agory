@@ -6,6 +6,7 @@ export const kinds: Record<string, string> = {
   ioc: 'IOC',
   fok: 'FOK',
 };
+export const swapKinds: Record<string, string> = { ...kinds, optimal_limit_ioc: '最优 IOC' };
 export const positive = (v: string) =>
   !!v && v.length <= 40 && /^\d+(\.\d+)?$/.test(v) && Number.isFinite(+v) && +v > 0;
 export function payload(instId: string, side: string, ordType: string, px: string, sz: string) {
@@ -23,6 +24,13 @@ function fraction(value: string) {
   const digits = value.split('.')[1]?.length || 0;
   return [BigInt(value.replace('.', '')), 10n ** BigInt(digits)];
 }
+export function exceeds(a: string, b: string) {
+  if (!positive(a) || !positive(b)) return false;
+  const [u, p] = fraction(a),
+    [v, q] = fraction(b);
+  return u * q > v * p;
+}
+
 export function size(
   funds: string,
   price: string,
@@ -102,7 +110,7 @@ export function swapOrder(
     ...direction(hedged, buy, closing),
     ordType,
     sz,
-    ...(ordType === 'market' ? {} : { px }),
+    ...(['market', 'optimal_limit_ioc'].includes(ordType) ? {} : { px }),
   };
 }
 

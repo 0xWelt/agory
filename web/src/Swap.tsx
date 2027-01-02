@@ -1,17 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useExecution } from './execution';
+import { Execution } from './ExecutionControls';
 import { Leverage } from './Leverage';
 import { useEstimate } from './leveragePreview';
 import { useProtection } from './protection';
 import { ProtectionForm } from './Attached';
 import { closeRequest, reconcileClose, type CloseRequest } from './close';
-import { api, message, number, useSnapshot, type Row } from './market';
+import { api, message, number, snapshotReader, useSnapshot, type Row } from './market';
 import {
   aligned,
   openingMargin,
   closable,
   pendingOrders,
   direction,
-  kinds,
+  swapKinds,
   positive,
   size,
   swapOrder,
@@ -92,6 +94,8 @@ export function SwapTicket({
   setQty,
   kind,
   setKind,
+  band,
+  accountStp,
   refresh,
   state: s,
   epoch,
@@ -123,8 +127,9 @@ export function SwapTicket({
   const available = canClose ? (holds.data ? closable(position, side, holds.data) : '') : '0';
   const usdt = balances?.find((b) => b.ccy === 'USDT');
   const free = usdt?.availEq || usdt?.availBal || (balances ? '0' : '');
-  const market = kind === 'market',
-    ref = market ? s.mark : price;
+  const options = useExecution({ swap: true, price, kind, buy, band, accountStp });
+  const market = options.auto,
+    ref = market ? options.edge || s.mark : options.effective;
   const validPrice = market || aligned(price, m.tickSz);
   const maxPath =
     !closing && s.ready && lever && validPrice
@@ -133,7 +138,7 @@ export function SwapTicket({
           instId: id,
           tdMode,
           leverage: lever,
-          ...(market ? {} : { px: price }),
+          ...(positive(options.effective) ? { px: options.effective } : {}),
         }).toString()
       : '';
   const maximum = useEstimate<Row>(maxPath, epoch, 240);
@@ -155,10 +160,14 @@ export function SwapTicket({
       : buy
         ? '买入 / 做多'
         : '卖出 / 做空';
-  const protect = useProtection({ instrument: m, buy, price: market ? '' : price, qty }, !closing);
+  const protect = useProtection(
+    { instrument: m, buy, price: market ? '' : options.effective, qty },
+    !closing,
+  );
   const configured = hedged || s.mode === 'net_mode';
   const valid =
     configured &&
+    !options.conflict &&
     !protect.error &&
     validPrice &&
     validQty &&
@@ -169,6 +178,7 @@ export function SwapTicket({
     ...(hedged && tdMode === 'isolated' ? { posSide } : {}),
   };
   function reset() {
+    options.reset();
     protect.reset();
     set('');
     setQty('');
@@ -267,13 +277,14 @@ export function SwapTicket({
             </button>
           ))}
         </div>
-        <div className="tools kinds">
-          {Object.entries(kinds).map(([key, v]) => (
+        <div className="tools kinds swap-types">
+          {Object.entries(swapKinds).map(([key, v]) => (
             <button
               key={key}
               className={kind === key ? 'on' : ''}
               onClick={() => {
                 command.clear();
+                options.reset();
                 setKind(key);
                 setQty('');
               }}
@@ -288,7 +299,7 @@ export function SwapTicket({
             aria-label="价格"
             inputMode="decimal"
             disabled={market}
-            placeholder={market ? '最优市价' : m.tickSz}
+            placeholder={market ? (kind === 'market' ? '最优市价' : '按当前限价') : m.tickSz}
             value={market ? '' : price}
             onChange={(e) => setPrice(e.target.value)}
           />
@@ -341,6 +352,7 @@ export function SwapTicket({
               ? openingMargin(qty, offset, ref, m.ctVal || '1', lever) + ' USDT'
               : '—'}
         </div>
+        <Execution state={options} unit="USDT" />
         {protect.form && <ProtectionForm {...protect.form} />}
         <button
           className={'submit ' + side + 'Act'}
@@ -350,11 +362,14 @@ export function SwapTicket({
               'trade/order',
               {
                 ...swapOrder(id, tdMode, hedged, buy, closing, kind, price, qty),
+                ...options.fields,
                 ...protect.request,
               },
               '委托已提交',
               () => {
                 setQty('');
+                if (options.beyond && options.prefs.adjust) setPrice('');
+                options.reset();
                 protect.reset();
               },
             )
@@ -455,6 +470,27 @@ export function Positions({
   const [pending, track] = useState<CloseRequest>();
   const [checking, setChecking] = useState(false);
   const [notice, report] = useState('');
+  // Track the same receipt on order/position updates. Queries may repeat,
+  // but only the explicit close action is allowed to create a new order.
+  const reconcile = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!pending || checking) return;
+    const reader = snapshotReader(
+      pending.clOrdId,
+      async () => [await reconcileClose(pending, false)],
+      ({ data }) => {
+        const current = data?.[0];
+        if (!current) return;
+        report(current.notice);
+        if (current.final) track(undefined);
+      },
+    );
+    reconcile.current = reader.refresh;
+    return reader.stop;
+  }, [pending, checking]);
+  useEffect(() => {
+    if (pending && !checking) reconcile.current();
+  }, [pending, checking, epoch]);
   async function verify(request: CloseRequest, submit: boolean) {
     if (checking || (submit && pending)) return;
     setChecking(true);

@@ -80,3 +80,21 @@ test('partial information stays unconfirmed, explicit rejections unlock the cont
   });
   expect(unknown.final).toBe(false);
 });
+
+test('a resting swap close keeps tracking the original order without sending another request', async () => {
+  const waiting = market({ ...order, accFillSz: '0', tradeId: '', state: 'live', px: '98' }, '3');
+  expect(await reconcileClose(request, false, waiting)).toEqual({
+    final: false,
+    notice: '平仓委托在 98 排队，当前持仓 3 张',
+  });
+  const partial = market({ ...order, state: 'partially_filled' }, '2');
+  expect(await reconcileClose(request, false, partial)).toEqual({
+    final: false,
+    notice: '已平 1 张，余单仍在排队，当前持仓 2 张',
+  });
+  expect(
+    [...waiting.mock.calls, ...partial.mock.calls].every(
+      ([path]) => path !== 'trade/close-position',
+    ),
+  ).toBe(true);
+});

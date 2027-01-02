@@ -36,7 +36,7 @@ export async function reconcileClose(
       order.clOrdId !== clOrdId ||
       order.tdMode !== mgnMode ||
       order.posSide !== posSide ||
-      !['filled', 'canceled'].includes(order.state)
+      !['live', 'partially_filled', 'filled', 'canceled'].includes(order.state)
     )
       return unknown;
     const [positions, fills] = await Promise.all([
@@ -48,6 +48,10 @@ export async function reconcileClose(
     );
     const left = remaining ? remaining.pos?.replace(/^-/, '') : '0';
     if (left !== '0' && !positive(left)) return unknown;
+    if (order.state === 'live') {
+      if (order.accFillSz !== '0' || fills.length || !positive(order.px)) return unknown;
+      return { final: false, notice: '平仓委托在 ' + order.px + ' 排队，当前持仓 ' + left + ' 张' };
+    }
     if (order.accFillSz === '0' && order.state === 'canceled' && !fills.length) {
       return { final: true, notice: '上次平仓未成交，核对时剩余 ' + left + ' 张' };
     }
@@ -59,6 +63,12 @@ export async function reconcileClose(
       )
     )
       return unknown;
+    if (order.state === 'partially_filled') {
+      return {
+        final: false,
+        notice: '已平 ' + order.accFillSz + ' 张，余单仍在排队，当前持仓 ' + left + ' 张',
+      };
+    }
     return {
       final: true,
       notice: `上次平仓成交 ${order.accFillSz} 张，核对时剩余 ${left} 张`,
