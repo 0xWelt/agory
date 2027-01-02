@@ -9,6 +9,7 @@ from agory import (
     caa,
     chase,
     contract_data,
+    fund,
     iceberg,
     rsi,
     trailing,
@@ -506,6 +507,9 @@ def _components() -> dict[str, Schema]:
             feeGroup=_array(_object('groupId maker taker rpiMaker')),
         ),
         'Book': _object('ts', asks=levels, bids=levels, seqId=integer),
+        'SecurityFund': _object(
+            'total instType instFamily', details=_array(_object('balance amt ccy type ts'))
+        ),
         'FullBook': _object('ts', asks=levels, bids=levels),
         'Ticker': _object(
             'instId instType last lastSz open24h high24h low24h vol24h volCcy24h sodUtc0 sodUtc8 askPx askSz bidPx bidSz ts'
@@ -584,6 +588,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'ticker': 'Ticker',
         'tickers': 'Ticker',
         'books': 'Book',
+        'insurance-fund': 'SecurityFund',
         'books-full': 'FullBook',
         'books-rpi': 'Book',
         'trades': 'PublicTrade',
@@ -669,24 +674,26 @@ def _strategy_query(operation: Schema, path: str) -> None:
 def _describe_query(operation: Schema, path: str, name: str) -> None:
     fields = _QUERIES[name]
     operation['parameters'] = [_parameter(k) for k in fields.split()]
+    fields_by_name = {p['name']: p['schema'] for p in operation['parameters']}
     if name in (
         'mark-price',
         'underlying',
         'open-interest',
         'position-tiers',
+        'insurance-fund',
         'positions',
         'positions-history',
         'account-position-risk',
         'adjust-leverage-info',
     ):
-        for param in operation['parameters']:
-            if param['name'] == 'instType':
-                param['schema']['enum'] = ['SWAP']
+        fields_by_name['instType']['enum'] = ['SWAP']
+    if name == 'insurance-fund':
+        operation['description'] = 'USDT perpetual security fund movements over the last 30 days.'
+        fields_by_name['type']['enum'] = list(fund.TYPES)
+        fields_by_name['limit']['default'] = '100'
     if name == 'position-tiers':
         operation['description'] = 'Supply up to five comma-separated SWAP families.'
-        for param in operation['parameters']:
-            if param['name'] == 'tdMode':
-                param['schema']['enum'] = ['cross', 'isolated']
+        fields_by_name['tdMode']['enum'] = ['cross', 'isolated']
     if path in algo.READ:
         _strategy_query(operation, path)
     if name in ('balance', 'max-withdrawal'):
@@ -694,7 +701,6 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
     elif name in ('max-size', 'max-avail-size'):
         operation['description'] += ' Supply up to five comma-separated instrument IDs of one type.'
     if path == contract_data.CONVERT:
-        fields_by_name = {p['name']: p['schema'] for p in operation['parameters']}
         fields_by_name['sz']['description'] = (
             'Input amount in currency units (type 1) or contracts (type 2).'
         )

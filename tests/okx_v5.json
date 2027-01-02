@@ -460,6 +460,13 @@
       "reference": "order-book-trading-market-data-get-rpi-order-book",
       "params": "!instId sz",
       "data": "asks:array bids:array ts seqId:integer"
+    },
+    "GET /api/v5/public/insurance-fund": {
+      "id": "R70",
+      "details": "balance amt ccy type ts",
+      "reference": "public-data-rest-api-get-security-fund",
+      "params": "!instType type instFamily ccy before after limit",
+      "data": "total instFamily instType details:array"
     }
   },
   "ws": {
