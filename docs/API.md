@@ -217,6 +217,8 @@ A buy starts at the best ask for `radical`, the midpoint for `mid`, or the best 
 
 Leave `triggerParams` empty for immediate activation or use `[{"triggerAction":"start","triggerStrategy":"price","triggerPx":"102"}]` to start on a crossing of the last trade. Query the strategy list for its settings. The `algo-advance` channel carries the cumulative child count, quantity and average execution price. Match ordinary orders using the returned `algoId`. Cancel the parent with `cancel-algos` to pull the entire ladder. The local scheduler stops after an individual child is canceled by a user or by risk controls.
 
+For an RSI start, set `triggerParams` to `[{"triggerAction":"start","triggerStrategy":"rsi","timeframe":"3m","triggerCond":"cross_up","thold":"50","timePeriod":"14"}]`. Use a threshold from 1 to 100 and a timeframe of `3m`, `5m`, `15m`, `30m`, `1H`, `4H` or `1D`. The period is fixed at 14. Agory uses [Wilder smoothing](https://www.okx.com/learn/what-is-the-relative-strength-index) over completed, nonempty trade candles from that instrument. The first reading needs 15 closes and some movement. The local scheduler checks `above` and `below` against the latest reading. For `cross_up`, `cross_down` and `cross` the latest bar must close after placement and move strictly past the threshold. Missed bars update the indicator without retroactively placing orders.
+
 ## Time-weighted orders
 
 The [time-weighted average price strategy](https://www.okx.com/help/xiii-time-weighted-average-price-twap) submits immediate-or-cancel slices. Both spot and perpetual orders use `POST /api/v5/trade/order-algo`. Choose either a constant distance (`pxSpread`) or a fraction from 0.0001 to 0.01 (`pxVar`). Use base quantities for spot and contracts for perpetuals.
