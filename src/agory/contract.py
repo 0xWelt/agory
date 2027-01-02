@@ -15,6 +15,7 @@ from agory import (
     iceberg,
     rsi,
     subaccounts,
+    subkeys,
     trailing,
     twap,
 )
@@ -43,6 +44,7 @@ _QUERIES = {
     'balance': 'ccy',
     'balances': 'ccy',
     'list': subaccounts.FILTERS,
+    'apikey': '!subAcct apiKey',
     'transfer-state': 'transId clientId type',
     'max-withdrawal': 'ccy',
     'account-rate-limit': '',
@@ -98,6 +100,7 @@ _ENUMS = {
 }
 _SETTINGS = {
     **algo.BODIES,
+    **subkeys.BODIES,
     subaccounts.CREATE: ('subAcct type label', 'subAcct type'),
     funding.TRANSFER: ('type ccy amt from to loanTrans omitPosRisk clientId', 'ccy amt from to'),
     account_mode.SWITCH: ('acctLv', 'acctLv'),
@@ -109,6 +112,19 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'apikey': {
+        'subAcct': 'alpha01',
+        'label': 'example1',
+        'passphrase': 'Example123!',
+        'perm': 'read_only',
+    },
+    'modify-apikey': {
+        'subAcct': 'alpha01',
+        'apiKey': 'exampleKey',
+        'label': 'example2',
+        'perm': 'trade',
+    },
+    'delete-apikey': {'subAcct': 'alpha01', 'apiKey': 'exampleKey'},
     'create-subaccount': {'subAcct': 'alpha01', 'type': '1', 'label': 'strategy1'},
     'transfer': {'ccy': 'USDT', 'amt': '1', 'from': '18', 'to': '6', 'clientId': 'walletA'},
     'set-account-level': {'acctLv': '2'},
@@ -237,6 +253,8 @@ def _instructions(path: str) -> Schema:
                 rules.append(_choices('newPx', 'newSz', 'attachAlgoOrds'))
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
+    if path in subkeys.WRITE:
+        _key_fields(item['properties'])
     if path == subaccounts.CREATE:
         props = item['properties']
         props['subAcct']['pattern'] = '^' + subaccounts.NAME.pattern + '$'
@@ -288,6 +306,15 @@ def _instructions(path: str) -> Schema:
             'application/json': {'schema': schema, 'example': [example] if batch else example}
         },
     }
+
+
+def _key_fields(props: Schema) -> None:
+    if 'passphrase' in props:
+        props['passphrase'].update(format='password', minLength=8, maxLength=32, writeOnly=True)
+    if 'label' in props:
+        props['label']['pattern'] = '^' + subkeys.LABEL.pattern + '$'
+    if 'perm' in props:
+        props['perm']['enum'] = list(subkeys.PERMISSIONS)
 
 
 def _strategy(item: Schema, path: str) -> None:
@@ -649,6 +676,11 @@ def _response_item(path: str, *, write: bool) -> Schema:
     names = {
         'time': 'ts',
         'create-subaccount': 'subAcct label uid ts',
+        'apikey': 'subAcct label apiKey secretKey passphrase perm ip ts'
+        if write
+        else 'label apiKey perm ip ts',
+        'modify-apikey': 'subAcct apiKey label perm ip ts',
+        'delete-apikey': 'subAcct',
         'transfer': 'transId clientId ccy from amt to',
         'transfer-state': 'transId clientId ccy amt type from to subAcct instId toInstId state',
         'cancel-all-after': 'triggerTime tag ts',
@@ -807,6 +839,8 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
         operation['description'] = (
             'Sign the exact path, query string and body with a simulator API key.'
         )
+    if path in subkeys.WRITE:
+        operation['description'] += ' Master account only. Writes require an IP-bound trade key.'
     if path == subaccounts.CREATE:
         operation['description'] += (
             ' Requires an IP-bound master trade key. Standard sub-accounts only.'

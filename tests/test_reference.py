@@ -331,6 +331,17 @@ def _subaccounts(wire: Wire, ex: Exchange) -> None:
     assert balance['details'][0]['cashBal'] == '75'
     assert wire.send('asset/subaccount/balances', target)['bal'] == '25'
     assert wire.send('account/subaccount/max-withdrawal', target)['maxWd'] == '75'
+    path = 'users/subaccount/'
+    credentials = wire.send(
+        path + 'apikey', target | {'label': 'sample1', 'passphrase': 'Sample123!'}, post=True
+    )
+    ref = target | {'apiKey': credentials['apiKey']}
+    assert wire.send(path + 'apikey', ref)['perm'] == 'read_only'
+    assert (
+        wire.send(path + 'modify-apikey', ref | {'perm': 'trade'}, post=True)['perm']
+        == 'read_only,trade'
+    )
+    assert wire.send(path + 'delete-apikey', ref, post=True) == target
 
 
 def _funding(wire: Wire) -> None:

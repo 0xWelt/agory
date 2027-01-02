@@ -102,7 +102,7 @@ def test_post_examples_in_order_and_batch_forms():
                 shape = shape['items']
                 item = example[0]
             if order_id:
-                item['algoId' if 'algoId' in item else 'ordId'] = order_id
+                item[next(k for k in ('apiKey', 'algoId', 'ordId') if k in item)] = order_id
             assert shape['properties'].keys() >= item.keys() >= set(shape.get('required', []))
             body = json.dumps(example).encode()
             result = web.post(path, content=body, headers=signed(key, 'POST', path, body)).json()
@@ -138,6 +138,9 @@ def test_post_examples_in_order_and_batch_forms():
         assert not ex.positions('admin')
         assert send('/api/v5/asset/transfer')['transId'].isdigit()
         assert send('/api/v5/users/subaccount/create-subaccount')['subAcct'] == 'alpha01'
+        issued = send('/api/v5/users/subaccount/apikey')['apiKey']
+        assert send('/api/v5/users/subaccount/modify-apikey', issued)['label'] == 'example2'
+        assert send('/api/v5/users/subaccount/delete-apikey', issued) == {'subAcct': 'alpha01'}
         assert seen == set(PRIVATE_POST)
 
 

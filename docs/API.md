@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 80 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 84 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -105,6 +105,10 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | --- | --- |
 | `POST /api/v5/users/subaccount/create-subaccount` | Create a first-level standard account under the signing master using an IP-bound trade key |
 | `GET /api/v5/users/subaccount/list` | List the master's sub-accounts, with optional status, name and creation-time filters |
+| `POST /api/v5/users/subaccount/apikey` | Issue a key for a standard member |
+| `GET /api/v5/users/subaccount/apikey` | Inspect member key metadata, optionally by `apiKey` |
+| `POST /api/v5/users/subaccount/modify-apikey` | Replace the supplied label, permissions or source restrictions |
+| `POST /api/v5/users/subaccount/delete-apikey` | Revoke a member key |
 | `GET /api/v5/account/subaccount/balances` | Trading balance for one member, all currencies |
 | `GET /api/v5/asset/subaccount/balances` | Funding balances for one member |
 | `GET /api/v5/account/subaccount/max-withdrawal` | Maximum transferable trading amounts for one member |
@@ -188,6 +192,22 @@ uses the same details array as a direct balance request and accepts no currency 
 and [maximum transferable amounts](https://www.okx.com/docs-v5/en/#sub-account-rest-api-get-sub-account-maximum-withdrawals)
 accept a comma-separated `ccy` filter for up to 20 currencies. The simulator denies
 lookups for globally suspended members. Exact live visibility while frozen is unverified.
+
+Use the IP-bound master trade key to
+[issue a member key](https://www.okx.com/docs-v5/en/#sub-account-rest-api-create-an-api-key-for-a-sub-account).
+Pass `subAcct`, an alphanumeric `label` and a `passphrase` (8–32 characters, including
+uppercase, lowercase, a number and punctuation). Store the simulated secret and
+passphrase on creation. [Queries](https://www.okx.com/docs-v5/en/#sub-account-rest-api-query-the-api-key-of-a-sub-account)
+show metadata only. The simulator defaults omitted `perm` to `read_only` and includes read
+access for `trade`. Set permissions explicitly when comparing live behavior. Local labeled
+keys are limited to 50 per account and do not expire for inactivity.
+
+[Modification](https://www.okx.com/docs-v5/en/#sub-account-rest-api-reset-the-api-key-of-a-sub-account)
+and [deletion](https://www.okx.com/docs-v5/en/#sub-account-rest-api-delete-the-api-key-of-sub-accounts)
+require the same signing privileges as creation. Omitted settings remain unchanged.
+An empty `ip` clears the member's restriction. After a change reconnect private and
+business sockets and check pending orders. The simulator invalidates any earlier login,
+including when the permissions change back, and rechecks delayed instructions before execution.
 
 ## Funding account
 

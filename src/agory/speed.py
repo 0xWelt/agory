@@ -81,7 +81,7 @@ class SpeedBump:
             self.used -= 1
             self.keys.difference_update(ticket.keys)
             current = self.auth.active_key(ticket.actor.key)
-            if current.owner != ticket.actor.owner or not current.trade:
+            if current != ticket.actor or not current.trade:
                 raise ExchangeError('50120', 'Trading permission required')
             if ticket.deadline is not None and ticket.deadline < self.auth.store.clock():
                 raise ExchangeError('50037', 'Order expired')
