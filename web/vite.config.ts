@@ -40,6 +40,8 @@ export default defineConfig({
       '/health': 'http://127.0.0.1:8000',
       // The server checks the original browser Origin against Host, including its port.
       '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false },
+      '/download/': 'http://127.0.0.1:8000',
+      '/cdn/okex/traderecords/': 'http://127.0.0.1:8000',
       '/ws': {
         target: 'ws://127.0.0.1:8000',
         ws: true,

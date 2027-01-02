@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Funding } from './Funding';
+import { BillArchive } from './ArchivePanels';
 import { Valuation } from './Valuation';
 import { linkedId } from './strategies';
 import { useExecution, type LiveRules } from './execution';
@@ -495,6 +496,7 @@ export function Activity({
         revision={epoch('account', 'orders', 'positions')}
       />
       <div role="status">{notice}</div>
+      {path === 'account/bills' && <BillArchive />}
       {name !== '资金划转' && (
         <div className="scroll">
           <table>
