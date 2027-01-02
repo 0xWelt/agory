@@ -77,6 +77,11 @@ class Instrument:
 class Account:
     name: str
     enabled: bool = True
+    level: str = '2'
+
+    def require_futures(self) -> None:
+        if self.level == '1':
+            raise ExchangeError('51010', 'Request unsupported under current account mode')
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -138,7 +138,10 @@ class Identity:
                 self.db.execute('DELETE FROM sessions WHERE owner=?', (user,))
                 self.db.execute('DELETE FROM api_keys WHERE owner=?', (user,))
                 self._temporary = {key: k for key, k in self._temporary.items() if k.owner != user}
-            self.store.put(user, Account(user, enabled=value), owner=user)
+            current = self.store.get(Account, user)
+            if current is None:
+                raise ExchangeError('50120', 'Account unavailable')
+            self.store.put(user, replace(current, enabled=value), owner=user)
 
     def terminal_key(self, token: str, *, trade: bool) -> dict[str, str]:
         """Keep at most one in-memory credential per session and permission."""

@@ -82,7 +82,14 @@ def _schema_fields(case: Case, columns: Row, section: str, spec: Row) -> None:
     assert columns.keys() <= allowed.keys(), (case['id'], section, columns.keys() - allowed.keys())
     if section == 'data':
         assert EXAMPLE_FIELDS.get(case['id'], set()) <= columns.keys(), case['id']
-    for name, schema in columns.items():
+    for name, info in columns.items():
+        schema: Row = info
+        if section == 'unmatchedInfoCheck' and name == 'posList':
+            assert schema == {'type': 'array', 'items': {'type': 'string'}}
+            continue
+        if case['id'] == 'R62' and name in ('mgnBf', 'mgnAft'):
+            assert schema['type'] == ['object', 'null']
+            schema = {**schema, 'type': 'object'}
         assert schema['type'] == allowed[name], (case['id'], section, name)
         if name in case and schema['type'] in ('array', 'object'):
             nested = schema.get('items', schema)
@@ -301,7 +308,10 @@ def test_signed_rest_examples() -> None:
         creds = app.state.identity.new_key('maker', 'wire', trade=True)
         wire = Wire(web, creds)
         send = wire.send
+        send('account/set-account-switch-precheck', {'acctLv': '1'})
+        send('account/set-account-level', {'acctLv': '1'}, post=True)
         _spot_orders(wire)
+        send('account/set-account-level', {'acctLv': '2'}, post=True)
         send('trade/cancel-all-after', {'timeOut': '0'}, post=True)
         send('account/set-position-mode', {'posMode': 'net_mode'}, post=True)
         isolated = {'instId': SWAP, 'mgnMode': 'isolated'}

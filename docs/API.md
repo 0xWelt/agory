@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 61 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 63 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -107,6 +107,8 @@ Private REST requests always require signatures and private WebSockets require a
 | `GET /api/v5/trade/fills-history` | Executions from the last 3 months. Requires `instType` |
 | `GET /api/v5/account/config` | Account ID, position mode and `acctStpMode` |
 | `GET /api/v5/account/instruments` | Local listings with permitted spot quote currencies |
+| `GET /api/v5/account/set-account-switch-precheck` | Check `acctLv` and inspect `sCode`, unmatched orders, strategies or positions, and available equity |
+| `POST /api/v5/account/set-account-level` | Switch between locally enabled Spot (`1`) and Futures (`2`) account modes. Orders and positions must be resolved first |
 | `GET /api/v5/account/balance` | Nonzero balances by default. Explicit `ccy` includes previously held currencies with zero cash balance |
 | `GET /api/v5/account/bills` | Transfers, trades, margin changes, liquidations and funding from the last 7 days |
 | `GET /api/v5/account/bills-archive` | Account bills from the last 3 months |
@@ -175,6 +177,10 @@ A perpetual entry can split a take profit into two to ten conditional targets. S
 Place `ordType=move_order_stop` with either `callbackRatio` (for example `0.05` for 5%) or a fixed price distance in `callbackSpread`. Optionally supply `activePx` to wait for a price crossing before tracking starts. A sell follows the highest trade since activation, a buy follows the lowest. A reversal by the specified distance submits a market child with `source=25`. No funds are reserved while tracking. The current level is `moveTriggerPx`. Use the strategy cancellation route to stop tracking. Trailing stops cannot be amended.
 
 Subscribe to [algo-advance](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-ws-advance-algo-orders-channel) after logging in on the business socket. It sends the matching live strategies first, then changes. Filters include `instType`, `instId` and `algoId`. Trailing stops appear on this channel separately from `orders-algo`.
+
+## Account mode
+
+Local accounts start in Futures mode (`acctLv=2`) with both simple Spot and Futures modes available. [Check the switch](https://www.okx.com/docs-v5/en/#trading-account-rest-api-precheck-account-mode-switch) for blockers and inspect `sCode` inside `data`. The [write](https://www.okx.com/docs-v5/en/#trading-account-rest-api-set-account-mode) checks for pending orders, strategies and incompatible positions again inside the transaction. Spot mode (`1`) keeps cash trading and public market data available while disabling swap orders. Multi-currency and portfolio margin modes are not enabled locally.
 
 ## Order rules
 

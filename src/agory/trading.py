@@ -4,7 +4,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import algo, attached, caa, swap_account
+from agory import account_mode, algo, attached, caa, swap_account
 from agory.bars import number
 from agory.book import Order
 from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
@@ -24,7 +24,8 @@ TRADE = '/api/v5/trade/'
 ACCOUNT = '/api/v5/account/'
 ACCOUNT_ORDER_LIMIT = 1000
 PRIVATE_GET = (
-    algo.READ
+    (account_mode.PRECHECK,)
+    + algo.READ
     + swap_account.READ
     + (ACCOUNT + 'bills-archive', TRADE + 'account-rate-limit', ACCOUNT + 'max-withdrawal')
     + tuple(
@@ -47,7 +48,7 @@ SINGLE_ORDERS = tuple(TRADE + n for n in ('order', 'cancel-order', 'amend-order'
 ORDER_POST = SINGLE_ORDERS + tuple(
     TRADE + n for n in ('batch-orders', 'cancel-batch-orders', 'amend-batch-orders')
 )
-PRIVATE_POST = ORDER_POST + swap_account.WRITE + algo.WRITE + (caa.PATH,)
+PRIVATE_POST = ORDER_POST + swap_account.WRITE + algo.WRITE + (caa.PATH, account_mode.SWITCH)
 SYMBOL = {'instId'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
 PLACE = SYMBOL | {
@@ -259,8 +260,9 @@ def trade_request(
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST:
         raise ExchangeError('50115', 'Unknown trading endpoint')
-    if path == caa.PATH:
-        return {'code': '0', 'msg': '', 'data': [caa.configure(ex, owner, body)]}
+    if path in (caa.PATH, account_mode.SWITCH):
+        operation = caa.configure if path == caa.PATH else account_mode.switch
+        return {'code': '0', 'msg': '', 'data': [operation(ex, owner, body)]}
     if path in algo.WRITE:
         return _result(algo.execute(ex, owner, path, body))
     batch = 'batch-' in path
@@ -658,6 +660,7 @@ def _sizes(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[Ro
 def _market_size(ex: Exchange, owner: str, m: Instrument, name: str, p: Mapping[str, str]) -> Row:
     common = {'instId', 'tdMode'}
     if m.swap:
+        ex.account(owner).require_futures()
         _fields(p, common | ({'px', 'leverage'} if name == 'max-size' else set()))
         return swap_account.swap_sizes(ex, owner, m, name, p)
     _fields(p, common | {'tradeQuoteCcy'} | ({'px'} if name == 'max-size' else set()))
@@ -735,6 +738,8 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
         isinstance(v, str) for v in params.values()
     ):
         raise _invalid('Expected SPOT or SWAP query')
+    if path == account_mode.PRECHECK:
+        return [account_mode.check(ex, owner, dict(params))]
     if path == TRADE + 'account-rate-limit':
         _fields(params, set())
         return [
@@ -772,7 +777,7 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
             {
                 'uid': owner,
                 'mainUid': owner,
-                'acctLv': '2',
+                'acctLv': ex.account(owner).level,
                 'posMode': ex.position_mode(owner),
                 'acctStpMode': 'cancel_maker',
                 'level': 'Lv1',

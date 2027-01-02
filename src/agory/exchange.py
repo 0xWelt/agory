@@ -186,7 +186,7 @@ class Exchange(swap.SwapLedger):
         """Close the current leg at market using the position size under the writer lock."""
 
         def close() -> str:
-            self.account(owner)
+            self.account(owner).require_futures()
             market = self.instrument(symbol)
             p = self.store.get(swap.Position, swap.key(owner, symbol, mode, pos_side))
             if not market.swap or not p or not p.size:
@@ -406,8 +406,10 @@ class Exchange(swap.SwapLedger):
             px = fixed(price or '')
 
         def place() -> str:
-            self.account(owner)
+            account = self.account(owner)
             market = self.instrument(symbol)
+            if market.swap:
+                account.require_futures()
             if client_id:
                 # Reuse is allowed only once the previous order is terminal.
                 # Check across products under the same lock as the placement.

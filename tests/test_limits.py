@@ -17,10 +17,10 @@ from tests.test_swap import SPOT, SYM, Clock
 from tests.test_ws import PRIVATE, login
 
 
-# R01-R61 in the external reference, checked against each endpoint's rate block.
+# R01-R63 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
     1: 'R33 R56 R57',
-    5: 'R03 R04 R05 R12 R42',
+    5: 'R03 R04 R05 R12 R42 R62 R63',
     10: 'R01 R02 R10 R11 R14 R17 R26 R27 R29 R32 R35 R60',
     20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55 R58 R59 R61',
     40: 'R13 R15 R37',
