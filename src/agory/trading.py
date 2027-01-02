@@ -4,7 +4,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import algo, attached, swap_account
+from agory import algo, attached, caa, swap_account
 from agory.bars import number
 from agory.book import Order
 from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
@@ -46,7 +46,7 @@ SINGLE_ORDERS = tuple(TRADE + n for n in ('order', 'cancel-order', 'amend-order'
 ORDER_POST = SINGLE_ORDERS + tuple(
     TRADE + n for n in ('batch-orders', 'cancel-batch-orders', 'amend-batch-orders')
 )
-PRIVATE_POST = ORDER_POST + swap_account.WRITE + algo.WRITE
+PRIVATE_POST = ORDER_POST + swap_account.WRITE + algo.WRITE + (caa.PATH,)
 SYMBOL = {'instId'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
 PLACE = SYMBOL | {
@@ -258,6 +258,8 @@ def trade_request(
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST:
         raise ExchangeError('50115', 'Unknown trading endpoint')
+    if path == caa.PATH:
+        return {'code': '0', 'msg': '', 'data': [caa.configure(ex, owner, body)]}
     if path in algo.WRITE:
         return _result(algo.execute(ex, owner, path, body))
     batch = 'batch-' in path
@@ -324,6 +326,7 @@ def _cancel_source(order: Order) -> str:
         'liquidation': '3',
         'insufficient_margin': '3',
         'close_position': '17',
+        'cancel_all_after': '20',
         'unfilled': '14' if order.kind == 'ioc' else '0',
     }.get(order.reason, '0')
 
@@ -378,6 +381,8 @@ def order_row(ex: Exchange, order: Order) -> Row:
     """REST reports the last fill even when the order has since been amended."""
     latest = ex.store.linked(Fill, order.owner, order_id=order.id) if order.filled else None
     reason = order.reason.replace('_', ' ') if order.state == 'canceled' else ''
+    if order.reason == 'cancel_all_after':
+        reason = 'Cancel all after triggered'
     return dict(_order_fields(order), **_execution(latest), cancelSourceReason=reason)
 
 

@@ -26,7 +26,7 @@ def test_order_lifecycle_and_ownership():
     with Exchange(clock=lambda: 1234) as ex:
         setup(ex, fees=True)
         assert len(PRIVATE_GET) == 21
-        assert len(PRIVATE_POST) == 13
+        assert len(PRIVATE_POST) == 14
         placed = trade_request(ex, 'A', T + 'order', SELL, command_id='place')
         assert placed['code'] == '0'
         assert trade_request(ex, 'A', T + 'order', SELL, command_id='place') == placed

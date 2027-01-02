@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from agory import caa
 from agory.book import Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
@@ -906,6 +907,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
 def tick(ex: Exchange) -> Receipt:
     def run() -> str:
         now = ex.store.clock()
+        caa.expire(ex, now)
         for market in ex.store.records(Instrument):
             if market.swap:
                 fund(ex, ex.swap_status(market.symbol), now)

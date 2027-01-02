@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 55 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 56 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -93,6 +93,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `POST /api/v5/trade/amend-batch-orders` | Amend up to 20 orders |
 | `POST /api/v5/trade/cancel-order` | Cancel the unfilled remainder |
 | `POST /api/v5/trade/cancel-batch-orders` | Cancel up to 20 orders |
+| `POST /api/v5/trade/cancel-all-after` | Arm or renew a cancellation countdown with `timeOut` in seconds (10–120), or send `"0"` to disable it. Optional `tag` |
 | `POST /api/v5/trade/close-position` | Submit a market close for the leg. `autoCxl` can cancel competing close orders. Acknowledges `instId`, `posSide`, `clOrdId` and `tag` |
 | `GET /api/v5/trade/order` | Identify the order by instrument and `ordId` or `clOrdId` |
 | `GET /api/v5/trade/orders-pending` | Active and partially filled orders, paged by `ordId` |
@@ -182,6 +183,12 @@ Subscribe to [algo-advance](https://www.okx.com/docs-v5/en/#order-book-trading-a
 ### Reconcile a position close
 
 Send a unique `clOrdId` with [close-position](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-close-positions). The acknowledgment does not report execution. After acceptance or a lost response, query `trade/order` by instrument and client ID. Compare its `accFillSz` to `trade/fills` for the resulting `ordId` and check `account/positions` for the same margin mode and position side. An empty book can leave the entire position open. Rechecking the outcome must not submit a second close.
+
+### Cancel all after
+
+Send a signed [countdown](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-cancel-all-after) with the trading permission. Omit `tag` for the account or match the case-sensitive tag of orders to protect. Up to 20 [tag timers](https://www.okx.com/docs-v5/log_en/#2024-06-19) can run alongside the account timer. The limit is one request per second per account and tag. The response uses Unix seconds for `ts` and `triggerTime` as in the published example.
+
+The local clock checks deadlines at startup and during risk passes. Cancellation releases the unfilled remainder of resting spot and perpetual orders. Check the orders channel or order history for `cancelSource="20"`. Separate untriggered strategies and open positions remain in place.
 
 ## Receipts and retry
 
