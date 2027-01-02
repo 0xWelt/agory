@@ -3,8 +3,9 @@
 import re
 from dataclasses import replace
 
-from agory import spot, swap
+from agory import spot, swap, trigger
 from agory.book import Order, Plan, plan, validate_kind
+from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
 
 
@@ -25,8 +26,10 @@ class Exchange(swap.SwapLedger):
             ):
                 raise ExchangeError('51000', 'Resume the spot market first')
             if not enabled:
-                if self.orders(symbol=symbol, limit=1) or self.store.records(
-                    swap.Position, symbol=symbol, active=True, limit=1
+                if (
+                    self.store.records(Trigger, symbol=symbol, active=True, limit=1)
+                    or self.orders(symbol=symbol, limit=1)
+                    or self.store.records(swap.Position, symbol=symbol, active=True, limit=1)
                 ):
                     raise ExchangeError('51000', 'Cancel orders and close positions first')
                 derivative = self.store.get(Instrument, symbol + '-SWAP')
@@ -220,6 +223,10 @@ class Exchange(swap.SwapLedger):
         )
 
     def _submit(self, market: Instrument, order: Order, *, ban_amend: bool = False) -> None:
+        matched = self._match(market, order, ban_amend=ban_amend)
+        trigger.on_trades(self, market, matched)
+
+    def _match(self, market: Instrument, order: Order, *, ban_amend: bool) -> Plan:
         # If a resting order lost its collateral, roll back the whole attempted
         # sweep before replanning, including all previous fills. FOK stays atomic.
         while True:
@@ -233,7 +240,7 @@ class Exchange(swap.SwapLedger):
                 self.store.db.execute('ROLLBACK TO sweep')
                 self._cancel(self.get_order(error.owner, error.order_id), 'insufficient_margin')
             else:
-                return
+                return matched
             finally:
                 # An automatic SQLite rollback has already removed all savepoints.
                 if self.store.db.in_transaction:

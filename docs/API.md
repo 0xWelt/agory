@@ -2,9 +2,9 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 49 REST operations, 19 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 55 REST operations, 20 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
-The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-01. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
+The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
 ## Connect an agent
 
@@ -81,6 +81,12 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
+| `POST /api/v5/trade/order-algo` | Submit a spot trigger order |
+| `POST /api/v5/trade/amend-algos` | Amend a live trigger with `newTriggerPx`, `newOrdPx` and optional `newSz` |
+| `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
+| `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
+| `GET /api/v5/trade/orders-algo-pending` | Active triggers by `ordType`, optionally filtered by instrument or strategy ID |
+| `GET /api/v5/trade/orders-algo-history` | Terminal triggers from the past three months. Supply `ordType` and either `state` or `algoId` |
 | `POST /api/v5/trade/order` | Place a cash or perpetual order |
 | `POST /api/v5/trade/batch-orders` | Place 1–20 orders with one result per input |
 | `POST /api/v5/trade/amend-order` | Change price or total quantity. An increase or price change loses queue priority |
@@ -117,6 +123,18 @@ The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-p
 [Pagination](https://www.okx.com/docs-v5/trick_en/) uses exclusive `after` (older) and `before` (newer) cursors. Orders use `ordId`, fills and bills use their own `billId` cursors, and position history uses `uTime`. Use `tradeId` and `ordId` to match executions to ledger entries. Results are newest first. With only `before`, the closest newer IDs are returned. Position history instead returns the most recent entries and keeps equal timestamps together. Private pages default to 100 records. The activity table shows the latest page.
 
 Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
+
+## Spot triggers
+
+After a spot trade establishes a last price, sign [a trigger instruction](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-post-place-algo-order) as you would a regular order. For a market last traded at 100, this example submits a limit buy at 104 once the last trade reaches or exceeds 105.
+
+```json
+{"instId":"BTC-USDT","tdMode":"cash","side":"buy","ordType":"trigger","sz":"2","triggerPx":"105","orderPx":"104","algoClOrdId":"entry1"}
+```
+
+A live trigger holds no funds. On a crossing trade, available funds can reduce the child size. Set `orderPx` to `-1` for a market child, or set a limit price and optionally select `advanceOrdType` of `ioc` or `fok`. The child uses regular order-book priority. Reconcile an `effective` strategy using `ordIdList` and the regular orders channel. A child may still be open, partly filled or canceled. Its `source` is `6`. A failed placement records `order_failed` and `failCode` on the strategy.
+
+The local implementation requires a trigger distinct from the last trade. An unpriced book and an exact initial tie have no verified exchange equivalent. Spot triggers use `last` and the local quote currency. Listings and accounts with live triggers must drain them before suspension. Queries accept up to 100 records and page by strategy ID. The three writes have separate limits of 20 per two seconds per account and instrument, counting each cancellation. Each query allows 20 per two seconds per account.
 
 ## Order rules
 
@@ -156,12 +174,14 @@ Use the same host as REST. Send JSON text frames and the literal text `ping` for
 
 Read the [close frame](https://www.okx.com/docs-v5/en/#error-code-websocket-public-close-frame) before reconnecting. An idle connection closes with `4004`. If a key is revoked after login, the session closes with `4007`. Discard the old credentials. An oversized message closes the connection with `1009`.
 
+For [strategy updates](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-ws-algo-orders-channel), log in on `/ws/v5/business` and subscribe to `{"channel":"orders-algo","instType":"SPOT"}`. There is no initial snapshot. Reconcile via REST after subscribing and after reconnecting. A trigger failing for insufficient funds (`51008`) has a REST failure record without an `orders-algo` failure push.
+
 For each [private channel](https://www.okx.com/docs-v5/en/#overview-websocket-connection-count-limit), an account can have up to 30 subscribed connections. Multiple filters on one connection count once. After the subscription acknowledgment, check `channel-conn-count` or `channel-conn-count-error`. A failed channel does not stop trading operations or other subscriptions. Disconnecting or removing the last filter releases the slot.
 
 | Socket | Channels or operations |
 | --- | --- |
 | `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
-| `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all` |
+| `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all`. After login, `orders-algo` |
 | `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `orders`, and the single and batch order placement, amendment and cancellation operations |
 
 ```json

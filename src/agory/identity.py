@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from agory.conditions import Trigger
 from agory.models import Account, ExchangeError
 
 
@@ -128,7 +129,9 @@ class Identity:
             if not row or row['admin']:
                 raise ExchangeError('50120', 'Only managed accounts can be suspended')
             if not value:
-                if self.ex.orders(user):
+                if self.ex.orders(user) or self.store.records(
+                    Trigger, owner=user, active=True, limit=1
+                ):
                     raise ExchangeError('51000', 'Cancel active orders first')
                 if self.ex.positions(user):
                     raise ExchangeError('51000', 'Close positions first')

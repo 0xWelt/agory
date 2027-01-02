@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agory.server import create_app
+from agory.trading import trade_request
 
 from tests.okx import CANDLES, WS, Case, Row, check_row, fields, required
 from tests.test_swap import SPOT, SYM, spot, trade
@@ -12,7 +13,7 @@ from tests.test_ws import login
 
 def _argument(name: str) -> dict[str, str]:
     arg = {'channel': name}
-    if name in ('instruments', 'liquidation-orders', 'orders', 'positions'):
+    if name in ('instruments', 'liquidation-orders', 'orders', 'positions', 'orders-algo'):
         arg['instType'] = 'SWAP' if name in ('liquidation-orders', 'positions') else 'SPOT'
     elif name not in ('account', 'balance_and_position', 'fills'):
         arg['instId'] = (
@@ -40,7 +41,7 @@ def test_channel(subscription: str) -> None:
         ex.set_leverage('a', SYM, 10, mode='isolated')
         trade(ex)
         ex.place_order('c', SYM, mode='cross', side='buy', size='0.4', price='80')
-        if path == '/ws/v5/private':
+        if path == '/ws/v5/private' or name == 'orders-algo':
             login(ws, app.state.identity.new_key('a', 'wire', trade=True), ex.store.clock())
         ws.send_json({'op': 'subscribe', 'args': [arg]})
         ack = ws.receive_json()
@@ -68,6 +69,22 @@ def test_channel(subscription: str) -> None:
             ex.add_spot('LTC-USDT')
         if name in ('trades', 'trades-all'):
             spot(ex)
+        if name == 'orders-algo':
+            placed = trade_request(
+                ex,
+                'a',
+                '/api/v5/trade/order-algo',
+                {
+                    'instId': SPOT,
+                    'side': 'buy',
+                    'sz': '1',
+                    'ordType': 'trigger',
+                    'tdMode': 'cash',
+                    'triggerPx': '105',
+                    'orderPx': '104',
+                },
+            )
+            assert placed['code'] == '0'
         if name == 'orders':
             ex.place_order('a', SPOT, side='sell', price='100', size='1')
             ex.place_order('buyer', SPOT, side='buy', price='100', size='1')
@@ -76,7 +93,7 @@ def test_channel(subscription: str) -> None:
             spot(ex, '80')
             ex.tick()
         frame = ws.receive_json()
-        _check_push(frame, case, arg, private=path == '/ws/v5/private')
+        _check_push(frame, case, arg, private=path == '/ws/v5/private' or name == 'orders-algo')
 
 
 def _check_push(frame: Row, case: Case, arg: dict[str, str], *, private: bool) -> None:

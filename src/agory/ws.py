@@ -11,9 +11,11 @@ from typing import TYPE_CHECKING, Any
 from fastapi import WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.concurrency import run_in_threadpool
 
+from agory import algo
 from agory.book import Order
 from agory.cash_stream import cash_updates
 from agory.codec import decoder
+from agory.conditions import Trigger
 from agory.limits import Limits, Rule, Window
 from agory.market import inst_type
 from agory.models import ExchangeError, Fill
@@ -59,7 +61,7 @@ def _validate(arg: dict[str, str]) -> None:
     elif channel == 'balance_and_position':
         if set(arg) != {'channel'}:
             raise invalid()
-    elif channel in ('orders', 'positions'):
+    elif channel in ('orders', 'positions', 'orders-algo'):
         if not arg.get('instType'):
             raise ExchangeError('60027', 'Parameter instType cannot be empty')
         types = ('ANY', 'SWAP') if channel == 'positions' else ('ANY', 'SPOT', 'SWAP')
@@ -103,6 +105,33 @@ def order_changes(
     return frames, rows[-1]['seq'] if len(rows) == PAGE else end
 
 
+def algo_changes(
+    ex: Exchange, owner: str, arg: dict[str, str], since: int
+) -> tuple[list[Frame], int]:
+    end = ex.store.sequence
+    if since < 0 or since == end:
+        return [], end
+    rows = ex.store.db.execute(
+        """SELECT seq,payload FROM events WHERE kind='Trigger' AND owner=? AND seq>?
+           ORDER BY seq LIMIT ?""",
+        (owner, since, PAGE),
+    ).fetchall()
+    frames: list[Frame] = []
+    for change in rows:
+        order = decoder(Trigger).decode(change['payload'])
+        # OKX documents this exact exception to trigger-order failure pushes.
+        if order.failure == '51008':
+            continue
+        if arg['instType'] not in ('ANY', inst_type(order.symbol)):
+            continue
+        if arg.get('instId', order.symbol) != order.symbol:
+            continue
+        if 'instFamily' in arg and order.symbol != arg['instFamily'] + '-SWAP':
+            continue
+        frames.append({'arg': dict(arg, uid=owner), 'data': [algo.row(order, event=True)]})
+    return frames, rows[-1]['seq'] if len(rows) == PAGE else end
+
+
 @dataclass(slots=True)
 class Subscription:
     arg: dict[str, str]
@@ -116,6 +145,13 @@ class Subscription:
         ms = ex.store.clock()
         now = ms // 1000
         channel = self.arg['channel']
+        if channel == 'orders-algo':
+            if not owner:
+                raise ExchangeError('60011', 'Login required')
+            frames, self.seen = algo_changes(ex, owner, self.arg, self.seen)
+            return frames
+        if business_channel(channel):
+            owner = ''
         if owner and channel in ('account', 'positions'):
             return self.portfolio.read(ex, owner, self.arg)
         if not owner and not self.cursor.ready(channel, ms):
@@ -203,7 +239,7 @@ class Socket:
     def login(self, args: list[dict[str, str]]) -> Frame:
         if self.actor:
             raise ExchangeError('60031', 'Already logged in')
-        if self.stream != 'private' or len(args) != 1:
+        if self.stream not in ('private', 'business') or len(args) != 1:
             raise invalid()
         entry = args[0]
         if not isinstance(entry, dict) or not all(isinstance(v, str) for v in entry.values()):
@@ -229,13 +265,22 @@ class Socket:
                 '50119': '60032',
             }
             raise ExchangeError(codes.get(exc.code, '60009'), str(exc)) from exc
+        # After authentication use the writer view for atomic key revocation and delivery.
+        self.exchange = self.auth.ex
+        self.limits = self.service.state.limits
         return {'event': 'login', 'code': '0', 'msg': '', 'connId': self.id}
 
     def prepare(self, arg: dict[str, str]) -> tuple[Subscription, list[Frame]]:
         channel = arg.get('channel', '')
         if 'uly' in arg:
             raise ExchangeError('64000', 'Use instFamily instead of uly')
-        if self.actor:
+        if channel == 'orders-algo':
+            if self.stream != 'business':
+                raise ExchangeError('60018', 'Wrong URL or channel')
+            if not self.actor:
+                raise ExchangeError('60011', 'Login required')
+            _validate(arg)
+        elif self.actor and self.stream == 'private':
             _validate(arg)
         elif self.stream == 'business' and not business_channel(channel):
             raise ExchangeError('64002', 'Channel not available on the business URL')
@@ -252,7 +297,7 @@ class Socket:
             raise
 
     def replace(self, pending: dict[str, Subscription]) -> None:
-        if self.actor:
+        if self.actor and self.stream == 'private':
             before = {sub.arg['channel'] for sub in self.subs.values()}
             after = {sub.arg['channel'] for sub in pending.values()}
             self.limits.replace_channels(self.actor.owner, self.id, before, after)
@@ -296,7 +341,7 @@ class Socket:
                 if key in pending and pending[key].arg == arg:
                     continue
                 sub, initial = self.prepare(arg)
-                if self.actor:
+                if self.actor and self.stream == 'private':
                     channel = arg['channel']
                     count, accepted = self.limits.subscription(self.actor.owner, self.id, channel)
                     frames.append(

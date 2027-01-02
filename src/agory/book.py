@@ -43,6 +43,8 @@ class Order:
     pnl: int = 0
     liquidation: bool = False
     leverage: int = 0
+    algo_id: str = ''
+    algo_client: str = ''
 
     @property
     def active(self) -> bool:
