@@ -68,6 +68,8 @@ class Instrument:
     initial_limit: int = UNIT // 50
     rpi: RpiRules | None = None
     depth_protection: bool = False
+    limit_amount: int = 0
+    market_amount: int = 0
 
     def __post_init__(self) -> None:
         if self.depth_protection and not (self.swap and self.enabled):
@@ -79,6 +81,11 @@ class Instrument:
             raise ExchangeError('51000', 'Invalid initial price limit')
         if not 0 <= min(self.maker, self.taker) <= max(self.maker, self.taker) < UNIT:
             raise ExchangeError('51000', 'Invalid fee rate')
+
+    def check_amount(self, value: int, *, market: bool) -> None:
+        cap = self.market_amount if market else self.limit_amount
+        if cap and value > cap:
+            raise ExchangeError('51185', f'The maximum value allowed per order is {fmt(cap)} USD')
 
     def require_trading(self, kind: str = '') -> None:
         if self.depth_protection and kind != 'post_only':

@@ -29,6 +29,7 @@ from agory.models import (
     RpiRules,
     Trade,
     fixed,
+    multiply,
 )
 
 
@@ -561,6 +562,8 @@ class Exchange(swap.SwapLedger):
         )
         if order.reduce_only and order.size % market.lot:
             raise ExchangeError('51121', 'Invalid order size')
+        if market.limit_amount and order.kind != 'market' and order.price:
+            market.check_amount(multiply(order.price, order.size), market=False)
         book = self.store.book(order.symbol)
         if market.swap:
             matched = plan(order, book, market.lot)

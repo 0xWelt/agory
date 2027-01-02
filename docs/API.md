@@ -580,6 +580,12 @@ The [fee preference](https://www.okx.com/docs-v5/en/#trading-account-rest-api-se
 
 ## Order rules
 
+### Per-order amounts
+
+Use `ex.set_order_amounts('BTC-USDT', limit='20000000', market='1000000')` to configure a local USDT listing. Both parameters are required. Use `None` to clear a limit. [The USD fields](https://www.okx.com/docs-v5/log_en/#2023-11-13) are separate from order quantities. Public and account instrument lists return `maxLmtAmt` for priced orders and `maxMktAmt` for spot market orders. Unconfigured amounts are blank. A swap accepts only the limit amount setting.
+
+The simulator values USDT at USD parity. It checks the accepted price times the full submitted size, including amendments. A spot market order in quote units is checked against its requested amount. For a base-sized market order the local check uses the notional executable across the book before settlement. OKX's reference price for that conversion is unverified. A value above the configured cap fails with `51185`. Updating a cap leaves resting orders in place.
+
 ### Price limits
 
 An operator can use `ex.set_depth_protection('BTC-USDT-SWAP', enabled=True)` on a local exchange to simulate [post-only SWAP trading](https://www.okx.com/docs-v5/log_en/#2026-05-06) during insufficient depth. With the restriction active the instrument reports `post_only` on both REST instrument lists and the WebSocket instrument channel. Post-only orders can be placed and amended. Resting orders can still be canceled. The local simulation uses the depth protection condition (`54012`), pauses liquidation of protected positions and allows adding isolated margin. Set `enabled=False` to resume normal matching. The simulator does not infer a depth threshold.
