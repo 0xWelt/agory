@@ -1,4 +1,4 @@
-"""Internal transfers between separately posted funding and trading wallets."""
+"""Settle wallet transfers within a single master account group."""
 
 import re
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from agory.history import DAY
 from agory.ledger import asset_code
-from agory.models import Balance, ExchangeError, Movement, fixed, fmt
+from agory.models import Account, Balance, ExchangeError, Movement, fixed, fmt
 from agory.swap import CCY, check_collateral
 
 
@@ -24,6 +24,7 @@ FUNDING = '6'
 TRADING = '18'
 CLIENT = re.compile('[A-Za-z0-9]{1,32}')
 WINDOW = 14 * DAY
+KINDS = ('0', '1', '2', '3')
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +37,18 @@ class Transfer:
     origin: str
     destination: str
     client: str
+    kind: str = '0'
+    member: str = ''
+
+
+@dataclass(frozen=True, slots=True)
+class MemberBill:
+    id: str
+    member: str
+    time: int
+    direction: str
+    currency: str
+    amount: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +94,7 @@ def _receipt(t: Transfer) -> dict[str, str]:
 
 
 def _status(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[dict[str, str]]:
-    if p.keys() - {'type', 'transId', 'clientId'} or p.get('type', '0') != '0':
+    if p.keys() - {'type', 'transId', 'clientId'} or p.get('type', '0') not in KINDS:
         raise ExchangeError('51000', 'Invalid transfer state parameters')
     trans = p.get('transId', '')
     if not trans:
@@ -95,13 +108,18 @@ def _status(ex: Exchange, owner: str, p: Mapping[str, str]) -> list[dict[str, st
     if not trans.isascii() or not trans.isdecimal():
         raise ExchangeError('51000', 'Parameter transId error')
     item = ex.store.get(Transfer, trans)
-    if not item or item.owner != owner or item.time < ex.store.clock() - WINDOW:
+    if (
+        not item
+        or item.owner != owner
+        or item.kind != p.get('type', '0')
+        or item.time < ex.store.clock() - WINDOW
+    ):
         return []
     return [
         {
             **_receipt(item),
-            'type': '0',
-            'subAcct': '',
+            'type': item.kind,
+            'subAcct': item.member,
             'instId': '',
             'toInstId': '',
             'state': 'success',
@@ -129,22 +147,69 @@ def _amount(raw: str) -> int:
 def _validate(body: object) -> dict[str, str]:
     if not isinstance(body, dict) or body.get('loanTrans', False) is not False:
         raise ExchangeError('51000', 'Invalid transfer parameters')
-    fields = {'type', 'ccy', 'amt', 'from', 'to', 'clientId', 'omitPosRisk'}
+    fields = {'type', 'ccy', 'amt', 'from', 'to', 'clientId', 'omitPosRisk', 'subAcct'}
     p = {k: v for k, v in body.items() if k != 'loanTrans'}
     if p.keys() - fields or not all(isinstance(v, str) for v in p.values()):
         raise ExchangeError('51000', 'Invalid transfer parameters')
     for field in ('ccy', 'amt', 'from', 'to'):
         if not p.get(field):
             raise ExchangeError('50014', f'Parameter {field} can not be empty.')
-    if p.get('omitPosRisk', 'false') != 'false' or p.get('type', '0') != '0':
+    if p.get('omitPosRisk', 'false') != 'false' or p.get('type', '0') not in KINDS:
         raise ExchangeError('51000', 'Invalid transfer parameters')
     if 'clientId' in p and not CLIENT.fullmatch(p['clientId']):
         raise ExchangeError('51000', 'Parameter clientId error')
     if p['from'] not in (FUNDING, TRADING) or p['to'] not in (FUNDING, TRADING):
         raise ExchangeError('51000', 'Invalid transfer account')
-    if p['from'] == p['to']:
+    if p.get('type', '0') == '0' and 'subAcct' in p:
+        raise ExchangeError('51000', 'Invalid transfer account')
+    if p.get('type', '0') == '0' and p['from'] == p['to']:
         raise ExchangeError('58123', 'The From parameter cannot be the same as the To parameter.')
     return p
+
+
+def _parties(ex: Exchange, owner: str, p: dict[str, str]) -> tuple[str, str]:
+    account = ex.account(owner)
+    kind = p.get('type', '0')
+    if kind == '0':
+        return owner, owner
+    if account.master and kind in ('1', '2'):
+        raise ExchangeError('58128', 'Unsupported sub-account transfer type')
+    if not account.master and kind == '3':
+        raise ExchangeError('58127', 'Unsupported master account transfer type')
+    if kind == '3':
+        if 'subAcct' in p:
+            raise ExchangeError('58129', 'subAcct does not match transfer type')
+        return owner, account.master
+    name = p.get('subAcct', '')
+    if not name:
+        raise ExchangeError('50014', 'Parameter subAcct can not be empty.')
+    member = ex.store.get(Account, name)
+    if not member or member.master != owner:
+        raise ExchangeError('58115', 'Sub-account does not exist.')
+    ex.account(name)
+    return (owner, name) if kind == '1' else (name, owner)
+
+
+def _debit(ex: Exchange, source: str, ccy: str, units: int) -> None:
+    if units > ex.balance(source, ccy).available:
+        raise ExchangeError('58116', 'Transfer exceeds the available amount.')
+    if ccy != CCY or source.startswith('@'):
+        return
+    try:
+        check_collateral(ex, source, units, require_mark=True)
+    except ExchangeError as error:
+        if error.code != '51008':
+            raise
+        raise ExchangeError('58121', 'Transfer would put positions at risk') from error
+
+
+def _index_bill(ex: Exchange, t: Transfer, source: str, target: str, master: str) -> None:
+    # The master's ledger leg supplies the public bill ID. Never infer it from event offsets.
+    outbound = t.kind == '1'
+    bill = ex.bills(source if outbound else target, limit=1)[0]
+    assert bill.reference == t.id
+    item = MemberBill(bill.id, t.member, bill.time, '0' if outbound else '1', t.currency, t.amount)
+    ex.store.put(bill.id, item, owner=master, symbol=t.member)
 
 
 def move(ex: Exchange, owner: str, body: object) -> dict[str, str]:
@@ -152,22 +217,16 @@ def move(ex: Exchange, owner: str, body: object) -> dict[str, str]:
     client = p.get('clientId', '')
     ccy = asset_code(p['ccy'])
     units = _amount(p['amt'])
-    source = owner if p['from'] == TRADING else wallet(owner)
-    target = owner if p['to'] == TRADING else wallet(owner)
+    kind = p.get('type', '0')
     with ex.store.transaction(write=True):
-        ex.account(owner)
+        sender, recipient = _parties(ex, owner, p)
+        source = sender if p['from'] == TRADING else wallet(sender)
+        target = recipient if p['to'] == TRADING else wallet(recipient)
         key = owner + ':' + client
         if client and ex.store.get(TransferClient, key):
             raise ExchangeError('58404', 'ClientId already exists')
-        if units > ex.balance(source, ccy).available:
-            raise ExchangeError('58116', 'Transfer exceeds the available amount.')
-        if source == owner and ccy == CCY:
-            try:
-                check_collateral(ex, owner, units, require_mark=True)
-            except ExchangeError as error:
-                if error.code != '51008':
-                    raise
-                raise ExchangeError('58121', 'Transfer would put positions at risk') from error
+        _debit(ex, source, ccy, units)
+        member = recipient if kind == '1' else sender if kind != '0' else ''
         record = Transfer(
             str(ex.store.sequence + 1),
             owner,
@@ -177,11 +236,15 @@ def move(ex: Exchange, owner: str, body: object) -> dict[str, str]:
             p['from'],
             p['to'],
             client,
+            kind,
+            member,
         )
         ex.store.put(record.id, record, owner=owner)
         ex._post(
             'transfer', record.id, [Movement(source, ccy, -units), Movement(target, ccy, units)]
         )
+        if member:
+            _index_bill(ex, record, source, target, sender if kind == '1' else recipient)
         if client:
             ex.store.put(key, TransferClient(record.id), owner=owner)
         return _receipt(record)

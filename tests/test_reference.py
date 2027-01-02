@@ -325,7 +325,12 @@ def _subaccounts(wire: Wire, ex: Exchange) -> None:
     )
     assert wire.send('users/subaccount/list')['uid'] == child['uid']
     target = {'subAcct': child['subAcct']}
-    ex.credit(child['subAcct'], 'USDT', '100')
+    wire.send(
+        'asset/transfer',
+        target | {'type': '1', 'from': '18', 'to': '18', 'ccy': 'USDT', 'amt': '100'},
+        post=True,
+    )
+    assert wire.send('asset/subaccount/bills', target)['type'] == '0'
     funding.move(ex, child['subAcct'], {'ccy': 'USDT', 'amt': '25', 'from': '18', 'to': '6'})
     balance = wire.send('account/subaccount/balances', target)
     assert balance['details'][0]['cashBal'] == '75'
