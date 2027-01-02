@@ -631,6 +631,30 @@
       "reference": "trading-statistics-rest-api-get-contracts-open-interest-and-volume",
       "params": "!ccy begin end period",
       "data": "ts oi vol"
+    },
+    "GET /api/v5/rubik/stat/contracts/long-short-account-ratio": {
+      "id": "R97",
+      "reference": "trading-statistics-rest-api-get-long-short-ratio",
+      "params": "!ccy begin end period",
+      "data": "ts ratio"
+    },
+    "GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract": {
+      "id": "R98",
+      "reference": "trading-statistics-rest-api-get-contract-long-short-ratio",
+      "params": "!instId period end begin limit",
+      "data": "ts longShortAcctRatio"
+    },
+    "GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader": {
+      "id": "R99",
+      "reference": "trading-statistics-rest-api-get-top-traders-contract-long-short-ratio",
+      "params": "!instId period end begin limit",
+      "data": "ts longShortAcctRatio"
+    },
+    "GET /api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader": {
+      "id": "R100",
+      "reference": "trading-statistics-rest-api-get-top-traders-contract-long-short-ratio-by-position",
+      "params": "!instId period end begin limit",
+      "data": "ts longShortPosRatio"
     }
   },
   "ws": {

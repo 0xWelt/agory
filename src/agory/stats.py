@@ -4,7 +4,7 @@ from heapq import merge
 from itertools import groupby
 from typing import TYPE_CHECKING, NamedTuple
 
-from agory import flows, interest
+from agory import flows, interest, ratios
 from agory.bars import DAY, interval, number, recent_start
 from agory.models import ExchangeError, Instrument, fmt
 
@@ -20,7 +20,16 @@ TAKER = ROOT + 'taker-volume'
 CONTRACT = TAKER + '-contract'
 OI = ROOT + 'contracts/open-interest-history'
 VOLUME = ROOT + 'contracts/open-interest-volume'
+COIN_RATIO = ROOT + 'contracts/long-short-account-ratio'
+ALL_RATIO = COIN_RATIO + '-contract'
+TOP_ACCOUNTS = ALL_RATIO + '-top-trader'
+TOP_POSITIONS = ROOT + 'contracts/long-short-position-ratio-contract-top-trader'
+RATIOS = (COIN_RATIO, ALL_RATIO, TOP_ACCOUNTS, TOP_POSITIONS)
 SERIES = {
+    COIN_RATIO: 'ts ratio',
+    ALL_RATIO: 'ts longShortAcctRatio',
+    TOP_ACCOUNTS: 'ts longShortAcctRatio',
+    TOP_POSITIONS: 'ts longShortPosRatio',
     TAKER: 'ts sellVol buyVol',
     CONTRACT: 'ts sellVol buyVol',
     OI: 'ts oi oiCcy oiUsd',
@@ -30,6 +39,8 @@ PATHS = (COINS, *SERIES)
 FILTERS = '!instId period end begin limit'
 PARAMS = {
     'support-coin': '',
+    **{path.rsplit('/', 1)[1]: FILTERS for path in (ALL_RATIO, TOP_ACCOUNTS, TOP_POSITIONS)},
+    'long-short-account-ratio': '!ccy begin end period',
     'open-interest-history': FILTERS,
     'open-interest-volume': '!ccy begin end period',
     'taker-volume': '!ccy !instType begin end period',
@@ -140,6 +151,18 @@ def snapshot(ex: Exchange, path: str, p: Mapping[str, str]) -> list[dict[str, ob
                     'spot': sorted({m.base for m in markets if not m.swap}),
                     'option': [],
                 }
+            ]
+        if path in RATIOS:
+            coin = path == COIN_RATIO
+            window = coin_window(ex, p) if coin else contract_window(ex, p)
+            return [
+                *ratios.rows(
+                    ex,
+                    window,
+                    coin=coin,
+                    top=path in (TOP_ACCOUNTS, TOP_POSITIONS),
+                    by_position=path == TOP_POSITIONS,
+                )
             ]
         if path in (OI, VOLUME):
             window = contract_window(ex, p) if path == OI else coin_window(ex, p)
