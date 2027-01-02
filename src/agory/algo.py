@@ -108,6 +108,7 @@ def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int | str:
 
 def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     market = ex.instrument(p['instId'])
+    market.require_trading()
     if p.get('ordType') not in KINDS or p.get('side') not in ('buy', 'sell'):
         raise ExchangeError('51000', 'Invalid ordType or side')
     client = p.get('algoClOrdId', '')
@@ -267,6 +268,8 @@ def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
             order = _place(ex, owner, p)
         else:
             previous = _current(ex, owner, p, path)
+            if path == AMEND:
+                ex.instrument(previous.symbol).require_trading()
             order = (
                 _amend(ex, previous, p)
                 if path == AMEND

@@ -163,6 +163,7 @@ def _leg(ex: Exchange, source: str, target: str, request: Leg, now: int) -> Move
         raise ExchangeError('70061', 'A move must reduce the current position.')
     leg = _target_leg(ex, target, request)
     market = replace(ex.instrument(position.symbol), maker=0, taker=0)
+    market.require_trading()
     price = move_price(ex, market, now)
     market.validate(price, leg.size)
     other = 'buy' if side == 'sell' else 'sell'

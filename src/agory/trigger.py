@@ -196,6 +196,7 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
     db.execute('SAVEPOINT trigger_child')
     try:
         if market.swap:
+            market.require_trading()
             swap.fund(ex, ex.swap_status(market.symbol), now)
         if parent.advanced == chase.KIND:
             sub = chase.spawn(ex, market, parent)

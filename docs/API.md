@@ -54,7 +54,7 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | `GET /api/v5/system/status` | Empty maintenance list. Accepts the documented `state` filter |
 | `GET /api/v5/public/underlying` | Supply `instType=SWAP`. The [response example](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-underlying) wraps the list of local underlying pairs in a second array |
 | `GET /api/v5/public/convert-contract-coin` | Convert `sz` for a linear swap `instId`. Type `1` converts currency to contracts and type `2` reverses it. Use `unit=coin` (default) or `unit=usds` with `px`. In type 1, `opType=open` floors to a lot and `close` (default) rounds to the nearest lot |
-| `GET /api/v5/public/instruments` | Use `instType=SPOT` or `SWAP`. Inspect `state`, `tickSz`, `lotSz` and `minSz` before submitting |
+| `GET /api/v5/public/instruments` | Use `instType=SPOT` or `SWAP`. Inspect `state`, `tickSz`, `lotSz` and `minSz` before submitting. A SWAP in `post_only` accepts only post-only limit orders |
 | `GET /api/v5/market/ticker` | One local market by `instId` |
 | `GET /api/v5/rubik/stat/contracts/long-short-account-ratio` | Net-long to net-short account count for a currency (`ccy`) |
 | `GET /api/v5/rubik/stat/contracts/long-short-account-ratio-contract` | Net-long to net-short account count for a SWAP (`instId`) |
@@ -581,6 +581,8 @@ The [fee preference](https://www.okx.com/docs-v5/en/#trading-account-rest-api-se
 
 ### Price limits
 
+An operator can use `ex.set_depth_protection('BTC-USDT-SWAP', enabled=True)` on a local exchange to simulate [post-only SWAP trading](https://www.okx.com/docs-v5/log_en/#2026-05-06) during insufficient depth. With the restriction active the instrument reports `post_only` on both REST instrument lists and the WebSocket instrument channel. Post-only orders can be placed and amended. Resting orders can still be canceled. The local simulation uses the depth protection condition (`54012`), pauses liquidation of protected positions and allows adding isolated margin. Set `enabled=False` to resume normal matching. The simulator does not infer a depth threshold.
+
 [Price limits](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-limit-price) and the public [price-limit channel](https://www.okx.com/docs-v5/en/#public-data-websocket-price-limit-channel) share the order admission calculation. A buy above `buyLmt` or a sell below `sellLmt` fails with `51006`. Set `pxAmendType` to the string `"1"` at placement or amendment to use the nearest permitted price instead. The default is `"0"`. Check the resulting `px` on the order. The channel checks for changes at 200 ms intervals.
 
 The simulator uses the [index-based formula](https://www.okx.com/help/iii-price-limit-rules) with BTC-USDT templates. During the first ten minutes a swap starts with a 2% band. New spot listings have no initial band. Mature local USDT markets use a 0.5% floating width, capped at 1% from the internal spot index. Listings created before listing timestamps were stored follow the mature rules. Both prices are empty when a fresh index is missing.
@@ -727,7 +729,7 @@ Agory forms prices solely from local matches. An empty swap can have an index an
 
 Perpetual trades contribute one premium sample per aggressive order. The basis is capped at ±2% and smoothed with weight 1/4. Mark equals index times one plus basis. Every eight hours, the funding rate is the configured interest (default 0.01%) plus one eighth of the basis, capped at ±0.1%. When no current price is available, this simulator returns an empty `idxPx` or `markPx` and withholds the rate. Check the price fields directly. While stale, new exposure, liquidation and funding are blocked. Paired reductions and cancellations remain possible. Missed stale funding intervals are skipped.
 
-The 60-second cutoff is specific to this simulator. The exact error returned by OKX for a missing reference price has not been established. Do not infer a stale price from `51008` alone. The spot order API accepts the listed quote currency and does not implement `slippagePct`, automatic price-band adjustment or RPI order flags.
+The 60-second cutoff is specific to this simulator. The exact error returned by OKX for a missing reference price has not been established. Do not infer a stale price from `51008` alone. The spot order API accepts the listed quote currency. Custom `slippagePct` is not supported. See the price limits and RPI sections above for `pxAmendType`, `rpiTakerAccess` and `rpiPxRound`.
 
 [Position tiers](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-position-tiers) limit exposure at the selected leverage. The local BTC and ETH families use 99 bands derived from the public SWAP schedules on 2027-01-02. Other local families use the BTC schedule. Tier boundaries respect the listed lot and use local contracts. Isolated hedge legs count independently. Cross hedge orders share a cap across both legs. Net reversals count the new exposure. The simulation uses the same family schedule for both directions. The service does not fetch remote prices or risk settings. Maintenance now starts at 0.4% of marked notional and rises with the size of the position. Upgrading changes margin ratios and estimated liquidation prices for existing positions.
 
