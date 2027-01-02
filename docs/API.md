@@ -481,7 +481,11 @@ contract at the mark. Both close in one transaction. The transfer generates
 private fills and liquidation updates, without adding public trades or changing
 candles. The simulator rounds the matched notional down to eight decimal places
 on both legs. The remaining risk is rechecked before placing orders on the
-book. Exchange-specific public tape treatment of internal transfers, takeover
-pricing for market orders and liquidity ranking remain unverified.
+book. With multiple cross contracts the next step prioritizes the more liquid
+market. The simulator compares visible opposite-side size from other owners,
+up to 1,000 makers per book, valued at each local mark. It recomputes depth and
+risk after each step. A dry market does not block another contract. The venue's
+exact liquidity score, public tape treatment of internal transfers and takeover
+pricing for market orders remain unverified.
 
 Uncovered losses post to a signed simulated insurance ledger. Estimated liquidation prices hold other instruments' marks fixed. External USD valuations, tiered portfolio margin, inverse contracts, options and real deposits or withdrawals are outside this implementation.
