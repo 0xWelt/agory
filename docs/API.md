@@ -178,6 +178,8 @@ Subscribe to [algo-advance](https://www.okx.com/docs-v5/en/#order-book-trading-a
 
 ## Order rules
 
+A taker can [match up to 1,000 maker orders](https://www.okx.com/docs-v5/log_en/#2023-09-28). A sweep that would consume another maker cancels the remainder with `cancelSource="33"`. FOK cancels in full without changing the book. Orders at the same price count separately.
+
 - Use `limit`, `market`, `post_only`, `ioc` or `fok`. Supply `px` except for market orders. Self-trade prevention defaults to `cancel_maker`. The alternatives are `cancel_taker` and `cancel_both`, with the latter excluded for FOK.
 - For spot use `tdMode=cash`. A market buy spends quote currency by default. A market sell specifies base quantity. Use `tgtCcy` to select `base_ccy` or `quote_ccy` explicitly. Fees come out of the asset received. If supplied, `tradeQuoteCcy` must match the local listing.
 - A [spot market order](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order) can shrink to fit available funds. Set `banAmend` to `true` to reject the order when funds are insufficient. Check `sz` in the requested unit and `accFillSz` in base units. When sizing by the asset to receive, Agory uses executable local levels and rounds down to the lot step. It does not simulate OKX's advance price-risk reserve. Insufficient depth can still result in a partial fill with the remainder canceled.
