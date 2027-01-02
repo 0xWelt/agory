@@ -4,7 +4,7 @@ from bisect import bisect_left, insort
 from dataclasses import dataclass, field
 from heapq import merge
 from itertools import takewhile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from agory.models import UNIT, ExchangeError, multiply
 
@@ -54,7 +54,8 @@ class Order:
     pos_side: str = 'net'
     reduce_only: bool = False
     pnl: int = 0
-    liquidation: bool = False
+    # Keep the original on-disk booleans (True means full liquidation).
+    liquidation: bool | Literal['partial'] = False
     leverage: int | str = 0
     algo_id: str = ''
     algo_client: str = ''

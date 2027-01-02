@@ -54,6 +54,15 @@ def current(symbol: str, size: int) -> Tier:
     return rows[min(index, len(rows) - 1)]
 
 
+def reduction(market: Instrument, size: int) -> int:
+    """Close to the previous tier's largest executable lot, or fully at tier one."""
+    rows = schedule(market.symbol)
+    size = abs(size)
+    index = bisect_left(rows, size, key=lambda row: row.cap)
+    cap = rows[index - 1].cap if index else 0
+    return size - cap // market.lot * market.lot
+
+
 def ceiling(symbol: str, leverage: int) -> int:
     index = bisect_right(_NEGATIVE_LEVERAGE, -leverage) - 1
     return schedule(symbol)[index].cap if index >= 0 else 0

@@ -427,7 +427,13 @@ def _order_fields(order: Order, *, event: bool = False) -> Row:
         'ccy': CCY if order.mode != 'cash' else '',
         **({'tradeQuoteCcy': order.symbol.partition('-')[2]} if order.mode == 'cash' else {}),
         'lever': str(order.leverage) if order.leverage else '',
-        'category': 'full_liquidation' if order.liquidation else 'normal',
+        'category': (
+            'partial_liquidation'
+            if order.liquidation == 'partial'
+            else 'full_liquidation'
+            if order.liquidation
+            else 'normal'
+        ),
         'reduceOnly': 'true' if order.reduce_only else 'false',
         **(
             {

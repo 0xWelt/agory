@@ -758,7 +758,7 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int, penalty: 
             fee - value * rate // UNIT,
             p.leverage,
             t.id,
-            o.liquidation,
+            bool(o.liquidation),
             abs(p.size) - closed,
             p.id,
             p.funding,
@@ -816,7 +816,7 @@ def settle_side(
         held = abs(current.size)
         if p.mode == 'cross' and p.pos_side != 'net':
             held = sum(abs(v.size) for v in positions if v.symbol == p.symbol and v.mode == p.mode)
-        if current.margin_ratio < UNIT or held > tiers.ceiling(
+        if _breached(ex, current, positions) or held > tiers.ceiling(
             p.symbol, leverage_units(p.leverage)
         ):
             raise InsolventOrderError(order)
@@ -923,7 +923,34 @@ def liquidation_event(
     ex.store.put(event.id, event, owner=p.owner, symbol=p.symbol)
 
 
+def _breached(ex: Ledger, p: Position, positions: list[Position]) -> bool:
+    if p.margin_ratio != UNIT:
+        return p.margin_ratio < UNIT
+    # Enough collateral for just one more atom displays as 100% after truncation.
+    if p.mode == 'isolated':
+        return p.margin + p.upl <= p.mmr
+    cross = [leg for leg in positions if leg.mode == 'cross']
+    equity = ex.balance(p.owner, CCY).available + sum(leg.margin + leg.upl for leg in cross)
+    return equity <= sum(leg.mmr for leg in cross)
+
+
+def _at_risk(ex: Exchange, identity: Position) -> Position | None:
+    # A previous sweep can have changed this leg, another market or the account.
+    positions = ex.positions(identity.owner)
+    p = next((leg for leg in positions if leg.key == identity.key), None)
+    if not p or not p.mark_price:
+        return None
+    if p.mode == 'cross' and any(not leg.mark_price for leg in positions if leg.mode == 'cross'):
+        return None
+    if _breached(ex, p, positions):
+        return p
+    clear_dry_book(ex, p)
+    return None
+
+
 def liquidate(ex: Exchange, p: Position, now: int) -> None:
+    if not _at_risk(ex, p):
+        return
     for order in ex.orders(p.owner):
         if p.mode == 'cross' and order.mode == 'cash':
             market = ex.instrument(order.symbol)
@@ -933,15 +960,22 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
             p.mode == 'cross' or (order.symbol, order.pos_side) == (p.symbol, p.pos_side)
         ):
             ex._cancel(order, 'liquidation')
-    current = next((r for r in ex.positions(p.owner) if r.key == p.key), None)
-    if not current or not current.mark_price or current.margin_ratio >= UNIT:
-        return
-    if p.mode == 'cross' and any(
-        not r.mark_price for r in ex.positions(p.owner) if r.mode == 'cross'
-    ):
-        return
-    p = current
     market = ex.instrument(p.symbol)
+    previous = None
+    while current := _at_risk(ex, p):
+        size = abs(current.size)
+        if previous is not None and (size >= previous or (current.size > 0) != (p.size > 0)):
+            return
+        quantity = tiers.reduction(market, size)
+        if not _reduce(ex, market, current, now, quantity):
+            return
+        if quantity == size:
+            return
+        previous = size
+
+
+def _reduce(ex: Exchange, market: Instrument, p: Position, now: int, quantity: int) -> bool:
+    """A dry book or a partial execution leaves the next attempt to a later tick."""
     seq = ex.store.sequence + 1
     order = Order(
         str(seq),
@@ -949,7 +983,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
         p.symbol,
         'sell' if p.size > 0 else 'buy',
         0,
-        abs(p.size),
+        quantity,
         seq,
         now,
         now,
@@ -957,7 +991,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
         mode=p.mode,
         pos_side=p.pos_side,
         reduce_only=True,
-        liquidation=True,
+        liquidation='partial' if quantity < abs(p.size) else True,
     )
     # A resting close may have lost its collateral since placement. Remove
     # that maker and replan without replaying any earlier fills in this sweep.
@@ -965,7 +999,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
         matched = plan(order, ex.store.book(p.symbol), market.lot)
         if not matched.filled:
             liquidation_event(ex, p, now, 0, '', 0)
-            return
+            return False
         before = ex.balance(INSURANCE, CCY).total
         ex.store.db.execute('SAVEPOINT liquidation')
         try:
@@ -984,7 +1018,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
                 max(0, before - ex.balance(INSURANCE, CCY).total),
             )
             ex._check_triggers(first)
-            return
+            return matched.filled == quantity
         finally:
             ex.store.db.execute('RELEASE liquidation')
 
@@ -1030,10 +1064,10 @@ def tick(ex: Exchange) -> Receipt:
             values = ex._value_positions(owner, rows, marks)
             valid = all(v.mark_price for v in values if v.row.mode == 'cross')
             for v in values:
-                if v.mark_price and (v.row.mode == 'isolated' or valid) and v.margin_ratio < UNIT:
+                if v.mark_price and (v.row.mode == 'isolated' or valid) and v.margin_ratio <= UNIT:
                     liquidate(ex, v.snapshot(), now)
                     changed = True
-                elif v.margin_ratio >= UNIT and (changed or (dry and v.row.key in dry)):
+                elif v.margin_ratio > UNIT and (changed or (dry and v.row.key in dry)):
                     clear_dry_book(ex, v.row)
         return ''
 
