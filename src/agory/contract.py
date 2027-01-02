@@ -10,6 +10,7 @@ from agory import (
     chase,
     contract_data,
     fund,
+    funding,
     iceberg,
     rsi,
     trailing,
@@ -37,6 +38,8 @@ _QUERIES = {
     **PUBLIC_PARAMS,
     **algo.QUERIES,
     'balance': 'ccy',
+    'balances': 'ccy',
+    'transfer-state': 'transId clientId type',
     'max-withdrawal': 'ccy',
     'account-rate-limit': '',
     'set-account-switch-precheck': '!acctLv',
@@ -91,6 +94,7 @@ _ENUMS = {
 }
 _SETTINGS = {
     **algo.BODIES,
+    funding.TRANSFER: ('type ccy amt from to loanTrans omitPosRisk clientId', 'ccy amt from to'),
     account_mode.SWITCH: ('acctLv', 'acctLv'),
     account_mode.FEE_TYPE: ('feeType', 'feeType'),
     caa.PATH: ('timeOut tag', 'timeOut'),
@@ -100,6 +104,7 @@ _SETTINGS = {
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'transfer': {'ccy': 'USDT', 'amt': '1', 'from': '18', 'to': '6', 'clientId': 'walletA'},
     'set-account-level': {'acctLv': '2'},
     'set-fee-type': {'feeType': '0'},
     'cancel-all-after': {'timeOut': '60', 'tag': 'deskA'},
@@ -226,6 +231,13 @@ def _instructions(path: str) -> Schema:
                 rules.append(_choices('newPx', 'newSz', 'attachAlgoOrds'))
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
+    if path == funding.TRANSFER:
+        props = item['properties']
+        props['type'] = {'type': 'string', 'enum': ['0'], 'default': '0'}
+        props['from']['enum'] = props['to']['enum'] = ['6', '18']
+        props['loanTrans'] = {'type': 'boolean', 'const': False}
+        props['omitPosRisk'] = {'type': 'string', 'const': 'false'}
+        props['clientId']['pattern'] = '^' + funding.CLIENT.pattern + '$'
     if path == caa.PATH:
         item['properties']['timeOut']['pattern'] = f'^({caa.TIMEOUT.pattern})$'
         item['properties']['tag']['pattern'] = f'^{caa.TAG.pattern}$'
@@ -614,6 +626,9 @@ def _response_item(path: str, *, write: bool) -> Schema:
         return _reference(refs[name])
     names = {
         'time': 'ts',
+        'balances': 'ccy bal frozenBal availBal',
+        'transfer': 'transId clientId ccy from amt to',
+        'transfer-state': 'transId clientId ccy amt type from to subAcct instId toInstId state',
         'cancel-all-after': 'triggerTime tag ts',
         'set-account-level': 'acctLv',
         'adjust-leverage-info': 'estAvailQuoteTrans estAvailTrans estLiqPx estMgn estQuoteMgn estMaxAmt estQuoteMaxAmt maxLever minLever',
@@ -687,6 +702,11 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         'adjust-leverage-info',
     ):
         fields_by_name['instType']['enum'] = ['SWAP']
+    if path == funding.STATUS:
+        operation['description'] = (
+            'Query one transfer within two weeks. Supply transId or clientId. transId takes precedence.'
+        )
+        fields_by_name['type']['enum'] = ['0']
     if name == 'insurance-fund':
         operation['description'] = 'USDT perpetual security fund movements over the last 30 days.'
         fields_by_name['type']['enum'] = list(fund.TYPES)
@@ -766,9 +786,16 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
     for status, detail in (
         ('400', 'Invalid request parameters.'),
         ('401', 'Authentication failed.'),
-        ('429', 'Pending close orders must be canceled first.'),
+        (
+            '429',
+            'Transfer rate limit reached.'
+            if path == funding.TRANSFER
+            else 'Pending close orders must be canceled first.',
+        ),
     ):
-        if (status == '401' and not private) or (status == '429' and path != CLOSE):
+        if (status == '401' and not private) or (
+            status == '429' and path not in (CLOSE, funding.TRANSFER)
+        ):
             continue
         operation['responses'][status] = {
             'description': detail,

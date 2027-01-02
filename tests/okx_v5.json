@@ -467,6 +467,24 @@
       "reference": "public-data-rest-api-get-security-fund",
       "params": "!instType type instFamily ccy before after limit",
       "data": "total instFamily instType details:array"
+    },
+    "GET /api/v5/asset/balances": {
+      "id": "R71",
+      "reference": "funding-account-rest-api-get-balance",
+      "params": "ccy",
+      "data": "ccy bal frozenBal availBal"
+    },
+    "POST /api/v5/asset/transfer": {
+      "id": "R72",
+      "reference": "funding-account-rest-api-funds-transfer",
+      "params": "type !ccy !amt !from !to subAcct loanTrans:boolean omitPosRisk clientId",
+      "data": "transId clientId ccy from amt to"
+    },
+    "GET /api/v5/asset/transfer-state": {
+      "id": "R73",
+      "reference": "funding-account-rest-api-get-funds-transfer-state",
+      "params": "transId clientId type",
+      "data": "transId clientId ccy amt type from to subAcct instId toInstId state"
     }
   },
   "ws": {

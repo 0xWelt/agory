@@ -4,7 +4,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import account_mode, algo, attached, caa, spot, swap_account
+from agory import account_mode, algo, attached, caa, funding, spot, swap_account
 from agory.bars import number
 from agory.bill_types import subtypes
 from agory.book import Order
@@ -29,6 +29,7 @@ ACCOUNT_ORDER_LIMIT = 1000
 PRIVATE_GET = (
     (account_mode.PRECHECK,)
     + algo.READ
+    + funding.READ
     + swap_account.READ
     + (ACCOUNT + 'bills-archive', TRADE + 'account-rate-limit', ACCOUNT + 'max-withdrawal')
     + tuple(
@@ -63,7 +64,7 @@ PRIVATE_POST = (
     ORDER_POST
     + swap_account.WRITE
     + algo.WRITE
-    + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE)
+    + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER)
 )
 RPI_FLAGS = {'rpiTakerAccess', 'rpiPxRound'}
 SYMBOL = {'instId'}
@@ -310,9 +311,10 @@ def trade_request(
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST:
         raise ExchangeError('50115', 'Unknown trading endpoint')
-    if path in (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE):
+    if path in (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE, funding.TRANSFER):
         operation = {
             caa.PATH: caa.configure,
+            funding.TRANSFER: funding.move,
             account_mode.SWITCH: account_mode.switch,
             account_mode.FEE_TYPE: account_mode.set_fee_type,
         }[path]
@@ -832,6 +834,13 @@ def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
     ]
 
 
+_READERS = {
+    **dict.fromkeys(funding.READ, funding.query),
+    **dict.fromkeys(algo.READ, algo.query),
+    **dict.fromkeys(swap_account.READ, swap_account.account_data),
+}
+
+
 def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> list[Row]:
     """Translate an authenticated query into the data array for an OKX response."""
     ex.account(owner)
@@ -857,11 +866,7 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
                 'ts': str(ex.store.clock()),
             }
         ]
-    if path in algo.READ:
-        return algo.query(ex, owner, path, params)
-    if path in swap_account.READ:
-        return swap_account.account_data(ex, owner, path, params)
-    return _query(ex, owner, path, params)
+    return _READERS.get(path, _query)(ex, owner, path, params)
 
 
 def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> list[Row]:
