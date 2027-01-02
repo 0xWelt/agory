@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 88 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 90 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -156,6 +156,8 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | `GET /api/v5/account/max-withdrawal` | Transferable balance for up to 20 comma-separated currencies in `ccy`, or all owned currencies. This read-only estimate excludes holds and reserves for cross losses. Local accounts do not borrow |
 | `GET /api/v5/account/max-avail-size` | Spendable quote and sellable base for spot, available USDT collateral for swaps |
 | `GET /api/v5/account/positions` | Open legs by default. `instId` or `posId` can also identify flat legs. Check `pos` before attempting to close |
+| `POST /api/v5/account/move-positions` | Transfer up to 30 perpetual legs between two different accounts under one master. VIP6 or higher master trade key, one request per second |
+| `GET /api/v5/account/move-positions-history` | VIP6 or higher master key, two requests per two seconds. Last three days, newest first. Optional `blockTdId`, `clientId`, `state`, inclusive `beginTs` and `endTs` in milliseconds, and `limit` up to 100 |
 | `GET /api/v5/account/positions-history` | Closing activity in the last 3 months, grouped by open/close cycle |
 | `GET /api/v5/account/account-position-risk` | Account balances and positions from one snapshot |
 | `GET /api/v5/account/leverage-info` | Leverage by instrument and margin mode |
@@ -164,7 +166,25 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | `POST /api/v5/account/set-leverage` | Decimal `lever` from 0.01 to 100, up to eight decimal places locally. Cancel affected orders before changing it |
 | `POST /api/v5/account/position/margin-balance` | `add` or `reduce` isolated collateral with a positive `amt` |
 
-Prices and fees come from the simulator. Spot size estimates use the last trade when `px` is absent. Before the first trade supply an explicit price for a single instrument. Swap estimates use the internal mark in place of live price limits. The first ordinary spot fee schedules use groups 12–14, zero-fee spot uses 11, and ordinary swaps use 4–5. These are local assignments within the [instrument group definitions](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments). Additional schedules have no group and can be queried by pair or family. Agory does not estimate USD account equity or simulate VIP tiers.
+Prices and fees come from the simulator. Spot size estimates use the last trade when `px` is absent. Before the first trade supply an explicit price for a single instrument. Swap estimates use the internal mark in place of live price limits. The first ordinary spot fee schedules use groups 12–14, zero-fee spot uses 11, and ordinary swaps use 4–5. These are local assignments within the [instrument group definitions](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments). Additional schedules have no group and can be queried by pair or family. Local USD estimates use internal rates. Simulated VIP tiers control access to selected operations and channels. They do not change fee schedules.
+
+For a [position transfer](https://www.okx.com/docs-v5/en/#trading-account-rest-api-move-positions),
+set `fromAcct` and `toAcct` to sub-account names or `"0"` for the master.
+Use a case-sensitive alphanumeric `clientId` of up to 32 characters.
+Each leg pairs `from` (`posId`, closing `side`, positive contract `sz`)
+with `to` (optional `tdMode`, `posSide` and cross `ccy`). The destination
+defaults to cross and opens a new exposure in hedge mode if `posSide` is
+omitted. The entire batch settles together, with no public order, public
+print or trading fee. Check type `32` trading bills and fill subtypes
+`326` through `329` on the two accounts. Only successful requests count
+toward the limit of 15 per source in a rolling 24 hours.
+
+Pricing needs all 60 completed one-minute mark closes (`70065` on a gap).
+Agory rounds their mean to the nearest tick and checks the book price
+bands. After a lost response, check [transfer history](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-move-positions-history)
+before retrying. Local settlement is synchronous, so only `filled`
+requests appear. Repeated client ID behavior, exact price rounding and
+the error for an ineligible VIP tier remain unverified against OKX.
 
 The position REST and private WS views distinguish the latest trade
 (`last`, `uplLastPx`, `uplRatioLastPx`) from the mark used in risk and

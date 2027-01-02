@@ -577,6 +577,24 @@
       "reference": "funding-account-rest-api-get-account-asset-valuation",
       "params": "ccy",
       "data": "totalBal ts details:object"
+    },
+    "POST /api/v5/account/move-positions": {
+      "id": "R89",
+      "reference": "trading-account-rest-api-move-positions",
+      "params": "!fromAcct !toAcct !legs:array !clientId",
+      "data": "clientId blockTdId state ts fromAcct toAcct legs:array",
+      "legs": "from:object to:object",
+      "from": "instId posId px side sz sCode sMsg",
+      "to": "instId px side sz tdMode posSide ccy sCode sMsg"
+    },
+    "GET /api/v5/account/move-positions-history": {
+      "id": "R90",
+      "reference": "trading-account-rest-api-get-move-positions-history",
+      "params": "blockTdId clientId beginTs endTs limit state",
+      "data": "clientId blockTdId state ts fromAcct toAcct legs:array",
+      "legs": "from:object to:object",
+      "from": "instId posId px side sz",
+      "to": "instId px side sz tdMode posSide ccy"
     }
   },
   "ws": {

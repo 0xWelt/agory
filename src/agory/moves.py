@@ -21,6 +21,7 @@ MINUTE = 60_000
 WINDOW = 60
 DAILY = 15
 MAX_LEGS = 30
+CLIENT = re.compile('[a-zA-Z0-9]{1,32}')
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,7 +189,7 @@ def transfer(
 ) -> PositionTransfer:
     with ex.store.transaction(write=True):
         require_master(ex, owner)
-        if not re.fullmatch('[a-zA-Z0-9]{1,32}', client) or not 1 <= len(legs) <= MAX_LEGS:
+        if not CLIENT.fullmatch(client) or not 1 <= len(legs) <= MAX_LEGS:
             raise ExchangeError('51000', 'Invalid clientId or legs')
         sender = _account(ex, owner, source)
         recipient = _account(ex, owner, destination)
