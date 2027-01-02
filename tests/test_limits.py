@@ -17,12 +17,12 @@ from tests.test_swap import SPOT, SYM, Clock
 from tests.test_ws import PRIVATE, login
 
 
-# R01-R49 in the external reference, checked against each endpoint's rate block.
+# R01-R55 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
     1: 'R33',
     5: 'R03 R04 R05 R12 R42',
     10: 'R01 R02 R10 R11 R14 R17 R26 R27 R29 R32 R35',
-    20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48',
+    20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55',
     40: 'R13 R15 R37',
     60: 'R34 R36 R39 R44 R47 R49',
     100: 'R25',
@@ -144,9 +144,11 @@ def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> 
 
         def charge(symbol: str = SPOT, kind: str = 'SPOT', principal: str = actor) -> None:
             params = {'instId': symbol, 'instType': kind}
-            limits.admit(ex, operation, principal, [params] * 2 if cap == 300 else params)
+            limits.admit(
+                ex, operation, principal, [params] * 2 if cap == 300 or n == 51 else params
+            )
 
-        count = cap // 2 if cap == 300 else cap
+        count = cap // 2 if cap == 300 or n == 51 else cap
         for _ in range(count - 1):
             charge()
         charge()
@@ -156,7 +158,7 @@ def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> 
         charge(principal='other')
         if n in (6, 28):
             charge(kind='SWAP')
-        elif n in (26, 27, 29, 30, 36, 43, 44, 45, 46, 47, 48, 49):
+        elif n in (26, 27, 29, 30, 36, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52):
             charge(symbol=SYM)
         else:
             with pytest.raises(ExchangeError):

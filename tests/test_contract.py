@@ -84,12 +84,12 @@ def test_post_examples_in_order_and_batch_forms():
             example = deepcopy(definition['example'])
             shape = definition['schema']
             item = example
-            if 'batch-' in path:
-                assert shape['maxItems'] == 20
+            if 'batch-' in path or path.endswith('cancel-algos'):
+                assert shape['maxItems'] == (10 if path.endswith('cancel-algos') else 20)
                 shape = shape['items']
                 item = example[0]
             if order_id:
-                item['ordId'] = order_id
+                item['algoId' if 'algoId' in item else 'ordId'] = order_id
             assert shape['properties'].keys() >= item.keys() >= set(shape.get('required', []))
             body = json.dumps(example).encode()
             result = web.post(path, content=body, headers=signed(key, 'POST', path, body)).json()
@@ -106,6 +106,9 @@ def test_post_examples_in_order_and_batch_forms():
         ex.place_order('other', SPOT, side='buy', size='1', price='100')
         ex.place_order('admin', SYM, side='buy', mode='isolated', size='1', price='100')
         ex.place_order('other', SYM, side='sell', mode='cross', size='1', price='100')
+        strategy = send(TRADE + 'order-algo')['algoId']
+        send(TRADE + 'amend-algos', strategy)
+        send(TRADE + 'cancel-algos', strategy)
         send(ACCOUNT + 'position/margin-balance')
         ex.place_order(
             'other', SYM, side='buy', mode='cross', size='1', price='101', reduce_only=True
@@ -129,13 +132,34 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         ex = app.state.exchange
         ex.credit('admin', 'BTC', '2')
         oid = ex.place_order('admin', SPOT, side='sell', price='100', size='1').order_id
-        values = {'instId': SYM, 'instType': 'SWAP', 'mgnMode': 'isolated', 'tdMode': 'isolated'}
+        ex.create_account('other')
+        ex.credit('other', 'USDT', '1000')
+        ex.place_order('other', SPOT, side='buy', price='100', size='1')
+        place = spec[TRADE + 'order-algo']['post']['requestBody']['content']['application/json'][
+            'example'
+        ]
+        raw = json.dumps(place).encode()
+        path = TRADE + 'order-algo'
+        strategy = web.post(path, content=raw, headers=signed(key, 'POST', path, raw)).json()[
+            'data'
+        ][0]['algoId']
+        values = {
+            'ordType': 'trigger',
+            'instId': SYM,
+            'instType': 'SWAP',
+            'mgnMode': 'isolated',
+            'tdMode': 'isolated',
+        }
         for path in (*PUBLIC_PATHS, *PRIVATE_GET):
             op = spec[path]['get']
             parameters = {p['name']: p for p in op['parameters']}
             query = {k: values[k] for k, v in parameters.items() if v['required']}
             if 'index-' in path:
                 query['instId'] = SPOT
+            elif path == TRADE + 'order-algo':
+                query.update(algoId=strategy)
+            elif path == TRADE + 'orders-algo-history':
+                query.update(state='canceled')
             elif path == TRADE + 'order':
                 query.update(instId=SPOT, ordId=oid)
             elif '/max-' in path:

@@ -1,0 +1,80 @@
+"""Transactional index of live strategy conditions derived from the journal."""
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from agory.codec import decoder
+
+
+if TYPE_CHECKING:
+    import sqlite3
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS armed(
+  id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, rising INTEGER NOT NULL, threshold TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_threshold ON armed(symbol,rising,threshold);
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Trigger:
+    id: str
+    owner: str
+    symbol: str
+    side: str
+    size: int
+    threshold: int
+    price: int
+    last: int
+    rising: bool
+    created: int
+    updated: int
+    client: str = ''
+    tag: str = ''
+    state: str = 'live'
+    child: str = ''
+    submitted: int = 0
+    triggered: int = 0
+    failure: str = ''
+    advanced: str = ''
+    request: str = ''
+    amendment: str = ''
+
+
+def level(price: int) -> str:
+    # Unsigned fixed-point prices have up to 16 whole and 8 fractional digits.
+    # Keep exact ordering beyond SQLite's signed 64-bit integer range.
+    return f'{price:024d}'
+
+
+def update(db: sqlite3.Connection, order: Trigger) -> None:
+    if order.state == 'live':
+        db.execute(
+            'INSERT OR REPLACE INTO armed VALUES(?,?,?,?)',
+            (int(order.id), order.symbol, order.rising, level(order.threshold)),
+        )
+    else:
+        db.execute('DELETE FROM armed WHERE id=?', (int(order.id),))
+
+
+def rebuild(db: sqlite3.Connection) -> None:
+    db.execute('DELETE FROM armed')
+    decode = decoder(Trigger).decode
+    for row in db.execute("""SELECT e.payload FROM latest l JOIN events e USING(seq)
+            WHERE l.kind='Trigger' AND l.active=1"""):
+        update(db, decode(row[0]))
+
+
+def crossed(db: sqlite3.Connection, symbol: str, price: int) -> list[int]:
+    bound = level(price)
+    return sorted(
+        row[0]
+        for row in db.execute(
+            """SELECT id FROM armed WHERE symbol=? AND rising=1 AND threshold<=?
+           UNION ALL
+           SELECT id FROM armed WHERE symbol=? AND rising=0 AND threshold>=?""",
+            (symbol, bound, symbol, bound),
+        )
+    )

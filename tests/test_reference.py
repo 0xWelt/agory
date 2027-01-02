@@ -98,7 +98,17 @@ def _schema_fields(case: Case, columns: Row, section: str, spec: Row) -> None:
 
 
 def _envelope(name: str, *, post: bool) -> set[str]:
-    if post and name.startswith('trade/') and name != 'trade/close-position':
+    if (
+        post
+        and name.startswith('trade/')
+        and name
+        not in (
+            'trade/close-position',
+            'trade/order-algo',
+            'trade/cancel-algos',
+            'trade/amend-algos',
+        )
+    ):
         return {'code', 'msg', 'data', 'inTime', 'outTime'}
     return {'code', 'msg', 'data'}
 
@@ -114,10 +124,10 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
     assert len(params) == len({p['name'] for p in params})
     if method == 'POST':
         body = api['requestBody']['content']['application/json']['schema']
-        batch = 'batch-' in path
+        batch = 'batch-' in path or key == 'R51'
         assert body['type'] == ('array' if batch else 'object')
         if batch:
-            assert (body['minItems'], body['maxItems']) == (1, 20)
+            assert (body['minItems'], body['maxItems']) == (1, 10 if key == 'R51' else 20)
             body = body['items']
         assert all(p['in'] == 'header' and p['schema']['type'] == 'string' for p in params)
         inputs = body['properties']
@@ -135,6 +145,9 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
         # For the supported SWAP mode, leverage is set or queried by
         # instrument. The currency alternative belongs to margin borrowing.
         expected_required.add('instId')
+    if key == 'R50':
+        # Fixed size with market or limit children, without closeFraction or chase.
+        expected_required.update(('sz', 'orderPx'))
     assert mandatory == expected_required, key
     result = api['responses']['200']['content']['application/json']['schema']
     envelope = result['properties']
@@ -245,6 +258,26 @@ def _spot_orders(wire: Wire) -> None:
         assert action('cancel-', identity)['ordId'] == order_id
 
 
+def _strategies(wire: Wire) -> None:
+    place = {
+        'instId': SPOT,
+        'side': 'buy',
+        'sz': '2',
+        'tdMode': 'cash',
+        'ordType': 'trigger',
+        'triggerPx': '107',
+        'orderPx': '106',
+    }
+    send = wire.send
+    oid = send('trade/order-algo', place, post=True)['algoId']
+    ref = {'algoId': oid, 'instId': SPOT}
+    send('trade/amend-algos', dict(ref, newTriggerPx='106', newOrdPx='105'), post=True)
+    send('trade/order-algo', {'algoId': oid})
+    send('trade/orders-algo-pending', {'ordType': 'trigger'})
+    send('trade/cancel-algos', [ref], post=True)
+    send('trade/orders-algo-history', {'ordType': 'trigger', 'state': 'canceled'})
+
+
 def test_signed_rest_examples() -> None:
     app = create_app()
     with TestClient(app) as web:
@@ -277,13 +310,14 @@ def test_signed_rest_examples() -> None:
                 )
                 send('trade/close-position', isolated | {'posSide': 'net'}, post=True)
                 assert not ex.positions('maker')
+        _strategies(wire)
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
         values = {'instId': SWAP, 'instType': 'SWAP', 'mgnMode': 'isolated', 'tdMode': 'isolated'}
         for operation, case in REST.items():
             if not operation.startswith('GET '):
                 continue
             endpoint = operation.removeprefix('GET /api/v5/')
-            if endpoint == 'public/funding-rate-history':
+            if endpoint == 'public/funding-rate-history' or case['id'] in wire.seen:
                 continue
             query = {k: values[k] for k in required(case['params'])}
             if 'index-' in endpoint:

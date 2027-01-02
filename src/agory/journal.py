@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agory import rollups
+from agory import conditions, rollups
 from agory.book import Order, OrderBook
 from agory.codec import decoder, encode_record
 from agory.models import ExchangeError, Receipt, Trade
@@ -40,6 +40,9 @@ CREATE INDEX IF NOT EXISTS account_page ON latest(kind,owner,active,CAST(key AS 
 DROP INDEX IF EXISTS owner_page;
 CREATE INDEX IF NOT EXISTS client_order ON events(owner,json_extract(payload,'$.client_id'),seq DESC)
     WHERE kind='Order' AND json_extract(payload,'$.client_id')<>'';
+CREATE INDEX IF NOT EXISTS trigger_client ON events(owner,json_extract(payload,'$.client'),seq DESC)
+    WHERE kind='Trigger' AND json_extract(payload,'$.client')<>'';
+CREATE INDEX IF NOT EXISTS trigger_updates ON events(owner,seq) WHERE kind='Trigger';
 CREATE INDEX IF NOT EXISTS fill_order ON events(owner,json_extract(payload,'$.order_id'),seq) WHERE kind='Fill';
 CREATE INDEX IF NOT EXISTS trade_link ON events(kind,owner,json_extract(payload,'$.trade_id'),seq) WHERE kind IN ('Fill','PositionClose');
 CREATE TABLE IF NOT EXISTS receipts(
@@ -82,7 +85,7 @@ class Journal:
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=FULL')
-        self.db.executescript(_SCHEMA + rollups.SCHEMA)
+        self.db.executescript(_SCHEMA + rollups.SCHEMA + conditions.SCHEMA)
         self.db.row_factory = sqlite3.Row
         if rollups.missing(self.db):
             with self.transaction(write=True):
@@ -322,6 +325,8 @@ class Journal:
         # A savepoint rollback can reuse an earlier sequence number.
         if owner in self._listeners and seq is not None:
             self._first_signal = min(self._first_signal or seq, seq)
+        if isinstance(record, conditions.Trigger):
+            conditions.update(self.db, record)
         if isinstance(record, Order):
             self._changed_books.add(symbol)
         if isinstance(record, (Trade, PricePoint)):
@@ -480,3 +485,4 @@ class Journal:
             self.db.execute(
                 'INSERT OR REPLACE INTO latest SELECT kind,key,owner,symbol,active,seq FROM events ORDER BY seq'
             )
+            conditions.rebuild(self.db)

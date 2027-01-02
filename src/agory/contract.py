@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from agory import algo
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -23,6 +24,7 @@ type Schema = dict[str, Any]
 _HEADER_AUTH = ('OK-ACCESS-KEY', 'OK-ACCESS-TIMESTAMP', 'OK-ACCESS-SIGN', 'OK-ACCESS-PASSPHRASE')
 _QUERIES = {
     **PUBLIC_PARAMS,
+    **algo.QUERIES,
     'balance': 'ccy',
     'config': '',
     'account-position-risk': 'instType',
@@ -69,12 +71,29 @@ _ENUMS = {
     'tgtCcy': ['base_ccy', 'quote_ccy'],
 }
 _SETTINGS = {
+    **algo.BODIES,
     CLOSE: ('instId mgnMode posSide ccy autoCxl clOrdId tag', 'instId mgnMode'),
     ACCOUNT + 'set-position-mode': ('posMode', 'posMode'),
     ACCOUNT + 'set-leverage': ('instId mgnMode lever posSide', 'instId mgnMode lever'),
     ACCOUNT + 'position/margin-balance': ('instId posSide amt type', 'instId posSide amt type'),
 }
 _EXAMPLES = {
+    'order-algo': {
+        'instId': 'BTC-USDT',
+        'tdMode': 'cash',
+        'side': 'buy',
+        'ordType': 'trigger',
+        'triggerPx': '105',
+        'orderPx': '104',
+        'sz': '1',
+    },
+    'amend-algos': {
+        'instId': 'BTC-USDT',
+        'algoId': '123',
+        'newTriggerPx': '108',
+        'newOrdPx': '107',
+    },
+    'cancel-algos': {'instId': 'BTC-USDT', 'algoId': '123'},
     'order': {
         'instId': 'BTC-USDT',
         'tdMode': 'cash',
@@ -143,9 +162,25 @@ def _instructions(path: str) -> Schema:
                 rules.append(_choices('newPx', 'newSz'))
         item['allOf'] = rules
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
-    batch = 'batch-' in name
+    if path == algo.PLACE:
+        item['properties']['ordType']['enum'] = ['trigger']
+        item['properties']['tdMode']['enum'] = ['cash']
+        item['properties']['triggerPxType']['enum'] = ['last']
+        item['properties']['advanceOrdType']['enum'] = ['', 'ioc', 'fok']
+    elif path in (algo.CANCEL, algo.AMEND):
+        item.update(_choices('algoId', 'algoClOrdId'))
+    batch = 'batch-' in name or path == algo.CANCEL
     example = _EXAMPLES[action]
-    schema = {'type': 'array', 'minItems': 1, 'maxItems': 20, 'items': item} if batch else item
+    schema = (
+        {
+            'type': 'array',
+            'minItems': 1,
+            'maxItems': 10 if path == algo.CANCEL else 20,
+            'items': item,
+        }
+        if batch
+        else item
+    )
     return {
         'required': True,
         'content': {
@@ -198,8 +233,14 @@ def _components() -> dict[str, Schema]:
         'PlaceReceipt': _object('ordId clOrdId ts sCode sMsg tag subCode'),
         'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
         'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
+        'StrategyOrder': _object(
+            'instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
+            ordIdList=_array({'type': 'string'}),
+            subAlgoIdList=_array({'type': 'string'}),
+            attachAlgoOrds=_array({'type': 'object'}),
+        ),
         'Order': _object(
-            'instId instType ordId clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy tradeQuoteCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
+            'instId instType ordId algoId algoClOrdId source clOrdId tag tdMode side ordType px sz accFillSz avgPx state cTime uTime stpMode tgtCcy tradeQuoteCcy fee feeCcy rebate rebateCcy pnl posSide ccy lever category reduceOnly cancelSource cancelSourceReason '
             + execution,
             attachAlgoOrds=_array({'type': 'object'}),
         ),
@@ -235,6 +276,14 @@ def _response_item(path: str, *, write: bool) -> Schema:
     if name.endswith('candles'):
         size = 6 if 'index-' in name or 'mark-price-' in name else 9
         return {**_array({'type': 'string'}), 'minItems': size, 'maxItems': size}
+    if path in algo.WRITE and write:
+        return _object(
+            'algoId algoClOrdId reqId sCode sMsg'
+            if path == algo.AMEND
+            else 'algoId algoClOrdId clOrdId sCode sMsg tag'
+        )
+    if path in algo.READ:
+        return _reference('StrategyOrder')
     if write and path.startswith(TRADE) and path != CLOSE:
         receipt = {
             'order': 'PlaceReceipt',
@@ -305,6 +354,39 @@ def describe(doc: Schema) -> None:
                 operation['security'] = [{'AgorySession': []}]
 
 
+def _strategy_query(operation: Schema, path: str) -> None:
+    for param in operation['parameters']:
+        if param['name'] == 'ordType':
+            param['schema']['enum'] = ['trigger']
+    if path == algo.PLACE:
+        operation['description'] += ' Supply algoId or algoClOrdId.'
+    elif path == algo.HISTORY:
+        operation['description'] += ' Supply state or algoId.'
+
+
+def _describe_query(operation: Schema, path: str, name: str) -> None:
+    fields = _QUERIES[name]
+    operation['parameters'] = [_parameter(k) for k in fields.split()]
+    if name in (
+        'mark-price',
+        'open-interest',
+        'positions',
+        'positions-history',
+        'account-position-risk',
+    ):
+        for param in operation['parameters']:
+            if param['name'] == 'instType':
+                param['schema']['enum'] = ['SWAP']
+    if path in algo.READ:
+        _strategy_query(operation, path)
+    if name.startswith('max-'):
+        operation['description'] += ' Supply up to five comma-separated instrument IDs of one type.'
+    if name == 'index-tickers':
+        operation['description'] = 'Supply instId or quoteCcy.'
+    elif name == 'order':
+        operation['description'] += ' Supply instId, plus ordId or clOrdId.'
+
+
 def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
     private = path not in PUBLIC_PATHS
     name = path.rsplit('/', 1)[1]
@@ -318,26 +400,7 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
             operation['parameters'] = [_parameter('expTime', 'header')]
         operation['requestBody'] = _instructions(path)
     else:
-        fields = _QUERIES[name]
-        operation['parameters'] = [_parameter(k) for k in fields.split()]
-        if name in (
-            'mark-price',
-            'open-interest',
-            'positions',
-            'positions-history',
-            'account-position-risk',
-        ):
-            for param in operation['parameters']:
-                if param['name'] == 'instType':
-                    param['schema']['enum'] = ['SWAP']
-        if name.startswith('max-'):
-            operation['description'] += (
-                ' Supply up to five comma-separated instrument IDs of one type.'
-            )
-        if name == 'index-tickers':
-            operation['description'] = 'Supply instId or quoteCcy.'
-        elif name == 'order':
-            operation['description'] += ' Supply instId, plus ordId or clOrdId.'
+        _describe_query(operation, path, name)
     schema = _object(
         'code msg inTime outTime' if write and path in ORDER_POST else 'code msg',
         data=_array(_response_item(path, write=write)),

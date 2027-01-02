@@ -59,6 +59,12 @@ RULES = {
     'GET /api/v5/account/positions': Rule(10),
     'GET /api/v5/account/positions-history': Rule(10),
     'GET /api/v5/account/trade-fee': Rule(5),
+    'GET /api/v5/trade/order-algo': Rule(20),
+    'GET /api/v5/trade/orders-algo-pending': Rule(20),
+    'GET /api/v5/trade/orders-algo-history': Rule(20),
+    'POST /api/v5/trade/order-algo': Rule(20, 'instId'),
+    'POST /api/v5/trade/amend-algos': Rule(20, 'instId'),
+    'POST /api/v5/trade/cancel-algos': Rule(20, 'instId'),
     'GET /api/v5/trade/fills': Rule(60),
     'GET /api/v5/trade/fills-history': Rule(10),
     'GET /api/v5/trade/order': Rule(60, 'instId'),
@@ -175,6 +181,10 @@ class Limits:
         websocket: bool = False,
     ) -> None:
         items = [params]
+        if operation == 'POST /api/v5/trade/cancel-algos':
+            if not isinstance(params, list) or not 1 <= len(params) <= 10:
+                return
+            items = params
         if operation in _SINGLE:
             if not isinstance(params, list) or not 1 <= len(params) <= 20:
                 return  # The order validator reports malformed or oversized batches.

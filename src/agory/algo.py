@@ -1,0 +1,312 @@
+"""OKX v5 strategy instructions and owner-scoped views of the trigger journal."""
+
+import re
+from dataclasses import replace
+from itertools import islice
+from typing import TYPE_CHECKING, Any
+
+from agory.bars import number
+from agory.conditions import Trigger
+from agory.history import months_ago, nearest_newer
+from agory.market import inst_type
+from agory.models import ExchangeError, fixed, fmt
+from agory.trigger import lookup, prices, save
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from agory.exchange import Exchange
+
+
+type Row = dict[str, Any]
+BASE = '/api/v5/trade/'
+PLACE = BASE + 'order-algo'
+CANCEL = BASE + 'cancel-algos'
+AMEND = BASE + 'amend-algos'
+PENDING = BASE + 'orders-algo-pending'
+HISTORY = BASE + 'orders-algo-history'
+READ = (PLACE, PENDING, HISTORY)
+WRITE = (PLACE, CANCEL, AMEND)
+_IDS = 'algoId algoClOrdId'
+_LIST = '!ordType algoId instType instId after before limit'
+QUERIES = {
+    'order-algo': _IDS,
+    'orders-algo-pending': _LIST,
+    'orders-algo-history': _LIST + ' state',
+}
+BODIES = {
+    PLACE: (
+        'instId tdMode side ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType',
+        'instId tdMode side ordType sz triggerPx orderPx',
+    ),
+    AMEND: (
+        'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType',
+        'instId newTriggerPx newOrdPx',
+    ),
+    CANCEL: ('instId algoId algoClOrdId', 'instId'),
+}
+
+
+def _text(p: Row, name: str) -> str:
+    value = p.get(name, '')
+    return value if isinstance(value, str) else ''
+
+
+def _validate(p: Row, path: str) -> None:
+    if path == PLACE and 'tgtCcy' in p:
+        raise ExchangeError('51281', 'Trigger orders do not support tgtCcy')
+    allowed, _ = BODIES[path]
+    if p.keys() - set(allowed.split()) or any(
+        not isinstance(value, bool if key == 'cxlOnFail' else str) for key, value in p.items()
+    ):
+        raise ExchangeError('51000', 'Invalid strategy order parameter')
+    for name, length in (('algoClOrdId', 32), ('reqId', 32), ('tag', 16)):
+        if name in p and not re.fullmatch(rf'[A-Za-z0-9]{{1,{length}}}', p[name]):
+            raise ExchangeError('51000', f'Invalid {name}')
+    if not p.get('instId'):
+        raise ExchangeError('51000', 'Missing instId')
+
+
+def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
+    market = ex.instrument(p['instId'])
+    if p.get('ordType') != 'trigger' or p.get('side') not in ('buy', 'sell'):
+        raise ExchangeError('51000', 'Invalid ordType or side')
+    if market.swap and ex.position_mode(owner) == 'net_mode':
+        raise ExchangeError('51298', 'Trigger orders are not available in net mode')
+    if (
+        market.swap
+        or p.get('tdMode') != 'cash'
+        or p.get('tradeQuoteCcy', market.quote) != market.quote
+    ):
+        raise ExchangeError('51000', 'Invalid instrument or trade mode')
+    if p.get('triggerPxType', 'last') != 'last':
+        raise ExchangeError('51415', 'Only last price is available for spot trading')
+    advanced = p.get('advanceOrdType', '')
+    if advanced not in ('', 'ioc', 'fok') or (advanced and p.get('orderPx') == '-1'):
+        raise ExchangeError('51000', 'Invalid advanceOrdType')
+    client = p.get('algoClOrdId', '')
+    if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
+        raise ExchangeError('51065', 'algoClOrdId already exists')
+    count = ex.store.db.execute(
+        "SELECT count(*) FROM latest WHERE kind='Trigger' AND owner=? AND owner<>'' AND active=1",
+        (owner,),
+    ).fetchone()[0]
+    if count >= 500:
+        raise ExchangeError('51261', 'Too many pending stop orders')
+    qty = fixed(p.get('sz', ''))
+    threshold, limit, last = prices(
+        ex, market, p['side'], qty, p.get('triggerPx', ''), p.get('orderPx', '')
+    )
+    now = ex.store.clock()
+    return Trigger(
+        str(ex.store.sequence + 1),
+        owner,
+        market.symbol,
+        p['side'],
+        qty,
+        threshold,
+        limit,
+        last,
+        threshold > last,
+        now,
+        now,
+        client,
+        p.get('tag', ''),
+        advanced=advanced,
+    )
+
+
+def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
+    if p.get('newTriggerPxType', 'last') != 'last':
+        raise ExchangeError('51415', 'Only last price is available for spot trading')
+    if old.advanced and p.get('newOrdPx') == '-1':
+        raise ExchangeError('51000', 'Invalid newOrdPx')
+    qty = fixed(p['newSz']) if 'newSz' in p else old.size
+    threshold, limit, last = prices(
+        ex,
+        ex.instrument(old.symbol),
+        old.side,
+        qty,
+        p.get('newTriggerPx', ''),
+        p.get('newOrdPx', ''),
+    )
+    return replace(
+        old,
+        size=qty,
+        threshold=threshold,
+        price=limit,
+        rising=threshold > last,
+        updated=ex.store.clock(),
+        request=p.get('reqId', ''),
+        amendment='0',
+    )
+
+
+def _current(ex: Exchange, owner: str, p: Row, path: str) -> Trigger:
+    if not p.get('algoId') and not p.get('algoClOrdId'):
+        raise ExchangeError(
+            '51407' if path == CANCEL else '51000', 'Expected algoId or algoClOrdId'
+        )
+    old = lookup(ex, owner, p.get('algoId', ''), p.get('algoClOrdId', ''))
+    if not old or old.symbol != p['instId'] or old.state != 'live':
+        if path == AMEND:
+            raise ExchangeError('51503', 'Order has already been filled or canceled')
+        if old and old.symbol == p['instId'] and old.triggered:
+            raise ExchangeError('51416', 'Order has been triggered')
+        raise ExchangeError('51400', 'Order has been filled, canceled or does not exist')
+    return old
+
+
+def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
+    p = item if isinstance(item, dict) else {}
+    receipt = {
+        'algoId': _text(p, 'algoId'),
+        'algoClOrdId': _text(p, 'algoClOrdId'),
+        'sCode': '0',
+        'sMsg': '',
+    }
+    if path == AMEND:
+        receipt.update(reqId=_text(p, 'reqId'))
+    else:
+        receipt.update(clOrdId='', tag=_text(p, 'tag'))
+    previous: Trigger | None = None
+
+    def apply() -> str:
+        nonlocal previous
+        ex.account(owner)
+        _validate(p, path)
+        if path == PLACE:
+            order = _place(ex, owner, p)
+        else:
+            previous = _current(ex, owner, p, path)
+            order = (
+                _amend(ex, previous, p)
+                if path == AMEND
+                else replace(
+                    previous, state='canceled', updated=ex.store.clock(), request='', amendment=''
+                )
+            )
+        save(ex, order)
+        receipt.update(algoId=order.id, algoClOrdId=order.client)
+        if path != AMEND:
+            receipt.update(tag=order.tag)
+        return order.id
+
+    def failed() -> None:
+        if previous and path == AMEND:
+            save(
+                ex,
+                replace(
+                    previous,
+                    updated=ex.store.clock(),
+                    request=p.get('reqId', ''),
+                    amendment='-1',
+                    state='canceled' if p.get('cxlOnFail') else 'live',
+                ),
+            )
+
+    try:
+        ex.store.execute(owner, None, (), apply, on_failure=failed)
+    except ExchangeError as exc:
+        receipt.update(sCode=exc.code, sMsg=str(exc))
+    return receipt
+
+
+def execute(ex: Exchange, owner: str, path: str, body: object) -> list[Row]:
+    if path == CANCEL:
+        if not isinstance(body, list) or not body:
+            raise ExchangeError('51000', 'Expected a non-empty array')
+        if len(body) > 10:
+            raise ExchangeError('51406', 'A maximum of 10 orders can be canceled')
+        return [_one(ex, owner, path, item) for item in body]
+    if not isinstance(body, dict):
+        raise ExchangeError('51000', 'Expected an object')
+    return [_one(ex, owner, path, body)]
+
+
+def row(order: Trigger, *, event: bool = False) -> Row:
+    px = fmt(order.price) if order.price else '-1'
+    value: Row = {
+        'instType': inst_type(order.symbol),
+        'instId': order.symbol,
+        'algoId': order.id,
+        'algoClOrdId': order.client,
+        'clOrdId': '',
+        'ordId': order.child,
+        'ordIdList': [order.child] if order.child else [],
+        'subAlgoIdList': [],
+        'tdMode': 'cash',
+        'ccy': '',
+        'posSide': '',
+        'lever': '',
+        'side': order.side,
+        'sz': fmt(order.size),
+        'ordType': 'trigger',
+        'state': order.state,
+        'triggerPx': fmt(order.threshold),
+        'triggerPxType': 'last',
+        'ordPx': px,
+        'advanceOrdType': order.advanced,
+        'actualSz': fmt(order.submitted) if order.child else '',
+        'actualPx': px if order.child else '',
+        'actualSide': '',
+        'triggerTime': str(order.triggered) if order.triggered else '',
+        'tag': order.tag,
+        'last': fmt(order.last),
+        'failCode': order.failure,
+        'tradeQuoteCcy': order.symbol.partition('-')[2],
+        'cTime': str(order.created),
+        'uTime': str(order.updated),
+        'attachAlgoOrds': [],
+    }
+    if event:
+        value.update(reqId=order.request, amendResult=order.amendment)
+    return value
+
+
+def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row]:
+    name = path.rsplit('/', 1)[1]
+    if p.keys() - set(QUERIES[name].replace('!', '').split()):
+        raise ExchangeError('51000', 'Invalid strategy query')
+    oid = p.get('algoId', '')
+    if path == PLACE:
+        found = lookup(ex, owner, oid, p.get('algoClOrdId', ''))
+        if not found:
+            raise ExchangeError('51603', 'Order does not exist')
+        return [row(found)]
+    if p.get('ordType') != 'trigger':
+        raise ExchangeError('51000', 'Invalid ordType')
+    state = p.get('state', '')
+    if path == HISTORY:
+        if oid and state:
+            raise ExchangeError('51601', 'Cannot specify both state and algoId')
+        if not oid and not state:
+            raise ExchangeError('51602', 'Expected state or algoId')
+        if state and state not in ('effective', 'canceled', 'order_failed'):
+            raise ExchangeError('51600', 'Status not found')
+    symbol = p.get('instId') or None
+    after = number(p, 'after', 2**63 - 1)
+    before = number(p, 'before', 0)
+    limit = number(p, 'limit', 100, 100)
+    newer = nearest_newer(name, p)
+    since = months_ago(ex.store.clock()) if path == HISTORY else 0
+    orders = ex.store.by_id(
+        Trigger,
+        owner,
+        active=path == PENDING,
+        symbol=symbol,
+        after=after,
+        before=before,
+        ascending=newer,
+    )
+    matches = (
+        order
+        for order in orders
+        if order.updated >= since
+        and (not oid or oid == order.id)
+        and (not state or state == order.state)
+        and p.get('instType', inst_type(order.symbol)) == inst_type(order.symbol)
+    )
+    page = [row(order) for order in islice(matches, limit)]
+    return page[::-1] if newer else page

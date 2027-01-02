@@ -4,7 +4,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import swap_account
+from agory import algo, swap_account
 from agory.bars import number
 from agory.book import Order
 from agory.history import HISTORY_PARAMS, cutoff, nearest_newer
@@ -23,7 +23,8 @@ type Row = dict[str, Any]
 TRADE = '/api/v5/trade/'
 ACCOUNT = '/api/v5/account/'
 PRIVATE_GET = (
-    swap_account.READ
+    algo.READ
+    + swap_account.READ
     + (ACCOUNT + 'bills-archive',)
     + tuple(
         TRADE + n
@@ -45,7 +46,7 @@ SINGLE_ORDERS = tuple(TRADE + n for n in ('order', 'cancel-order', 'amend-order'
 ORDER_POST = SINGLE_ORDERS + tuple(
     TRADE + n for n in ('batch-orders', 'cancel-batch-orders', 'amend-batch-orders')
 )
-PRIVATE_POST = ORDER_POST + swap_account.WRITE
+PRIVATE_POST = ORDER_POST + swap_account.WRITE + algo.WRITE
 SYMBOL = {'instId'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
 PLACE = SYMBOL | {
@@ -245,6 +246,8 @@ def trade_request(
     """Execute each batch item independently, preserving input order and per-item errors."""
     if path not in PRIVATE_POST:
         raise ExchangeError('50115', 'Unknown trading endpoint')
+    if path in algo.WRITE:
+        return _result(algo.execute(ex, owner, path, body))
     batch = 'batch-' in path
     items = body if batch else [body]
     if not isinstance(items, list) or not items:
@@ -276,6 +279,10 @@ def trade_request(
             scope = f'batch:{i}' if batch else 'single'
             token = sha256(f'{scope}:{command_id}'.encode()).hexdigest()
         rows.append(_execute(ex, owner, action, item, token, websocket=websocket))
+    return _result(rows)
+
+
+def _result(rows: list[Row]) -> Row:
     failures = sum(row['sCode'] != '0' for row in rows)
     code = '1' if failures == len(rows) else '2' if failures else '0'
     return {
@@ -341,6 +348,11 @@ def _order_fields(order: Order) -> Row:
         'lever': str(order.leverage) if order.leverage else '',
         'category': 'full_liquidation' if order.liquidation else 'normal',
         'reduceOnly': 'true' if order.reduce_only else 'false',
+        **(
+            {'algoId': order.algo_id, 'algoClOrdId': order.algo_client, 'source': '6'}
+            if order.algo_id
+            else {}
+        ),
         'attachAlgoOrds': [],
         'cancelSource': _cancel_source(order),
     }
@@ -677,6 +689,8 @@ def private_data(ex: Exchange, owner: str, path: str, params: Mapping[str, str])
         isinstance(v, str) for v in params.values()
     ):
         raise _invalid('Expected SPOT or SWAP query')
+    if path in algo.READ:
+        return algo.query(ex, owner, path, params)
     if path in swap_account.READ:
         return swap_account.account_data(ex, owner, path, params)
     return _query(ex, owner, path, params)
