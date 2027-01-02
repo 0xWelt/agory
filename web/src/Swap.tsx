@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useProtection } from './protection';
+import { ProtectionForm } from './Attached';
 import { closeRequest, reconcileClose, type CloseRequest } from './close';
 import { api, message, number, useSnapshot, type Row } from './market';
 import {
@@ -17,7 +19,7 @@ import type { Props } from './Trading';
 import type { SwapState } from './useSwap';
 
 function percent(value: string) {
-  return value && Number.isFinite(+value) ? number(+value * 100) + '%' : '—';
+  return value && Number.isFinite(+value) ? number(Number((+value * 100).toFixed(8))) + '%' : '—';
 }
 function time(ts: string) {
   return +ts ? new Date(+ts).toLocaleString('zh-CN', { hour12: false }) : '—';
@@ -136,9 +138,11 @@ export function SwapTicket({
       : buy
         ? '买入 / 做多'
         : '卖出 / 做空';
+  const protect = useProtection({ instrument: m, buy, price: market ? '' : price, qty }, !closing);
   const configured = hedged || s.mode === 'net_mode';
   const valid =
     configured &&
+    !protect.error &&
     validPrice &&
     validQty &&
     (closing ? canClose && +qty <= +available : s.ready && !!lever && !!balances);
@@ -148,6 +152,7 @@ export function SwapTicket({
     ...(hedged && tdMode === 'isolated' ? { posSide } : {}),
   };
   function reset() {
+    protect.reset();
     set('');
     setQty('');
   }
@@ -329,15 +334,22 @@ export function SwapTicket({
               ? number((openingQty * +ref * +(m.ctVal || 1)) / +lever) + ' USDT'
               : '—'}
         </div>
+        {protect.form && <ProtectionForm {...protect.form} />}
         <button
           className={'submit ' + side + 'Act'}
           disabled={!valid}
           onClick={() =>
             void command.run(
               'trade/order',
-              swapOrder(id, tdMode, hedged, buy, closing, kind, price, qty),
+              {
+                ...swapOrder(id, tdMode, hedged, buy, closing, kind, price, qty),
+                ...protect.request,
+              },
               '委托已提交',
-              () => setQty(''),
+              () => {
+                setQty('');
+                protect.reset();
+              },
             )
           }
         >
@@ -350,7 +362,7 @@ export function SwapTicket({
               ? '请检查最小张数和数量步长'
               : closing && available && +qty > +available
                 ? '超过可平数量'
-                : command.notice}
+                : protect.error || command.notice}
         </div>
         <small>
           1 张 = {m.ctVal || '1'} {m.ctValCcy || id.split('-')[0]} · 价格步长 {m.tickSz}

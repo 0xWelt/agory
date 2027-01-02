@@ -23,7 +23,7 @@ type FieldProps = {
   change: (v: string) => void;
   hint?: string;
 };
-function Field({ name, value, unit, change, hint }: FieldProps) {
+export function Field({ name, value, unit, change, hint }: FieldProps) {
   return (
     <label className="field">
       {name}
@@ -39,7 +39,7 @@ function Field({ name, value, unit, change, hint }: FieldProps) {
   );
 }
 
-function Prices({
+export function Prices({
   name,
   value,
   update,
@@ -383,7 +383,13 @@ function RecentChild({ r, epoch }: { r: Row; epoch: number }) {
     <small>
       {error ||
         (child
-          ? status[child.state] + ' · 已成交 ' + child.accFillSz + ' · 均价 ' + (child.avgPx || '—')
+          ? status[child.state] +
+            ' · 已成交 ' +
+            child.accFillSz +
+            ' ' +
+            (r.instType === 'SWAP' ? '张' : r.instId.split('-')[0]) +
+            ' · 均价 ' +
+            (child.avgPx || '—')
           : '查询中…')}
     </small>
   );
@@ -571,7 +577,14 @@ function StrategyLine({
           {r.side === 'buy' ? '买入' : '卖出'}{' '}
           {r.posSide === 'long' ? '多仓' : r.posSide === 'short' ? '空仓' : ''}
         </td>
-        <td>{r.closeFraction ? '全部' : r.sz + ' ' + sizeUnit(r)}</td>
+        <td>
+          {r.closeFraction ? '全部' : r.sz + ' ' + sizeUnit(r)}
+          {r.actualSz && r.actualSz !== r.sz && (
+            <small className="child-size">
+              实际委托 {r.actualSz} {sizeUnit(r)}
+            </small>
+          )}
+        </td>
         <td>{description(r)}</td>
         <td>
           {r.failCode ||

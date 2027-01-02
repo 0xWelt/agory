@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { EditProtection, ProtectionSummary, ProtectionForm } from './Attached';
+import { attachments, protectionChanges, useProtection } from './protection';
 import { api, number, message, product, useSnapshot, type Epoch, type Row } from './market';
 import { aligned, billLabel, kinds, payload, positive, size } from './orders';
 
@@ -36,13 +38,18 @@ export function Ticket({
   const available = funds?.availBal ?? (balances ? '0' : '');
   const validQty = budget ? aligned(qty, '0.00000001') : aligned(qty, m.lotSz, m.minSz);
   const valid = validQty && (market || aligned(price, m.tickSz));
+  const protect = useProtection({ instrument: m, buy, price: market ? '' : price, qty });
   async function submit() {
-    if (!valid || busy) return;
+    if (!valid || busy || protect.error) return;
     lock(true);
     report('');
     try {
-      const [r] = await api('trade/order', payload(m.instId, side, kind, price, qty));
+      const [r] = await api('trade/order', {
+        ...payload(m.instId, side, kind, price, qty),
+        ...protect.request,
+      });
       report('委托已提交 · ' + r.ordId);
+      protect.reset();
       setQty('');
     } catch (e) {
       report(message(e));
@@ -61,6 +68,7 @@ export function Ticket({
               className={s === side ? s + 'Act' : ''}
               onClick={() => {
                 direction(s);
+                protect.reset();
                 setQty('');
                 report('');
               }}
@@ -143,9 +151,10 @@ export function Ticket({
           <small>委托金额</small>
           {!valid ? '—' : budget ? qty : market ? '按成交价结算' : number(+price * +qty)} {quote}
         </div>
+        {protect.form && <ProtectionForm {...protect.form} />}
         <button
           className={'submit ' + side + 'Act'}
-          disabled={!valid || !balances}
+          disabled={!valid || !balances || !!protect.error}
           onClick={() => void submit()}
         >
           {busy ? '提交中…' : (buy ? '买入 ' : '卖出 ') + base}
@@ -157,7 +166,7 @@ export function Ticket({
               ? budget
                 ? '请输入有效的买入金额'
                 : '请检查最小数量和数量步长'
-              : notice}
+              : protect.error || notice}
         </div>
         <small>
           点盘口填价 · 价格步长 {m.tickSz} {quote}
@@ -243,14 +252,38 @@ function Actions({
     [px, price] = useState(r.px),
     [sz, quantity] = useState(r.sz),
     [busy, lock] = useState(false);
+  const original = attachments(r.attachAlgoOrds);
+  const [pending, update] = useState<Row[]>([]);
+  const local = r.instId === instrument.instId;
+  const { error, attachAlgoOrds } =
+    edit && local && original.length
+      ? protectionChanges(original, pending, {
+          instrument,
+          qty: sz,
+          buy: r.side === 'buy',
+          price: px,
+        })
+      : {};
+  const changes = {
+    ...(px !== r.px ? { newPx: px } : {}),
+    ...(sz !== r.sz ? { newSz: sz } : {}),
+    ...(attachAlgoOrds ? { attachAlgoOrds } : {}),
+  };
+  const invalid =
+    !Object.keys(changes).length ||
+    !!error ||
+    (local
+      ? !aligned(px, instrument.tickSz) || !aligned(sz, instrument.lotSz, instrument.minSz)
+      : !positive(px) || !positive(sz));
   async function change(amend: boolean) {
+    if (busy || (amend && invalid)) return;
     lock(true);
     report('');
     try {
       await api(amend ? 'trade/amend-order' : 'trade/cancel-order', {
         instId: r.instId,
         ordId: r.ordId,
-        ...(amend ? { newPx: px, newSz: sz } : {}),
+        ...(amend ? changes : {}),
       });
       set(false);
       report(amend ? '改单已提交' : '撤单已提交');
@@ -267,15 +300,20 @@ function Actions({
         <>
           <input aria-label="新价格" value={px} onChange={(e) => price(e.target.value)} />
           <input aria-label="新总数量" value={sz} onChange={(e) => quantity(e.target.value)} />
-          <button
-            disabled={
-              r.instId === instrument.instId
-                ? !aligned(px, instrument.tickSz) ||
-                  !aligned(sz, instrument.lotSz, instrument.minSz)
-                : !positive(px) || !positive(sz)
-            }
-            onClick={() => void change(true)}
-          >
+          {local && pending.length > 0 && (
+            <EditProtection
+              original={original}
+              rows={pending}
+              change={update}
+              quote={r.instId.split('-')[1]}
+            />
+          )}
+          {error && (
+            <div className="neg" role="alert">
+              {error}
+            </div>
+          )}
+          <button disabled={invalid} onClick={() => void change(true)}>
             确认
           </button>
           <button onClick={() => set(false)}>取消</button>
@@ -286,6 +324,7 @@ function Actions({
             onClick={() => {
               price(r.px);
               quantity(r.sz);
+              update(original);
               set(true);
             }}
           >
@@ -352,6 +391,7 @@ export function Activity({
                   {swap && ['sz', 'fillSz', 'accFillSz'].includes(k) ? ' (张)' : ''}
                 </th>
               ))}
+              {tab < 2 && <th>附带策略</th>}
               {!tab && <th>操作</th>}
             </tr>
           </thead>
@@ -361,9 +401,20 @@ export function Activity({
                 {keys.map((k) => (
                   <td key={k}>{cell(r, k)}</td>
                 ))}
+                {tab < 2 && (
+                  <td>
+                    <ProtectionSummary rows={attachments(r.attachAlgoOrds)} />
+                  </td>
+                )}
                 {!tab && (
                   <td>
-                    <Actions instrument={instrument} r={r} refresh={refresh} report={report} />
+                    <Actions
+                      key={r.uTime}
+                      instrument={instrument}
+                      r={r}
+                      refresh={refresh}
+                      report={report}
+                    />
                   </td>
                 )}
               </tr>

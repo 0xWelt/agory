@@ -1,0 +1,174 @@
+import { useState } from 'react';
+import type { Row } from './market';
+import { aligned, positive } from './orders';
+import { leg, percentRatio, type Leg } from './strategies';
+
+export const modes = { none: '不附带', stops: '止盈止损', trailing: '移动止损', split: '分批止盈' };
+export const splitLeg = () => ({ trigger: '', size: '' });
+export const protection = () => ({
+  mode: 'none' as keyof typeof modes,
+  tp: leg(),
+  sl: leg(),
+  levels: [splitLeg(), splitLeg()],
+  breakEven: false,
+  percent: true,
+  distance: '',
+  active: '',
+});
+export type Protection = ReturnType<typeof protection>;
+export type Entry = { instrument: Row; buy: boolean; price: string; qty: string };
+export type Out = { error?: string; attachAlgoOrds?: Row[] };
+
+function units(n: string) {
+  const [i, f = ''] = n.split('.');
+  return BigInt(i + f.padEnd(40, '0'));
+}
+function protectedPrice(value: Leg, side: 'tp' | 'sl', { instrument: m, buy, price }: Entry): Out {
+  const name = side === 'tp' ? '止盈' : '止损';
+  if (!aligned(value.trigger, m.tickSz)) return { error: name + '触发价须符合价格步长' };
+  if (!value.market && !aligned(value.px, m.tickSz))
+    return { error: '请填写有效的' + name + '委托价' };
+  const above = buy === (side === 'tp');
+  if (
+    positive(price) &&
+    (above ? units(value.trigger) <= units(price) : units(value.trigger) >= units(price))
+  )
+    return { error: name + '价应' + (above ? '高于' : '低于') + '主单价格' };
+  return {
+    attachAlgoOrds: [
+      {
+        [side + 'TriggerPx']: value.trigger,
+        [side + 'TriggerPxType']: m.instId.endsWith('-SWAP') ? value.feed : 'last',
+        [side + 'OrdPx']: value.market ? '-1' : value.px,
+      },
+    ],
+  };
+}
+export function attach(p: Protection, entry: Entry): Out {
+  const { instrument: m, qty } = entry;
+  if (p.mode === 'none') return {};
+  if (p.mode === 'trailing') {
+    const result: Row = {};
+    if (p.active) {
+      if (!aligned(p.active, m.tickSz)) return { error: '请检查激活价' };
+      result.activePx = p.active;
+    }
+    if (p.percent) {
+      const ratio = percentRatio(p.distance);
+      if (!ratio) return { error: '请填写有效的回撤比例' };
+      result.callbackRatio = ratio;
+    } else {
+      if (!aligned(p.distance, m.tickSz)) return { error: '请检查回撤价差' };
+      result.callbackSpread = p.distance;
+    }
+    return { attachAlgoOrds: [result] };
+  }
+  if (p.mode === 'stops') {
+    const combined: Row = {};
+    for (const side of ['tp', 'sl'] as const) {
+      const v = p[side];
+      if (!v.trigger && v.market) continue;
+      const value = protectedPrice(v, side, entry);
+      if (value.error) return value;
+      Object.assign(combined, value.attachAlgoOrds?.[0]);
+    }
+    if (!Object.keys(combined).length) return { error: '请至少填写一个止盈或止损触发价' };
+    return { attachAlgoOrds: [combined] };
+  }
+  if (!m.instId.endsWith('-SWAP') || p.levels.length < 2 || p.levels.length > 10)
+    return { error: '永续合约支持 2 至 10 档止盈' };
+  const rows: Row[] = [];
+  const seen = new Set<bigint>();
+  let total = 0n;
+  for (const { trigger, size } of p.levels) {
+    const result = protectedPrice({ ...p.tp, trigger, market: true }, 'tp', entry);
+    if (result.error) return result;
+    if (seen.has(units(trigger))) return { error: '止盈触发价不能重复' };
+    seen.add(units(trigger));
+    if (!aligned(size, m.lotSz, m.minSz)) return { error: '请检查每档止盈张数' };
+    total += units(size);
+    rows.push({ ...result.attachAlgoOrds?.[0], sz: size });
+  }
+  if (!aligned(qty, m.lotSz, m.minSz) || total !== units(qty))
+    return { error: '各档张数之和应等于主单张数' };
+  if (p.sl.trigger || !p.sl.market || p.breakEven) {
+    const sl = protectedPrice(p.sl, 'sl', entry);
+    if (sl.error) return sl;
+    rows.push({ ...sl.attachAlgoOrds?.[0], amendPxOnTriggerType: p.breakEven ? '1' : '0' });
+  }
+  return { attachAlgoOrds: rows };
+}
+
+// REST order rows also carry a nested array, unlike the scalar fields in the table.
+export function attachments(raw: unknown): Row[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (r): r is Row =>
+      !!r &&
+      typeof r === 'object' &&
+      'attachAlgoId' in r &&
+      Object.values(r).every((v) => typeof v === 'string'),
+  );
+}
+
+export function protectionChanges(original: Row[], pending: Row[], entry: Entry): Out {
+  const changes: Row[] = [];
+  const m = entry.instrument;
+  if (original.length !== pending.length) return { error: '请重新打开附带策略' };
+  const seen = new Set<bigint>();
+  let qty = 0n;
+  for (const [i, item] of original.entries()) {
+    const row = pending[i];
+    const change: Row = { attachAlgoId: item.attachAlgoId };
+    if (!item.attachAlgoId || item.attachAlgoId !== row.attachAlgoId)
+      return { error: '附带策略已更新，请重新打开' };
+    for (const side of ['tp', 'sl'] as const) {
+      const key = side + 'TriggerPx',
+        ord = side + 'OrdPx';
+      if (!item[key]) continue;
+      const price = protectedPrice(
+        { ...leg(), trigger: row[key], market: row[ord] === '-1', px: row[ord] },
+        side,
+        entry,
+      );
+      if (price.error) return price;
+      if (side === 'tp') {
+        if (seen.has(units(row[key]))) return { error: '止盈触发价不能重复' };
+        seen.add(units(row[key]));
+      }
+      if (item[key] !== row[key])
+        change[side === 'tp' ? 'newTpTriggerPx' : 'newSlTriggerPx'] = row[key];
+      if (item[ord] !== row[ord]) change[side === 'tp' ? 'newTpOrdPx' : 'newSlOrdPx'] = row[ord];
+    }
+    if (item.sz) {
+      if (!aligned(row.sz, m.lotSz, m.minSz)) return { error: '请检查每档止盈张数' };
+      qty += units(row.sz);
+      if (item.sz !== row.sz) change.sz = row.sz;
+    }
+    for (const key of ['activePx', 'callbackRatio', 'callbackSpread']) {
+      if (!item[key] || item[key] === row[key]) continue;
+      if (
+        key === 'callbackRatio'
+          ? !aligned(row[key], '0.00000001') || +row[key] >= 1
+          : !aligned(row[key], m.tickSz)
+      )
+        return { error: '请检查移动止损参数' };
+      change['new' + key[0].toUpperCase() + key.slice(1)] = row[key];
+    }
+    if (Object.keys(change).length > 1) changes.push(change);
+  }
+  if (qty && (!positive(entry.qty) || units(entry.qty) !== qty))
+    return { error: '各档张数之和应等于主单张数' };
+  return changes.length ? { attachAlgoOrds: changes } : {};
+}
+
+export function useProtection(entry: Entry, enabled = true) {
+  const [draft, update] = useState(protection);
+  const { attachAlgoOrds, error } = enabled ? attach(draft, entry) : {};
+  return {
+    form: enabled ? { value: draft, update, instrument: entry.instrument } : null,
+    request: attachAlgoOrds ? { attachAlgoOrds } : {},
+    error,
+    reset: () => update(protection()),
+  };
+}
