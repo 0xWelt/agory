@@ -840,7 +840,33 @@ td input {
   padding: 14px 0 0 16px;
   gap: 22px;
 }
-.order-panel > .ticket {
+.account-settings {
+  margin: 12px 0 0 16px;
+  font-size: 12px;
+}
+.account-settings > button {
+  width: 100%;
+  background: #21252a;
+  color: var(--sub);
+}
+.account-settings b {
+  color: var(--ink);
+}
+.account-settings fieldset {
+  display: grid;
+  gap: 10px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.account-settings .seg {
+  margin-bottom: 4px;
+}
+.account-settings [aria-pressed='true'] {
+  background: #363c45;
+  color: var(--ink);
+  opacity: 1;
+}
+.order-panel > fieldset > .ticket {
   padding-top: 12px;
 }
 .strategy .strategy-head,
@@ -933,6 +959,9 @@ td input {
   color: var(--up);
 }
 @media (max-width: 600px) {
+  .account-settings {
+    margin-left: 9px;
+  }
   .order-tabs {
     padding-left: 9px;
     gap: 12px;
