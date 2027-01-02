@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import attached, chase, stops, trailing
+from agory import attached, chase, stops, trailing, twap
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
@@ -28,6 +28,7 @@ CANCEL = BASE + 'cancel-algos'
 AMEND = BASE + 'amend-algos'
 PENDING = BASE + 'orders-algo-pending'
 HISTORY = BASE + 'orders-algo-history'
+KINDS = ('trigger', *stops.KINDS, trailing.KIND, chase.KIND, twap.KIND)
 READ = (PLACE, PENDING, HISTORY)
 WRITE = (PLACE, CANCEL, AMEND)
 _IDS = 'algoId algoClOrdId'
@@ -44,7 +45,9 @@ BODIES = {
         + ' '
         + trailing.FIELDS
         + ' '
-        + chase.FIELDS,
+        + chase.FIELDS
+        + ' '
+        + twap.FIELDS,
         'instId tdMode side ordType',
     ),
     AMEND: (
@@ -100,9 +103,7 @@ def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int | str:
 
 def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     market = ex.instrument(p['instId'])
-    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND, chase.KIND) or p.get(
-        'side'
-    ) not in (
+    if p.get('ordType') not in KINDS or p.get('side') not in (
         'buy',
         'sell',
     ):
@@ -110,9 +111,15 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     client = p.get('algoClOrdId', '')
     if client and attached.reserved(ex, owner, client):
         raise ExchangeError('51068', 'Duplicate attached strategy ID')
-    if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
+    if client and (existing := lookup(ex, owner, '', client)) and existing.active:
         raise ExchangeError('51065', 'algoClOrdId already exists')
-    settings = chase.nested(p, market)
+    if 'advChaseParams' in p and p['ordType'] != 'trigger':
+        raise ExchangeError('51000', 'Unexpected advChaseParams')
+    if p['ordType'] == twap.KIND:
+        pos, lever = stops.mode_for(ex, owner, market, p)
+        return twap.place(ex, owner, market, p, pos, lever)
+    if p.keys() & set(twap.FIELDS.split()):
+        raise ExchangeError('51000', 'Unexpected TWAP parameters')
     if p['ordType'] == chase.KIND:
         pos, lever = stops.mode_for(ex, owner, market, p)
         return chase.place(ex, owner, market, p, pos, lever)
@@ -130,6 +137,11 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         raise ExchangeError('51000', 'Unexpected trailing order parameters')
     if p['ordType'] in stops.KINDS:
         return stops.place(ex, owner, market, p)
+    return _place_trigger(ex, owner, market, p, client)
+
+
+def _place_trigger(ex: Exchange, owner: str, market: Instrument, p: Row, client: str) -> Trigger:
+    settings = chase.nested(p, market)
     if p.keys() & set(stops.FIELDS.split() + ['reduceOnly']):
         raise ExchangeError('51000', 'Invalid trigger parameters')
     leverage = _mode(ex, owner, p, market)
@@ -219,13 +231,13 @@ def _current(ex: Exchange, owner: str, p: Row, path: str) -> Trigger:
             '51407' if path == CANCEL else '51000', 'Expected algoId or algoClOrdId'
         )
     old = lookup(ex, owner, p.get('algoId', ''), p.get('algoClOrdId', ''))
-    if not old or old.symbol != p['instId'] or old.state != 'live':
+    if not old or old.symbol != p['instId'] or not old.active:
         if path == AMEND:
             raise ExchangeError('51503', 'Order has already been filled or canceled')
         if old and old.symbol == p['instId'] and old.triggered:
             raise ExchangeError('51416', 'Order has been triggered')
         raise ExchangeError('51400', 'Order has been filled, canceled or does not exist')
-    if path == AMEND and old.kind in (trailing.KIND, chase.KIND):
+    if path == AMEND and old.kind in (trailing.KIND, chase.KIND, twap.KIND):
         raise ExchangeError('51506', 'This order type cannot be amended')
     return old
 
@@ -342,6 +354,8 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         value.update(chase.fields(order))
     elif order.chase:
         value.update(ordPx='', advChaseParams=[chase.parameters(order.chase)])
+    if order.slices:
+        value.update(twap.fields(order.slices))
     if order.kind == trailing.KIND:
         value.update(trailing.fields(order))
         value['triggerPxType'] = ''
@@ -367,7 +381,10 @@ def advanced_row(order: Trigger, now: int) -> Row:
     """The advanced channel has a different wire table from orders-algo."""
     data = row(order, event=True)
     keys = 'instType instId ccy ordId algoId clOrdId sz side posSide tdMode tgtCcy lever state triggerPx ordPx actualSz actualPx tag actualSide triggerTime cTime callbackRatio callbackSpread activePx moveTriggerPx failCode algoClOrdId reduceOnly tradeQuoteCcy'
-    return {**{key: data[key] for key in keys.split()}, 'pTime': str(now)}
+    if order.slices:
+        keys += ' ' + twap.FIELDS + ' count'
+        data['count'] = str(order.slices.count)
+    return {**{key: data.get(key, '') for key in keys.split()}, 'pTime': str(now)}
 
 
 def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row]:
@@ -380,7 +397,7 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
         if not found:
             raise ExchangeError('51603', 'Order does not exist')
         return [row(found)]
-    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND, chase.KIND):
+    if p.get('ordType') not in KINDS:
         raise ExchangeError('51000', 'Invalid ordType')
     state = p.get('state', '')
     if path == HISTORY:

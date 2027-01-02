@@ -86,7 +86,7 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
-| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO, trailing stop or perpetual chase order |
+| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO, trailing stop, TWAP or perpetual chase order |
 | `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
 | `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
@@ -204,6 +204,20 @@ A perpetual entry can split a take profit into two to ten conditional targets. S
 Place `ordType=move_order_stop` with either `callbackRatio` (for example `0.05` for 5%) or a fixed price distance in `callbackSpread`. Optionally supply `activePx` to wait for a price crossing before tracking starts. A sell follows the highest trade since activation, a buy follows the lowest. A reversal by the specified distance submits a market child with `source=25`. No funds are reserved while tracking. The current level is `moveTriggerPx`. Use the strategy cancellation route to stop tracking. Trailing stops cannot be amended.
 
 Subscribe to [algo-advance](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-ws-advance-algo-orders-channel) after logging in on the business socket. It sends the matching live strategies first, then changes. Filters include `instType`, `instId` and `algoId`. Trailing stops appear on this channel separately from `orders-algo`.
+
+## Time-weighted orders
+
+The [time-weighted average price strategy](https://www.okx.com/help/xiii-time-weighted-average-price-twap) submits immediate-or-cancel slices. Both spot and perpetual orders use `POST /api/v5/trade/order-algo`. Choose either a constant distance (`pxSpread`) or a fraction from 0.0001 to 0.01 (`pxVar`). Use base quantities for spot and contracts for perpetuals.
+
+```json
+{"instId":"BTC-USDT","tdMode":"cash","side":"buy","ordType":"twap","sz":"5","szLimit":"2","pxSpread":"2","pxLimit":"101","timeInterval":"10"}
+```
+
+This example follows the best bid plus 2 USDT, up to 101. It pauses when the last price exceeds 101. A sell follows the best ask minus the distance and pauses below its lower limit. The local scheduler first checks on the next risk pass and scales each subsequent interval by a random factor between 0.5 and 1. It samples available opposite depth in range and, when needed, the requested average size. Sizes respect the lot step and the remaining target. A local price limit of zero disables the strategy-level cap. The exchange's own price bands still apply.
+
+`timeInterval` is in whole seconds. Use a total greater than the average size. Funds are checked per slice. Only actual fills reduce the remaining target. A failed slice rolls back independently and stops the strategy. A restart skips missed intervals. In embedded use, advance the clock with `tick()`.
+
+Subscribe to `algo-advance` for the count and accumulated fills. Query the strategy by ID or with `ordType=twap`, including paused strategies in pending results. The strategy references its most recent child. For all children filter ordinary orders by their returned `algoId`. Cancel a live or paused strategy using `cancel-algos`.
 
 ## Account mode
 
