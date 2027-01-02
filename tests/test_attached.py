@@ -154,7 +154,7 @@ def test_earlier_prices_in_entry_sweep_do_not_trigger_the_attachment() -> None:
 
 def test_swap_trail_ioc_and_no_early_trigger() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.05')
         ex.set_position_mode('a', 'long_short_mode')
         ex.place_order('b', SYM, mode='cross', side='sell', size='1', price='100')
         entry = dict(BUY, tdMode='cross', instId=SYM, posSide='long', ordType='ioc')

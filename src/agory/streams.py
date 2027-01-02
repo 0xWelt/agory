@@ -25,6 +25,7 @@ MIN_PERIOD = {
     'books5': 100,
     'bbo-tbt': 10,
     'tickers': 100,
+    'price-limit': 200,
     'mark-price': 200,
     'index-tickers': 100,
     'open-interest': 3000,
@@ -217,6 +218,8 @@ def _snapshot(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[F
         changed = []
         for row in rows:
             if isinstance(row, dict):
+                for field_name in ('initPxLmtPct', 'floatPxLmtPct', 'maxPxLmtPct'):
+                    row.pop(field_name, None)
                 row.pop('maxLmtAmt', None)
                 row.pop('maxMktAmt', None)
                 symbol = str(row['instId'])
@@ -263,6 +266,7 @@ def market_update(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> li
             'tickers',
             'instruments',
             'mark-price',
+            'price-limit',
             'funding-rate',
             'open-interest',
             'index-tickers',

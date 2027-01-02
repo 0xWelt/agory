@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import pending, split, spot, swap, trailing
+from agory import bands, pending, split, spot, swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -175,6 +175,7 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
         if not parent.stops:
             pending.admit(ex, parent.owner, parent.symbol)
         order = _child(ex, market, parent, now)
+        bands.check(ex, market, order.side, order.price, False)
         matched = ex._match(market, order, ban_amend=False)
         actual = ex.get_order(parent.owner, order.id)
     except ExchangeError as err:

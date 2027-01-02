@@ -74,13 +74,13 @@ def test_swap_order_and_position_reconnect() -> None:
             assert stable['eventType'] == 'snapshot'
             assert stable['data'] == [row]
             ex.place_order(
-                'b', SYM, mode='cross', side='buy', price='105', size='2', reduce_only=True
+                'b', SYM, mode='cross', side='buy', price='102', size='2', reduce_only=True
             )
             ex.close_position('a', SYM, 'isolated')
             (flat,) = again.receive_json()['data']
             assert flat['posId'] == row['posId']
             assert flat['pos'] == '0'
-            assert flat['realizedPnl'] == '10'
+            assert flat['realizedPnl'] == '4'
             assert private_data(ex, 'a', ACCOUNT + 'positions', {}) == []
 
 

@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 from typing import TypedDict, Unpack
 
-from agory import attached, pending, spot, swap, trigger
+from agory import attached, bands, pending, spot, swap, trigger
 from agory.book import Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
@@ -12,6 +12,7 @@ from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed,
 
 class OrderOptions(TypedDict, total=False):
     ban_amend: bool
+    amend_price: bool
     attachments: tuple[Attachment, ...]
 
 
@@ -108,11 +109,14 @@ class Exchange(swap.SwapLedger):
         price: str | None = None,
         size: str | None = None,
         cancel_on_fail: bool = False,
+        amend_price: bool = False,
         request_id: str = '',
         attachments: tuple[Attachment, ...] = (),
         command_id: str | None = None,
     ) -> Receipt:
         """Amend total size. A price change or increase loses time priority."""
+        if not isinstance(amend_price, bool):
+            raise ExchangeError('51000', 'Invalid price adjustment')
         original: Order | None = None
 
         def amend() -> str:
@@ -131,6 +135,8 @@ class Exchange(swap.SwapLedger):
             px = current.price if price is None else fixed(price)
             qty = current.size if size is None else fixed(size)
             market = self.instrument(current.symbol)
+            if price is not None:
+                px = bands.check(self, market, current.side, px, amend_price)
             updated = replace(
                 current, updated=self.store.clock(), request_id=request_id, amend_result='0'
             )
@@ -166,6 +172,7 @@ class Exchange(swap.SwapLedger):
             owner,
             command_id,
             ['amend', order_id, price, size, cancel_on_fail, request_id]
+            + (['pxAmendType'] if amend_price else [])
             + [dict(i.fields) for i in attachments],
             amend,
             on_failure=failed,
@@ -380,6 +387,7 @@ class Exchange(swap.SwapLedger):
         if options.keys() - OrderOptions.__optional_keys__:
             raise ExchangeError('51000', 'Unknown order control')
         ban_amend = options.get('ban_amend', False)
+        amend_price = options.get('amend_price', False)
         attachments = options.get('attachments', ())
         if not re.fullmatch('[a-zA-Z0-9]{0,32}', client_id) or not re.fullmatch(
             '[a-zA-Z0-9]{0,16}', tag
@@ -389,6 +397,7 @@ class Exchange(swap.SwapLedger):
         if (
             not isinstance(reduce_only, bool)
             or not isinstance(ban_amend, bool)
+            or not isinstance(amend_price, bool)
             or (ban_amend and (derivative or kind != 'market'))
             or (derivative and target)
             or (not derivative and (mode != 'cash' or pos_side != 'net' or reduce_only))
@@ -423,7 +432,7 @@ class Exchange(swap.SwapLedger):
                 owner,
                 symbol,
                 side,
-                px,
+                bands.check(self, market, side, px, amend_price),
                 quantity,
                 seq,
                 now,
@@ -449,6 +458,7 @@ class Exchange(swap.SwapLedger):
             ['place', symbol, side, quantity, px, kind, target, client_id, stp, tag]
             + ([mode, pos_side, reduce_only] if derivative else [])
             + (['banAmend'] if ban_amend else [])
+            + (['pxAmendType'] if amend_price else [])
             + [dict(i.fields) for i in attachments],
             place,
         )

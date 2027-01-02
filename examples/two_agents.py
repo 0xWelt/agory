@@ -18,7 +18,7 @@ def demo_time() -> int:
 def run(path: Path) -> None:
     with Exchange(path, clock=demo_time) as ex:
         ex.add_spot(SPOT)
-        ex.add_swap(SWAP)
+        ex.add_swap(SWAP, initial_limit='0.05')
         ex.create_account('A')
         ex.create_account('B')
         ex.credit('A', 'BTC', '10', command_id='seed-btc')

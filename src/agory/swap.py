@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from agory import caa, tiers
+from agory import bands, caa, tiers
 from agory.book import Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
@@ -316,6 +316,7 @@ class SwapLedger(Ledger):
         maker_fee: str = '0',
         taker_fee: str = '0',
         funding_rate: str = '0.0001',
+        initial_limit: str = '0.02',
     ) -> Instrument:
         if not symbol.endswith('-USDT-SWAP') or symbol.count('-') != 2:
             raise ExchangeError('51000', 'Expected linear USDT swap')
@@ -335,6 +336,8 @@ class SwapLedger(Ledger):
             fixed(maker_fee, zero=True),
             fixed(taker_fee, zero=True),
             swap=True,
+            listed=self.store.clock(),
+            initial_limit=fixed(initial_limit),
         )
         with self.store.transaction(write=True):
             if not self.instrument(spot.symbol).enabled:
@@ -970,6 +973,7 @@ def tick(ex: Exchange) -> Receipt:
         now = ex.store.clock()
         caa.expire(ex, now)
         for market in ex.store.records(Instrument):
+            bands.sample(ex, market, now)
             if market.swap:
                 fund(ex, ex.swap_status(market.symbol), now)
         ex._check_triggers()

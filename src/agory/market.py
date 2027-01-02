@@ -4,7 +4,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 from zlib import crc32
 
-from agory import contract_data
+from agory import bands, contract_data
 from agory.bars import DAY, interval, number, recent_start
 from agory.history import months_ago
 from agory.models import ExchangeError, Instrument, Trade, fmt
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 PUBLIC_PATHS = (
     *SWAP_PATHS,
+    bands.PATH,
     *contract_data.PATHS,
     '/api/v5/public/time',
     '/api/v5/public/instruments',
@@ -40,6 +41,7 @@ type Row = dict[str, object] | list[str]
 _BARS = '!instId bar after before limit'
 PUBLIC_PARAMS = {
     'time': '',
+    'price-limit': '!instId',
     'underlying': '!instType',
     'convert-contract-coin': '!instId !sz type px unit opType',
     'index-components': '!index',
@@ -127,7 +129,10 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
         'ctMult': '1' if swap else '',
         'ctValCcy': m.base if swap else '',
         'ctType': 'linear' if swap else '',
-        'listTime': '',
+        'listTime': str(m.listed) if m.listed is not None else '',
+        'initPxLmtPct': fmt(m.initial_limit) if m.swap else '',
+        'floatPxLmtPct': fmt(bands.Y) if m.quote == 'USDT' else '',
+        'maxPxLmtPct': fmt(bands.Z) if m.quote == 'USDT' else '',
         'expTime': '',
         'lever': '100' if swap else '',
         'ruleType': 'normal',
@@ -255,6 +260,8 @@ def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]
         raise ExchangeError('51000', 'Missing required market parameter')
     if params.get('bar', '').removesuffix('utc') == '5D':
         raise ExchangeError('51000', 'Invalid bar')
+    if path == bands.PATH:
+        return [bands.quote(ex, ex.instrument(params['instId']), ex.store.clock())]
     if path in contract_data.PATHS:
         return contract_data.reference_data(ex, path, params)
     if path in SWAP_PATHS:

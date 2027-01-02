@@ -77,7 +77,7 @@ def test_oco_fires_once_after_rebuild(
 
 def test_net_conditional_with_both_prices_only_executes_sl() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.06')
         trade(ex)
         oid = submit(ex, SWAP | TP | SL)
         data = detail(ex, oid)
@@ -95,7 +95,7 @@ def test_net_conditional_with_both_prices_only_executes_sl() -> None:
 
 def test_oco_independent_feeds_and_amend() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.1')
         trade(ex)
         order = (
             SWAP

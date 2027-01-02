@@ -54,11 +54,15 @@ class Instrument:
     taker: int
     enabled: bool = True
     swap: bool = False
+    listed: int | None = None
+    initial_limit: int = UNIT // 50
 
     def __post_init__(self) -> None:
         if self.base == self.quote or self.minimum % self.lot:
             raise ExchangeError('51000', 'Invalid pair or minimum size')
         multiply(self.tick, self.lot)
+        if not 0 < self.initial_limit < UNIT:
+            raise ExchangeError('51000', 'Invalid initial price limit')
         if not 0 <= min(self.maker, self.taker) <= max(self.maker, self.taker) < UNIT:
             raise ExchangeError('51000', 'Invalid fee rate')
 

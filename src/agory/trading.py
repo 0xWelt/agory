@@ -75,6 +75,7 @@ PLACE = SYMBOL | {
     'px',
     'tgtCcy',
     'banAmend',
+    'pxAmendType',
     'tradeQuoteCcy',
     'clOrdId',
     'tag',
@@ -83,7 +84,7 @@ PLACE = SYMBOL | {
     'reduceOnly',
     'ccy',
 }
-AMEND = IDENTITY | {'newSz', 'newPx', 'reqId', 'cxlOnFail', 'attachAlgoOrds'}
+AMEND = IDENTITY | {'pxAmendType', 'newSz', 'newPx', 'reqId', 'cxlOnFail', 'attachAlgoOrds'}
 
 
 def _invalid(message: str) -> ExchangeError:
@@ -135,6 +136,8 @@ def _params(ex: Exchange, item: object, action: str, *, websocket: bool) -> dict
         item['instId'] = ws_symbol(ex, item.pop('instIdCode', None))
     _fields(item, {'order': PLACE, 'amend-order': AMEND, 'cancel-order': IDENTITY}[action])
     p = {}
+    if item.get('pxAmendType', '0') not in ('0', '1'):
+        raise _invalid('Invalid pxAmendType')
     for key, value in item.items():
         if key == 'attachAlgoOrds' and not websocket:
             continue
@@ -231,6 +234,7 @@ def _execute(
                 pos_side=p.get('posSide', 'net'),
                 reduce_only=p.get('reduceOnly') == 'true',
                 ban_amend=p.get('banAmend') == 'true',
+                amend_price=p.get('pxAmendType') == '1',
                 attachments=attachments,
                 command_id=token,
             )
@@ -252,6 +256,7 @@ def _execute(
                     request_id=row['reqId'],
                     attachments=attachments,
                     cancel_on_fail=p.get('cxlOnFail') == 'true',
+                    amend_price=p.get('pxAmendType') == '1',
                     command_id=token,
                 )
     except ExchangeError as exc:

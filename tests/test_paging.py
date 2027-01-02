@@ -27,7 +27,7 @@ def test_old_canceled_order_and_latest_fill_stay_in_creation_order(tmp_path: Pat
         ids = []
         for _ in range(217):
             clock.time += 60_000
-            ids.append(ex.place_order('buyer', SPOT, side='buy', price='101', size='1').order_id)
+            ids.append(ex.place_order('buyer', SPOT, side='buy', price='100', size='1').order_id)
         ex.amend_order('buyer', old, price='91')
         ex.cancel_order('buyer', old)
         fills = ex.fills('buyer', limit=-1)
