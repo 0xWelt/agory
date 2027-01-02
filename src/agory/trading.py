@@ -872,14 +872,11 @@ def _market_size(ex: Exchange, owner: str, m: Instrument, name: str, p: Mapping[
     if ex.account(owner).fee_type == '1':
         buy = spot.spending_limit(buy, max(m.maker, m.taker))
 
-    def lots(size: int) -> int:
-        return size - size % m.lot if size >= m.minimum else 0
-
     return {
         'instId': m.symbol,
         'ccy': m.base,
-        'maxBuy': fmt(lots(buy * UNIT // price)),
-        'maxSell': fmt(multiply(lots(sell), price)),
+        'maxBuy': fmt(m.limit_size(price, buy * UNIT // price)),
+        'maxSell': fmt(multiply(m.limit_size(price, sell), price)),
     }
 
 

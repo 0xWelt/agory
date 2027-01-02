@@ -32,7 +32,9 @@ def test_preview_matches_real_change_and_retains_extra_isolated_collateral(mode:
         assert before == (ex.store.sequence, ex.balance('a', 'USDT'), ex.positions('a'))
         ex.set_leverage('a', SYM, 5, mode=mode)
         pos = private_data(ex, 'a', ACCOUNT + 'positions', {'instId': SYM})[0]
-        sizes = private_data(ex, 'a', ACCOUNT + 'max-size', {'instId': SYM, 'tdMode': mode})[0]
+        sizes = private_data(
+            ex, 'a', ACCOUNT + 'max-size', {'instId': SYM, 'tdMode': mode, 'px': '100'}
+        )[0]
         assert row['estLiqPx'] == pos['liqPx']
         assert row['estMaxAmt'] == sizes['maxBuy']
         if mode == 'isolated':
@@ -79,7 +81,9 @@ def test_cross_hedge_reprices_both_sides_but_reports_one_direction():
         assert preview(ex, mgnMode='cross')['estLiqPx'] == ''
         ex.set_leverage('a', SYM, 5, mode='cross')
         assert short['estAvailTrans'] == fmt(ex.balance('a', 'USDT').available) == '9940'
-        sizes = private_data(ex, 'a', ACCOUNT + 'max-size', {'instId': SYM, 'tdMode': 'cross'})[0]
+        sizes = private_data(
+            ex, 'a', ACCOUNT + 'max-size', {'instId': SYM, 'tdMode': 'cross', 'px': '100'}
+        )[0]
         assert sizes['maxSell'] == short['estMaxAmt']
         check(ex)
 

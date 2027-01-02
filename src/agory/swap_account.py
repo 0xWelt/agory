@@ -3,7 +3,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from agory import tiers, valuation
+from agory import bands, tiers, valuation
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago
@@ -475,13 +475,23 @@ def change_account(ex: Exchange, owner: str, path: str, body: object, token: str
     return {'code': '0', 'msg': '', 'data': [_settings(ex, owner, path, p, token)]}
 
 
-def _capacity(market: Instrument, px: int, available: int, leverage: int | str, used: int) -> str:
+def _capacity(
+    market: Instrument,
+    px: int,
+    available: int,
+    leverage: int | str,
+    used: int,
+    *,
+    per_order: bool = False,
+) -> str:
     if not px:
         return '0'
     fee = max(market.maker, market.taker)
     units = leverage_units(leverage)
     qty = available * UNIT**2 * units // (px * (UNIT**2 + units * fee))
     qty = min(qty, tiers.ceiling(market.symbol, units) - max(0, used))
+    if per_order:
+        return fmt(market.limit_size(px, qty))
     return fmt(qty - qty % market.lot) if qty >= market.minimum else '0'
 
 
@@ -566,11 +576,17 @@ def swap_sizes(
     if name == 'max-avail-size':
         available = fmt(free_collateral(ex, owner))
         return {'instId': symbol, 'availBuy': available, 'availSell': available}
-    status = ex.swap_status(symbol)
-    px = fixed(p['px']) if 'px' in p else status.mark_price
+    now = ex.store.clock()
     if 'px' in p:
-        market.validate(px, market.minimum)
-    available = free_collateral(ex, owner) if status.valid else 0
+        buy = sell = fixed(p['px'])
+        market.validate(buy, market.minimum)
+        valid = ex._status_at(symbol, now).valid
+    else:
+        # The band already checks index freshness. Do not price funding and
+        # the mark again just to repeat the same check on the same snapshot.
+        buy, sell = bands.limits(ex, market, now) or (0, 0)
+        valid = bool(buy)
+    available = free_collateral(ex, owner) if valid else 0
     hedge = ex.position_mode(owner) == 'long_short_mode'
     legs = ex.store.records(Position, owner=owner, symbol=symbol, active=True)
     orders = ex.orders(owner, symbol)
@@ -582,7 +598,9 @@ def swap_sizes(
             else ex.leverage(owner, symbol, mode, side if hedge else 'net')
         )
         used = tiers.exposure(legs, orders, mode, side if hedge else 'net', side == 'long')
-        return _capacity(market, px, available, lev, used)
+        return _capacity(
+            market, buy if side == 'long' else sell, available, lev, used, per_order=True
+        )
 
     return {
         'instId': symbol,

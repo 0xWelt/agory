@@ -123,6 +123,13 @@ class Instrument:
             return min(limit or 10_000 * UNIT, 10_000 * UNIT)
         return limit
 
+    def limit_size(self, price: int, quantity: int) -> int:
+        """Maximum complete lots within both the available size and single order cap."""
+        cap = self.amount_cap(market=False)
+        if cap:
+            quantity = min(quantity, cap * UNIT // price)
+        return quantity - quantity % self.lot if quantity >= self.minimum else 0
+
     def check_amount(self, value: int, *, market: bool) -> None:
         cap = self.amount_cap(market=market)
         if cap and value > cap:

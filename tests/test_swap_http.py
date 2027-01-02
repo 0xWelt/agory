@@ -74,7 +74,8 @@ def test_signed_agents_swap_roundtrip_and_reconciliation():
             == '5'
         )
         assert (
-            a.get(ACCOUNT + 'max-size?tdMode=isolated&instId=' + SYM)['data'][0]['maxBuy'] == '55'
+            a.get(ACCOUNT + 'max-size?tdMode=isolated&instId=' + SYM)['data'][0]['maxBuy']
+            == '53.921568'
         )
         oid = a.post(place, dict(LONG, clOrdId='swap1'))['data'][0]['ordId']
         assert a.get(TRADE + 'order?instId=' + SYM + '&clOrdId=swap1')['data'][0]['ordId'] == oid
@@ -153,8 +154,8 @@ def test_mixed_batch_code_hedging_and_close_lock():
         contracts = private_data(
             ex, 'a', ACCOUNT + 'max-size', {'tdMode': 'isolated', 'instId': SYM}
         )[0]
-        assert contracts['maxBuy'] == '400'
-        assert contracts['maxSell'] == '100'
+        assert contracts['maxBuy'] == '392.156862'
+        assert contracts['maxSell'] == '102.040816'
         order = dict(LONG, posSide='long')
         items = [
             order,
