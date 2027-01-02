@@ -93,7 +93,7 @@ def fee_groups(ex: Exchange) -> dict[str, str]:
     An ungrouped schedule remains queryable by instrument or family.
     """
     slots = {False: iter(('12', '13', '14')), True: iter(('4', '5'))}
-    rates: dict[tuple[bool, int, int], str] = {(False, 0, 0): '11'}
+    rates: dict[tuple[bool, int, int, bool], str] = {(False, 0, 0, False): '11'}
     groups = {}
     with ex.store.lock:
         instruments = {m.symbol: m for m in ex.store.records(Instrument)}
@@ -101,7 +101,7 @@ def fee_groups(ex: Exchange) -> dict[str, str]:
             "SELECT key FROM events WHERE kind='Instrument' GROUP BY key ORDER BY MIN(seq)"
         ):
             m = instruments[row[0]]
-            rate = (m.swap, m.maker, m.taker)
+            rate = (m.swap, m.maker, m.taker, m.rpi is not None)
             if rate not in rates:
                 rates[rate] = next(slots[m.swap], '')
             groups[m.symbol] = rates[rate]
@@ -124,6 +124,8 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
         'tickSz': fmt(m.tick),
         'lotSz': fmt(m.lot),
         'minSz': fmt(m.minimum),
+        'rpiMinLevel': str(m.rpi.levels) if m.rpi else '',
+        'rpiMinPxBand': str(m.rpi.bps) if m.rpi else '',
         'state': 'live' if m.enabled else 'suspend',
         'ctVal': '1' if swap else '',
         'ctMult': '1' if swap else '',

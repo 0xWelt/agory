@@ -137,6 +137,20 @@ The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-p
 
 Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
 
+## Retail price improvement
+
+A local operator can enable [RPI](https://www.okx.com/help/okx-retail-price-improvement-program-rpi) for a USDT instrument in the Python engine. The market is disabled for RPI until configured. The maker roster contains existing simulated accounts. Parameters are local market settings.
+
+```python
+ex.configure_rpi('BTC-USDT', ('maker',), levels=3, bps=20)
+```
+
+Read `rpiMinLevel` and `rpiMinPxBand` on public instruments and `rpi` on account instruments. Permission `0` means disabled, `1` allows no maker quotes and `2` allows maker quotes. The simulator uses the ordinary maker fee for `feeGroup[].rpiMaker`. Minimum notionals are [500 USD on spot and 5,000 USD on perpetuals](https://www.okx.com/docs-v5/log_en/#2026-09-15), treating one simulated USDT as one USD. A quantity amendment rechecks the minimum. A price-only amendment skips this check.
+
+Use `ordType="rpi"` to place a post-only maker order without TP/SL or reduce-only. A failed price check cancels with source 45. Use `rpiPxRound=true` to request the nearest eligible passive tick. The initial adjustment has `amendSource="6"` in the private orders stream. Local spacing failures on amendment use the post-only amendment error. The RPI-specific rejection details for amendments remain unverified.
+
+Limit, market, IOC and FOK takers can set `rpiTakerAccess=true` on REST and WebSocket single or batch orders. Repeat this boolean on each amendment. Ordinary liquidity wins at an equal price. RPI fills have public trade source `1` and contribute to trade candles. Ordinary books, best quotes and internal reference prices exclude RPI. These operations use the local writer queue. No exchange-specific speed bump timing is assumed.
+
 ## Trigger orders
 
 After a spot trade establishes a last price, sign [a trigger instruction](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-post-place-algo-order) as you would a regular order. For a market last traded at 100, this example submits a limit buy at 104 once the last trade reaches or exceeds 105.
