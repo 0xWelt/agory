@@ -167,7 +167,7 @@ def _instructions(path: str) -> Schema:
         item['properties']['attachAlgoOrds'] = {
             'type': 'array',
             'minItems': 1,
-            'maxItems': 1,
+            'maxItems': 11,
             'items': {**_object(keys), 'additionalProperties': False},
         }
     if path == algo.PLACE:
@@ -295,7 +295,7 @@ def _components() -> dict[str, Schema]:
         'AmendReceipt': _object('ordId clOrdId ts sCode sMsg reqId subCode'),
         'CancelReceipt': _object('ordId clOrdId ts sCode sMsg'),
         'StrategyOrder': _object(
-            'callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
+            'amendPxOnTriggerType callbackRatio callbackSpread activePx moveTriggerPx closeFraction tpTriggerPx tpTriggerPxType tpOrdPx slTriggerPx slTriggerPxType slOrdPx tgtCcy reduceOnly instType instId algoId algoClOrdId clOrdId ordId tdMode ccy posSide lever side sz ordType state triggerPx triggerPxType ordPx advanceOrdType actualSz actualPx actualSide triggerTime tag last failCode tradeQuoteCcy cTime uTime',
             ordIdList=_array({'type': 'string'}),
             subAlgoIdList=_array({'type': 'string'}),
             attachAlgoOrds=_array({'type': 'object'}),

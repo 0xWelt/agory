@@ -325,6 +325,8 @@ def row(order: Trigger, *, event: bool = False) -> Row:
             reduceOnly='true' if order.reduce_only else 'false',
             tgtCcy=stops.target_currency(order),
         )
+    if order.group and order.stops[0].name == 'sl':
+        value['amendPxOnTriggerType'] = '1' if order.cost_stop else '0'
     if not event:
         value['closeFraction'] = '1' if order.full_close else ''
     if event:

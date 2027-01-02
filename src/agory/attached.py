@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from agory import stops, trailing
+from agory import split, stops, trailing
 from agory.book import Attachment
 from agory.models import UNIT, ExchangeError, fixed, fmt
 from agory.trigger import lookup, save
@@ -18,9 +18,9 @@ if TYPE_CHECKING:
 
 type Row = dict[str, str]
 LEG = 'tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx'
-FIELDS = 'attachAlgoClOrdId ' + LEG + ' ' + trailing.FIELDS
+FIELDS = 'attachAlgoClOrdId sz amendPxOnTriggerType ' + LEG + ' ' + trailing.FIELDS
 CHANGES = (
-    'attachAlgoClOrdId attachAlgoId '
+    'attachAlgoClOrdId attachAlgoId sz amendPxOnTriggerType '
     + stops.CHANGES
     + ' newTpOrdKind newActivePx newCallbackRatio newCallbackSpread'
 )
@@ -55,8 +55,10 @@ def _claim(ex: Exchange, order: Order, item: Attachment, *, active: bool) -> Non
 
 
 def parse(raw: object, *, amend: bool = False) -> tuple[Attachment, ...]:
-    if not isinstance(raw, list) or len(raw) != 1:
-        raise ExchangeError('51000', 'Expected one attached instruction')
+    if not isinstance(raw, list) or not raw:
+        raise ExchangeError('51000', 'Expected a non-empty attachment array')
+    if len(raw) > 11:
+        raise ExchangeError('51086', 'Too many attachments')
     fields = set((CHANGES if amend else FIELDS).split())
     result = []
     for data in raw:
@@ -122,6 +124,7 @@ def prepare(ex: Exchange, market: Instrument, order: Order, items: tuple[Attachm
         raise ExchangeError('51333', 'Closing orders cannot attach TP/SL')
     if order.kind == 'market' and not market.swap and order.buying != bool(order.budget):
         raise ExchangeError('51044', 'Unsupported market quantity unit for TP/SL')
+    split.check(market, order, items)
     linked = []
     for item in items:
         _validate(ex, market, order, item)
@@ -138,13 +141,15 @@ def prepare(ex: Exchange, market: Instrument, order: Order, items: tuple[Attachm
 def _updated(item: Attachment, changes: Row) -> Attachment | None:
     fields = dict(item.fields)
     for key, value in changes.items():
-        if key.startswith('new'):
+        if key in ('sz', 'amendPxOnTriggerType'):
+            fields[key] = value
+        elif key.startswith('new'):
             name = key[3].lower() + key[4:]
             fields[name] = value
     for leg in ('tp', 'sl'):
         if '0' in (fields.get(leg + 'OrdPx'), fields.get(leg + 'TriggerPx')):
             fields = {k: v for k, v in fields.items() if not k.startswith(leg)}
-    if not fields.keys() - {'attachAlgoClOrdId'}:
+    if not fields.keys() - {'attachAlgoClOrdId', 'sz', 'amendPxOnTriggerType'}:
         return None
     return replace(item, fields=tuple(sorted(fields.items())))
 
@@ -153,9 +158,10 @@ def amend(ex: Exchange, market: Instrument, order: Order, changes: tuple[Attachm
     if changes and not order.attachments:
         raise ExchangeError('51538', 'Order was placed without attached protection')
     items = list(order.attachments)
+    changed = set()
     for change in changes:
         p = dict(change.fields)
-        if not any(k.startswith('new') for k in p):
+        if not any(k.startswith('new') or k in ('sz', 'amendPxOnTriggerType') for k in p):
             raise ExchangeError('51500', 'Missing amendment')
         for i, current in enumerate(items):
             if p.get('attachAlgoId'):
@@ -165,6 +171,9 @@ def amend(ex: Exchange, market: Instrument, order: Order, changes: tuple[Attachm
                     current.fields
                 ).get('attachAlgoClOrdId')
             if match:
+                if current.id in changed:
+                    raise ExchangeError('51539', 'Duplicate amendment target')
+                changed.add(current.id)
                 updated = _updated(current, p)
                 if updated:
                     items[i] = updated
@@ -174,6 +183,7 @@ def amend(ex: Exchange, market: Instrument, order: Order, changes: tuple[Attachm
                 break
         else:
             raise ExchangeError('51527', 'Attached order does not exist')
+    split.check(market, order, tuple(items))
     for item in items:
         _validate(ex, market, order, item)
     return replace(order, attachments=tuple(items))
@@ -185,7 +195,7 @@ def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) 
     fields.update(
         instId=market.symbol,
         tdMode=order.mode,
-        sz=fmt(order.filled),
+        sz=fields.get('sz', fmt(order.filled)),
         side='sell' if order.buying else 'buy',
         algoClOrdId=client,
         tag=order.tag,
@@ -203,6 +213,8 @@ def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) 
         strategy = stops.place(ex, order.owner, market, fields)
     if not market.swap and not order.buying:
         strategy = replace(strategy, target='base_ccy')
+    if len(order.attachments) > 1:
+        strategy = split.protect(strategy, order, dict(item.fields))
     save(ex, strategy)
 
 
@@ -213,7 +225,7 @@ def finish(ex: Exchange, order: Order) -> Order:
     for item in order.attachments:
         completed = item
         _claim(ex, order, item, active=False)
-        if order.filled:
+        if order.filled and (len(order.attachments) == 1 or order.state == 'filled'):
             try:
                 _activate(ex, order, item, market)
             except ExchangeError as exc:
