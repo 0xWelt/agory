@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from agory import bands, caa, market_orders, tiers, twap
+from agory import bands, caa, iceberg, market_orders, tiers, twap
 from agory.book import Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
@@ -977,6 +977,7 @@ def tick(ex: Exchange) -> Receipt:
         now = ex.store.clock()
         caa.expire(ex, now)
         next_reprice = twap.run(ex, now)
+        iceberg.run(ex, now)
         for market in ex.store.records(Instrument):
             bands.sample(ex, market, now)
             if market.swap:

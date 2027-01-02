@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS armed(
 CREATE INDEX IF NOT EXISTS by_threshold ON armed(symbol,rising,threshold);
 CREATE TABLE IF NOT EXISTS timed (id INTEGER PRIMARY KEY,due INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS timed_deadlines ON timed(due);
+CREATE TABLE IF NOT EXISTS iceberg_quotes(id INTEGER PRIMARY KEY);
 """
 
 
@@ -49,6 +50,21 @@ class Slices:
     filled: int = 0
     value: int = 0
     count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Ice:
+    amount: int
+    limit: int
+    visible: int
+    preference: str
+    start: str
+    started: bool
+    children: tuple[str, ...] = ()
+    stopping: bool = False
+    count: int = 0
+    filled: int = 0
+    value: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +112,7 @@ class Trigger:
     chase: Chase | None = None
     spawned: str = ''
     slices: Slices | None = None
+    ice: Ice | None = None
 
     @property
     def active(self) -> bool:
@@ -127,6 +144,12 @@ def update(db: sqlite3.Connection, order: Trigger) -> None:
     # key is a second, private index entry for the stop-loss of the same order.
     # The journal and all client-facing IDs always use the original positive ID.
     db.execute('DELETE FROM armed WHERE id IN (?,?)', (key, -key))
+    if order.ice and (order.ice.started or not order.active):
+        if order.active:
+            db.execute('INSERT OR IGNORE INTO iceberg_quotes VALUES(?)', (key,))
+        else:
+            db.execute('DELETE FROM iceberg_quotes WHERE id=?', (key,))
+        return
     if order.state != 'live' or order.kind == 'chase':
         return
     if order.stops:
@@ -153,6 +176,7 @@ def update(db: sqlite3.Connection, order: Trigger) -> None:
 def rebuild(db: sqlite3.Connection) -> None:
     db.execute('DELETE FROM armed')
     db.execute('DELETE FROM timed')
+    db.execute('DELETE FROM iceberg_quotes')
     decode = decoder(Trigger).decode
     for row in db.execute("""SELECT e.payload FROM latest l JOIN events e USING(seq)
             WHERE l.kind='Trigger' AND l.active=1"""):

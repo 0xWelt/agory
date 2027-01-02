@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 from typing import TypedDict, Unpack
 
-from agory import attached, bands, chase, market_orders, pending, spot, swap, trigger
+from agory import attached, bands, chase, iceberg, market_orders, pending, spot, swap, trigger
 from agory.book import STP_MODES, Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
@@ -94,6 +94,8 @@ class Exchange(swap.SwapLedger):
         if order.source == chase.SOURCE:
             # Preserve the adjacent Order/Fill events used by the private stream.
             chase.on_child(self, order)
+        elif order.source == '13' and order.kind == 'limit':
+            iceberg.on_child(self, order)
         if order.attachments and not order.active:
             order = attached.finish(self, order)
         self.store.put(order.id, order, owner=order.owner, symbol=order.symbol, active=order.active)
@@ -138,7 +140,7 @@ class Exchange(swap.SwapLedger):
             if not current.active:
                 raise ExchangeError('51503', 'Order already completed')
             original = current
-            if current.kind == 'market' or current.source == chase.SOURCE:
+            if current.kind == 'market' or current.source in (chase.SOURCE, '13'):
                 raise ExchangeError('51506', 'Order modification unavailable for the order type.')
             if price is None and size is None and not attachments:
                 raise ExchangeError('51000', 'Missing new price or size')

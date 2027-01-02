@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.concurrency import run_in_threadpool
 
-from agory import algo, trailing, twap
+from agory import algo, iceberg, trailing, twap
 from agory.book import Order
 from agory.cash_stream import cash_updates
 from agory.codec import decoder
@@ -114,7 +114,7 @@ def order_changes(
 
 def _strategy_frame(owner: str, arg: dict[str, str], order: Trigger, now: int) -> Frame | None:
     advanced = arg['channel'] == 'algo-advance'
-    if advanced != (order.kind in (trailing.KIND, twap.KIND)):
+    if advanced != (order.kind in (trailing.KIND, twap.KIND, iceberg.KIND)):
         return None
     if arg.get('algoId', order.id) != order.id or arg.get('instId', order.symbol) != order.symbol:
         return None
