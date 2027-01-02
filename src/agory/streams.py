@@ -220,7 +220,13 @@ def _snapshot(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[F
         changed = []
         for row in rows:
             if isinstance(row, dict):
-                for field_name in ('initPxLmtPct', 'floatPxLmtPct', 'maxPxLmtPct'):
+                for field_name in (
+                    'initPxLmtPct',
+                    'floatPxLmtPct',
+                    'maxPxLmtPct',
+                    'rpiMinLevel',
+                    'rpiMinPxBand',
+                ):
                     row.pop(field_name, None)
                 row.pop('maxLmtAmt', None)
                 row.pop('maxMktAmt', None)

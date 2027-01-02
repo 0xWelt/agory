@@ -108,6 +108,14 @@ def order_changes(
             continue
         fill = decoder(Fill).decode(event['execution']) if event['execution'] else None
         row = order_event(order, fill if fill and fill.order_id == order.id else None)
+        if order.rpi_rounded and order.active and not fill:
+            if order.amend_result:
+                row['amendSource'] = '6'
+            else:
+                # The exchange emits its automatic amendment before the
+                # ordinary live notification. Both refer to the same order.
+                adjusted = dict(row, amendSource='6', amendResult='0')
+                frames.append({'arg': dict(arg, uid=owner), 'data': [adjusted]})
         frames.append({'arg': dict(arg, uid=owner), 'data': [row]})
     return frames, rows[-1]['seq'] if len(rows) == PAGE else end
 

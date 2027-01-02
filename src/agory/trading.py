@@ -64,27 +64,34 @@ PRIVATE_POST = (
     + algo.WRITE
     + (caa.PATH, account_mode.SWITCH, account_mode.FEE_TYPE)
 )
+RPI_FLAGS = {'rpiTakerAccess', 'rpiPxRound'}
 SYMBOL = {'instId'}
 IDENTITY = SYMBOL | {'ordId', 'clOrdId'}
-PLACE = SYMBOL | {
-    'tdMode',
-    'attachAlgoOrds',
-    'side',
-    'ordType',
-    'sz',
-    'px',
-    'tgtCcy',
-    'banAmend',
-    'pxAmendType',
-    'tradeQuoteCcy',
-    'clOrdId',
-    'tag',
-    'stpMode',
-    'posSide',
-    'reduceOnly',
-    'ccy',
-}
-AMEND = IDENTITY | {'pxAmendType', 'newSz', 'newPx', 'reqId', 'cxlOnFail', 'attachAlgoOrds'}
+PLACE = (
+    SYMBOL
+    | RPI_FLAGS
+    | {
+        'tdMode',
+        'attachAlgoOrds',
+        'side',
+        'ordType',
+        'sz',
+        'px',
+        'tgtCcy',
+        'banAmend',
+        'pxAmendType',
+        'tradeQuoteCcy',
+        'clOrdId',
+        'tag',
+        'stpMode',
+        'posSide',
+        'reduceOnly',
+        'ccy',
+    }
+)
+AMEND = (
+    IDENTITY | RPI_FLAGS | {'pxAmendType', 'newSz', 'newPx', 'reqId', 'cxlOnFail', 'attachAlgoOrds'}
+)
 
 
 def _invalid(message: str) -> ExchangeError:
@@ -143,7 +150,7 @@ def _params(ex: Exchange, item: object, action: str, *, websocket: bool) -> dict
             continue
         if key == 'attachAlgoOrds':
             raise _invalid('Unsupported WebSocket order parameter')
-        if key in ('cxlOnFail', 'reduceOnly', 'banAmend'):
+        if key in ('cxlOnFail', 'reduceOnly', 'banAmend') or key in RPI_FLAGS:
             if not isinstance(value, bool):
                 raise _invalid(f'Expected boolean {key}')
             p[key] = 'true' if value else 'false'
@@ -171,6 +178,8 @@ def _duplicate_amend(ex: Exchange, owner: str, items: list[object], *, websocket
 
 
 def _check_mode(symbol: str, p: Mapping[str, str]) -> None:
+    if p.get('ordType') == 'rpi' and p.get('reduceOnly') == 'true':
+        raise ExchangeError('54039', 'RPI orders cannot be reduce-only')
     if inst_type(symbol) == 'SWAP':
         if (
             p.get('tdMode') not in ('cross', 'isolated')
@@ -234,6 +243,8 @@ def _execute(
                 pos_side=p.get('posSide', 'net'),
                 reduce_only=p.get('reduceOnly') == 'true',
                 ban_amend=p.get('banAmend') == 'true',
+                rpi_taker_access=p.get('rpiTakerAccess') == 'true',
+                rpi_px_round=p.get('rpiPxRound') == 'true',
                 amend_price=p.get('pxAmendType') == '1',
                 attachments=attachments,
                 command_id=token,
@@ -256,6 +267,8 @@ def _execute(
                     request_id=row['reqId'],
                     attachments=attachments,
                     cancel_on_fail=p.get('cxlOnFail') == 'true',
+                    rpi_taker_access=p.get('rpiTakerAccess') == 'true',
+                    rpi_px_round=p.get('rpiPxRound') == 'true',
                     amend_price=p.get('pxAmendType') == '1',
                     command_id=token,
                 )
@@ -751,7 +764,12 @@ def _fees(ex: Exchange, p: Mapping[str, str]) -> list[Row]:
         group = groups[symbol]
         if 'groupId' in p and group != p['groupId']:
             continue
-        schedules[group] = {'groupId': group, 'maker': fmt(-m.maker), 'taker': fmt(-m.taker)}
+        schedules[group] = {
+            'groupId': group,
+            'maker': fmt(-m.maker),
+            'taker': fmt(-m.taker),
+            'rpiMaker': fmt(-m.maker) if m.rpi else '',
+        }
     if not schedules:
         return []
     # The deprecated flat rates cannot describe multiple distinct schedules.

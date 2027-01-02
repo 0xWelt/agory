@@ -84,7 +84,7 @@ _ENUMS = {
     'mgnMode': ['isolated', 'cross'],
     'posSide': ['net', 'long', 'short'],
     'posMode': ['net_mode', 'long_short_mode'],
-    'ordType': ['limit', 'post_only', 'ioc', 'fok', 'market', 'optimal_limit_ioc'],
+    'ordType': ['limit', 'post_only', 'ioc', 'fok', 'market', 'optimal_limit_ioc', 'rpi'],
     'stpMode': ['cancel_maker', 'cancel_taker', 'cancel_both'],
     'tgtCcy': ['base_ccy', 'quote_ccy'],
 }
@@ -145,7 +145,15 @@ def _field(field: str, *, body: bool = False) -> Schema:
         info['description'] = _DESCRIPTIONS[field]
     if field in _ENUMS and (body or field != 'ordType'):
         info['enum'] = _ENUMS[field]
-    if field in ('autoCxl', 'cxlOnFail', 'reduceOnly', 'banAmend', 'cxlOnClosePos'):
+    if field in (
+        'autoCxl',
+        'cxlOnFail',
+        'reduceOnly',
+        'banAmend',
+        'cxlOnClosePos',
+        'rpiTakerAccess',
+        'rpiPxRound',
+    ):
         info['type'] = 'boolean'
     elif body and field == 'type':
         info['enum'] = ['add', 'reduce']
@@ -173,6 +181,15 @@ def _instructions(path: str) -> Schema:
         rules = []
         if action == 'order':
             item['required'] = ['instId', 'tdMode', 'ordType', 'side', 'sz']
+            rules.append(
+                {
+                    'if': {'properties': {'ordType': {'const': 'rpi'}}},
+                    'then': {
+                        'not': {'required': ['attachAlgoOrds']},
+                        'properties': {'reduceOnly': {'const': False}},
+                    },
+                }
+            )
             rules.append(
                 {
                     'if': {'properties': {'ordType': {'enum': ['market', 'optimal_limit_ioc']}}},
@@ -459,13 +476,13 @@ def _components() -> dict[str, Schema]:
     )
     listing = 'initPxLmtPct floatPxLmtPct maxPxLmtPct instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
     return {
-        'Instrument': _object(listing, instIdCode=integer),
+        'Instrument': _object(listing + ' rpiMinLevel rpiMinPxBand', instIdCode=integer),
         'AccountInstrument': _object(
-            listing, instIdCode=integer, tradeQuoteCcyList=_array({'type': 'string'})
+            listing + ' rpi', instIdCode=integer, tradeQuoteCcyList=_array({'type': 'string'})
         ),
         'FeeRates': _object(
             'level ts instType maker taker makerU takerU',
-            feeGroup=_array(_object('groupId maker taker')),
+            feeGroup=_array(_object('groupId maker taker rpiMaker')),
         ),
         'Book': _object('ts', asks=levels, bids=levels, seqId=integer),
         'FullBook': _object('ts', asks=levels, bids=levels),

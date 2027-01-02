@@ -413,6 +413,11 @@ class Exchange(swap.SwapLedger):
     def _execute(self, market: Instrument, taker: Order, matched: Plan) -> None:
         settlement = swap if market.swap else spot
         taker = settlement.reserve(self, market, taker, matched)
+        # A crossing post-only order was never available to takers. Record
+        # only the terminal notification, including when it had protection.
+        if matched.cancel_reason == 'post_only':
+            self._cancel(taker, 'post_only')
+            return
         self._save(taker)
         for action in matched.actions:
             maker = action.maker

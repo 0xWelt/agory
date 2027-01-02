@@ -245,11 +245,16 @@ def account_data(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> l
         _fields(p, {'instType', 'instFamily', 'instId'})
         if p.get('instType') == 'SWAP' and ex.account(owner).level == '1':
             return []
-        return [
-            dict(r, tradeQuoteCcyList=[r['quoteCcy']] if r['instType'] == 'SPOT' else [])
-            for r in public_data(ex, '/api/v5/public/instruments', p)
-            if isinstance(r, dict)
-        ]
+        result = []
+        for row in public_data(ex, '/api/v5/public/instruments', p):
+            if isinstance(row, dict):
+                policy = ex.instrument(str(row['instId'])).rpi
+                row.pop('rpiMinLevel', None)
+                row.pop('rpiMinPxBand', None)
+                row['rpi'] = '0' if not policy else '2' if owner in policy.makers else '1'
+                row['tradeQuoteCcyList'] = [row['quoteCcy']] if row['instType'] == 'SPOT' else []
+                result.append(row)
+        return result
     if p.get('instType', 'SWAP') != 'SWAP':
         raise ExchangeError('51000', 'Expected SWAP')
     if path in (ACCOUNT + 'leverage-info', ACCOUNT + 'adjust-leverage-info'):
