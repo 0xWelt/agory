@@ -568,26 +568,56 @@ def fill_row(ex: Exchange, fill: Fill) -> Row:
     return row
 
 
+def _currencies(ccy: str) -> list[str]:
+    codes = ccy.split(',')
+    if len(codes) > 20:
+        raise _invalid('Too many currencies')
+    return [asset_code(code) for code in dict.fromkeys(codes)]
+
+
 def _balances(ex: Exchange, owner: str, ccy: str) -> list[Balance]:
     if ccy:
-        codes = ccy.split(',')
-        if len(codes) > 20:
-            raise _invalid('Too many currencies')
         return [
             b
-            for code in dict.fromkeys(codes)
-            if (b := ex.store.get(Balance, f'{owner}:{asset_code(code)}')) is not None
+            for code in _currencies(ccy)
+            if (b := ex.store.get(Balance, f'{owner}:{code}')) is not None
         ]
     return [b for b in ex.store.records(Balance, owner=owner) if b.total]
 
 
 def account_row(ex: Exchange, owner: str, ccy: str = '') -> Row:
-    ex.account(owner)
-    now = str(ex.store.clock())
-    balances = _balances(ex, owner, ccy)
-    positions = ex.positions(owner)
-    details = [swap_account.balance_row(ex, b, now, positions) for b in balances]
-    return {'uTime': now, 'totalEq': '', 'adjEq': '', 'ordFroz': '', 'details': details}
+    with ex.store.transaction():
+        futures = ex.account(owner).level == '2'
+        now = ex.store.clock()
+        positions = ex.positions(owner)
+        rows = ex.store.records(Balance, owner=owner)
+        all_balances = [b for b in rows if b.total]
+        if ccy:
+            index = {b.currency: b for b in rows}
+            balances = [index[code] for code in _currencies(ccy) if code in index]
+        else:
+            balances = all_balances
+        total, by_currency = valuation.dollars(ex, all_balances, positions, now)
+        details = [
+            swap_account.balance_row(
+                ex,
+                b,
+                str(now),
+                positions,
+                futures=futures,
+                usd=valuation.display_usd(by_currency.get(b.currency, 0)),
+            )
+            for b in balances
+        ]
+        isolated = swap_account.isolated_equity(positions) if futures else ''
+        return {
+            'uTime': str(now),
+            'totalEq': total,
+            'isoEq': isolated,
+            'adjEq': '',
+            'ordFroz': '',
+            'details': details,
+        }
 
 
 def _withdrawals(ex: Exchange, owner: str, ccy: str) -> list[Row]:

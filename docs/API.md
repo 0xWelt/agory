@@ -172,6 +172,15 @@ The [position ID](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-p
 
 Time filters include `begin` and `end`. Order eligibility uses completion time, but explicit time filters use creation time. The simulator counts three months back on the UTC calendar, clamping to the last day of a shorter month. These windows affect query visibility only. The journal retains all events, including internal holds and releases, which are excluded from account bills. Initial simulated credits appear as transfers in.
 
+The trading [balance](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-balance)
+and account channel report `totalEq` for the trading wallet only, including
+unrealized PnL. A currency filter restricts the rows in `details`. The total
+still covers the account. Each `eqUsd` uses the same internal conversion as
+[asset valuation](#funding-account). A missing rate leaves the affected
+value and total empty. Known values in other currencies remain visible.
+In Futures mode `isoEq` includes isolated margin and its unrealized PnL.
+The isolated part of each currency's PnL appears in `isoUpl`.
+
 ## Sub-accounts
 
 Use a master account's IP-bound trade key to
