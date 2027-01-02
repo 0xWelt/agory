@@ -15,6 +15,7 @@ from agory.ws import OPS
 from tests.okx import CANDLES, EXAMPLE_FIELDS, EXPIRING, REST, WS, check_row, fields, required
 from tests.test_move_api import ROOT, instruction, seed_http
 from tests.test_private_http import signed
+from tests.test_ratios import seed_top
 
 
 if TYPE_CHECKING:
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 
 
 OBJECTS = {'R61', 'R92'}
-SERIES = {'R93', 'R94', 'R95', 'R96'}
+SERIES = {'R93', 'R94', 'R95', 'R96', 'R97', 'R98', 'R99', 'R100'}
 
 
 def test_reference_inventory() -> None:
@@ -393,6 +394,56 @@ def _move_examples(wire: Wire, ex: Exchange, auth: Identity) -> None:
     wire.seen.update(master.seen)
 
 
+def _top_examples(wire: Wire, ex: Exchange) -> None:
+    symbol = seed_top(ex)
+    for endpoint in (
+        'long-short-account-ratio-contract-top-trader',
+        'long-short-position-ratio-contract-top-trader',
+    ):
+        wire.send('rubik/stat/contracts/' + endpoint, {'instId': symbol})
+
+
+def _read_examples(wire: Wire, ex: Exchange) -> None:
+    live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
+    values = {
+        'index': SPOT,
+        'ccy': 'BTC',
+        'lever': '5',
+        'sz': '1',
+        'instId': SWAP,
+        'instType': 'SWAP',
+        'mgnMode': 'isolated',
+        'tdMode': 'isolated',
+    }
+    for operation, case in REST.items():
+        if not operation.startswith('GET '):
+            continue
+        endpoint = operation.removeprefix('GET /api/v5/')
+        if (
+            endpoint in ('public/funding-rate-history', 'account/move-positions-history')
+            or endpoint.endswith('-top-trader')
+            or case['id'] in wire.seen
+        ):
+            continue
+        query = {k: values[k] for k in required(case['params'])}
+        if 'index-' in endpoint and endpoint != 'market/index-components':
+            query['instId'] = SPOT
+        if endpoint == 'trade/order':
+            query.update(instId=SPOT, ordId=live)
+        if endpoint in ('account/leverage-info', 'account/adjust-leverage-info'):
+            query.update(instId=SWAP)
+        if endpoint.startswith(('trade/orders-history', 'trade/fills-history')):
+            query.update(instType='SPOT')
+        query.update(
+            {
+                'rubik/stat/taker-volume': {'instType': 'SPOT'},
+                'public/insurance-fund': {'instFamily': SPOT},
+                'public/position-tiers': {'instFamily': SPOT, 'tier': '1'},
+            }.get(endpoint, {})
+        )
+        wire.send(endpoint, query)
+
+
 def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
     app = create_app()
     with TestClient(app, client=('127.0.0.1', 2345)) as web:
@@ -428,43 +479,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
         _strategies(wire)
         _funding(wire)
         _subaccounts(wire, ex)
-        live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
-        values = {
-            'index': SPOT,
-            'ccy': 'BTC',
-            'lever': '5',
-            'sz': '1',
-            'instId': SWAP,
-            'instType': 'SWAP',
-            'mgnMode': 'isolated',
-            'tdMode': 'isolated',
-        }
-        for operation, case in REST.items():
-            if not operation.startswith('GET '):
-                continue
-            endpoint = operation.removeprefix('GET /api/v5/')
-            if (
-                endpoint in ('public/funding-rate-history', 'account/move-positions-history')
-                or case['id'] in wire.seen
-            ):
-                continue
-            query = {k: values[k] for k in required(case['params'])}
-            if 'index-' in endpoint and endpoint != 'market/index-components':
-                query['instId'] = SPOT
-            if endpoint == 'trade/order':
-                query.update(instId=SPOT, ordId=live)
-            if endpoint in ('account/leverage-info', 'account/adjust-leverage-info'):
-                query.update(instId=SWAP)
-            if endpoint.startswith(('trade/orders-history', 'trade/fills-history')):
-                query.update(instType='SPOT')
-            query.update(
-                {
-                    'rubik/stat/taker-volume': {'instType': 'SPOT'},
-                    'public/insurance-fund': {'instFamily': SPOT},
-                    'public/position-tiers': {'instFamily': SPOT, 'tier': '1'},
-                }.get(endpoint, {})
-            )
-            send(endpoint, query)
+        _read_examples(wire, ex)
         with ex.store.lock:
             clock = ex.store.clock
             due = ex.swap_status(SWAP).next_funding_time
@@ -479,6 +494,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
                 ex.store.clock = clock
         send('public/funding-rate-history', {'instId': SWAP})
         _move_examples(wire, ex, app.state.identity)
+        _top_examples(wire, ex)
         assert wire.seen == {case['id'] for case in REST.values()}
 
 
