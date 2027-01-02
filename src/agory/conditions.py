@@ -65,6 +65,10 @@ class Trigger:
     spread: int = 0
     activation: int = 0
     extreme: int = 0
+    group: str = ''
+    entry_price: int = 0
+    cost_stop: bool = False
+    moved: bool = False
 
 
 def level(price: int) -> str:

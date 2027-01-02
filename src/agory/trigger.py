@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import swap, trailing
+from agory import split, swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -247,5 +247,7 @@ def _drain(ex: Exchange, points: deque[tuple[str, str, int, int]]) -> None:
                 item = replace(item, price=leg.price, actual_side=side)
             start = ex.store.sequence
             child = _place_child(ex, ex.instrument(symbol), item)
+            if child and item.group and item.actual_side == 'tp':
+                split.move_stop(ex, item)
             if child and child.actions:
                 points.extend(_points(ex, start))

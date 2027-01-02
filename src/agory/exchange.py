@@ -135,8 +135,10 @@ class Exchange(swap.SwapLedger):
                 current, updated=self.store.clock(), request_id=request_id, amend_result='0'
             )
             if attachments or current.attachments:
-                updated = attached.amend(self, market, replace(updated, price=px), attachments)
-                updated = replace(updated, price=current.price)
+                updated = attached.amend(
+                    self, market, replace(updated, price=px, size=qty), attachments
+                )
+                updated = replace(updated, price=current.price, size=current.size)
             if qty <= current.filled:
                 released = (swap if market.swap else spot).release(self, market, updated)
                 self._save(

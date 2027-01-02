@@ -154,13 +154,15 @@ Use `closeFraction="1"` instead of `sz` for one market-executed full-position st
 
 ## Attached protection
 
-The signed REST order and batch order routes accept one entry in `attachAlgoOrds` for absolute-price TP/SL, OCO or a trailing stop. Identify the entry with `attachAlgoId` or `attachAlgoClOrdId` when amending. Use `newTpTriggerPx`, `newSlOrdPx` or the other fields listed by the amendment schema. After activation, use the strategy ID or the original `attachAlgoClOrdId` as `algoClOrdId`. The ordinary order's `clOrdId` is independent.
+The signed REST order and batch order routes accept an entry in `attachAlgoOrds` for absolute-price TP/SL, OCO or a trailing stop. Identify the entry with `attachAlgoId` or `attachAlgoClOrdId` when amending. Use `newTpTriggerPx`, `newSlOrdPx` or the other fields listed by the amendment schema. After activation, use the strategy ID or the original `attachAlgoClOrdId` as `algoClOrdId`. The ordinary order's `clOrdId` is independent.
 
 ```json
 {"instId":"BTC-USDT","tdMode":"cash","side":"buy","ordType":"limit","sz":"3","px":"100","attachAlgoOrds":[{"attachAlgoClOrdId":"cover1","tpTriggerPx":"110","tpOrdPx":"109","slTriggerPx":"95","slOrdPx":"-1"}]}
 ```
 
 A live partially filled order keeps its attachment pending. On full execution or [cancellation of a partly filled parent](https://www.okx.com/help/okx-announcement-on-optimizing-order-placement-for-order-attached-take), protection is submitted for the executed amount. A cancellation without any execution creates no strategy. Reconcile through the order detail and strategy history. Check `failCode` and `failReason` on the attachment if the parent filled but its protection could not be placed.
+
+A perpetual entry can split a take profit into two to ten conditional targets. Supply one `sz` per target, with total size equal to the entry, distinct `tpTriggerPx` values, one shared price source and `tpOrdPx="-1"`. A separate stop-loss object can use `amendPxOnTriggerType="1"` to move its trigger to the parent's average execution price when the first take profit triggers. Split protection waits for a complete fill. Canceling the unexecuted part of a partially filled split entry does not arm it.
 
 ## Trailing stops
 
