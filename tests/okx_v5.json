@@ -601,6 +601,24 @@
       "reference": "order-book-trading-market-data-get-24h-total-volume",
       "params": "",
       "data": "volUsd volCny ts"
+    },
+    "GET /api/v5/rubik/stat/trading-data/support-coin": {
+      "id": "R92",
+      "reference": "trading-statistics-rest-api-get-support-coin",
+      "params": "",
+      "data": "contract:array option:array spot:array"
+    },
+    "GET /api/v5/rubik/stat/taker-volume": {
+      "id": "R93",
+      "reference": "trading-statistics-rest-api-get-taker-volume",
+      "params": "!ccy !instType begin end period",
+      "data": "ts sellVol buyVol"
+    },
+    "GET /api/v5/rubik/stat/taker-volume-contract": {
+      "id": "R94",
+      "reference": "trading-statistics-rest-api-get-contract-taker-volume",
+      "params": "!instId period unit end begin limit",
+      "data": "ts sellVol buyVol"
     }
   },
   "ws": {

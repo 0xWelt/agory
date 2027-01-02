@@ -16,6 +16,7 @@ from agory import (
     move_api,
     moves,
     rsi,
+    stats,
     subaccounts,
     subkeys,
     trailing,
@@ -877,6 +878,17 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
     ):
         fields_by_name['instType']['enum'] = ['SWAP']
     _account_query(operation, path, fields_by_name)
+    if path in (stats.TAKER, stats.CONTRACT):
+        operation['description'] = 'Taker volumes in [ts, sellVol, buyVol] order, newest first.'
+        if path == stats.CONTRACT:
+            fields_by_name['period'].update(enum=list(stats.PERIODS), default='5m')
+            fields_by_name['unit'].update(enum=['0', '1', '2'], default='1')
+            fields_by_name['limit']['default'] = '100'
+            operation['description'] += ' Both time bounds are exclusive.'
+        else:
+            fields_by_name['period'].update(enum=list(stats.COIN_PERIODS), default='5m')
+            fields_by_name['instType']['enum'] = ['SPOT', 'CONTRACTS']
+            operation['description'] += ' Both time bounds are inclusive.'
     if name == 'insurance-fund':
         operation['description'] = 'USDT perpetual security fund movements over the last 30 days.'
         fields_by_name['type']['enum'] = list(fund.TYPES)
@@ -919,6 +931,12 @@ def _switch_info() -> Schema:
 
 def _response_data(path: str, *, write: bool) -> Schema:
     # The underlying example is a nested array. The index-components data is an object.
+    if path == stats.COINS:
+        return _object(
+            '', **{name: _array({'type': 'string'}) for name in ('spot', 'contract', 'option')}
+        )
+    if path in (stats.TAKER, stats.CONTRACT):
+        return _array({**_array({'type': 'string'}), 'minItems': 3, 'maxItems': 3})
     if path == account_mode.PRECHECK:
         return _array(_switch_info())
     if path == contract_data.UNDERLYING:

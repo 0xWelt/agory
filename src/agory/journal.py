@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agory import conditions, rollups
+from agory import conditions, flows, rollups
 from agory.bands import BandQuote
 from agory.book import Order, OrderBook
 from agory.codec import decoder, encode_record
@@ -89,11 +89,12 @@ class Journal:
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=FULL')
-        self.db.executescript(_SCHEMA + rollups.SCHEMA + conditions.SCHEMA)
+        self.db.executescript(_SCHEMA + rollups.SCHEMA + conditions.SCHEMA + flows.SCHEMA)
         self.db.row_factory = sqlite3.Row
-        if rollups.missing(self.db):
+        if rollups.missing(self.db) or flows.missing(self.db):
             with self.transaction(write=True):
                 rollups.replay(self.db)
+                flows.replay(self.db)
 
     def pin(self) -> None:
         """A deferred BEGIN does not acquire its read snapshot until the first read."""
@@ -344,6 +345,8 @@ class Journal:
         if isinstance(record, (Trade, PricePoint)):
             assert seq is not None
             rollups.append(self.db, seq, symbol, record)
+            if isinstance(record, Trade):
+                flows.append(self.db, seq, record)
 
     def get[T](self, model: type[T], key: str) -> T | None:
         with self.lock:
@@ -493,7 +496,9 @@ class Journal:
         with self.transaction(write=True):
             self._books.clear()
             self.db.execute('DELETE FROM minutes')
+            self.db.execute('DELETE FROM taker_flow')
             rollups.replay(self.db)
+            flows.replay(self.db)
             self.db.execute('DELETE FROM latest')
             self.db.execute(
                 'INSERT OR REPLACE INTO latest SELECT kind,key,owner,symbol,active,seq FROM events ORDER BY seq'

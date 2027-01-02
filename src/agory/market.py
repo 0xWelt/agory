@@ -4,7 +4,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 from zlib import crc32
 
-from agory import bands, contract_data, fund, valuation
+from agory import bands, contract_data, fund, stats, valuation
 from agory.bars import DAY, interval, number, recent_start
 from agory.depth import DepthView
 from agory.history import months_ago
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 PUBLIC_PATHS = (
     *SWAP_PATHS,
+    *stats.PATHS,
     bands.PATH,
     *contract_data.PATHS,
     fund.PATH,
@@ -44,6 +45,7 @@ type Row = dict[str, object] | list[str]
 
 _BARS = '!instId bar after before limit'
 PUBLIC_PARAMS = {
+    **stats.PARAMS,
     'time': '',
     'insurance-fund': '!instType !instFamily type before after limit',
     'price-limit': '!instId',
@@ -287,6 +289,10 @@ def _validate(path: str, params: Mapping[str, str]) -> None:
         for key in ('instType', 'instFamily'):
             if not params.get(key):
                 raise ExchangeError('50014', f'Parameter {key} can not be empty.')
+    if path in stats.PATHS:
+        for key in required:
+            if not params.get(key):
+                raise ExchangeError('50014', f'{key} can\u2019t be empty')
     if any(not params.get(k) for k in required):
         raise ExchangeError('51000', 'Missing required market parameter')
     if params.get('bar', '').removesuffix('utc') == '5D':
@@ -303,6 +309,8 @@ def rpi_query(ex: Exchange, params: Mapping[str, str]) -> tuple[str, int]:
 def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
     """Return market rows. The transport owns the response envelope."""
     _validate(path, params)
+    if path in stats.PATHS:
+        return stats.snapshot(ex, path, params)
     if path == '/api/v5/market/platform-24-volume':
         return [_total_volume(ex)]
     if path == fund.PATH:
@@ -311,9 +319,8 @@ def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]
         return [bands.quote(ex, ex.instrument(params['instId']), ex.store.clock())]
     if path in contract_data.PATHS:
         return contract_data.reference_data(ex, path, params)
-    if path in SWAP_PATHS:
-        return swap_data(ex, path, params)
-    return _snapshot(ex, path, params)
+    handler = swap_data if path in SWAP_PATHS else _snapshot
+    return handler(ex, path, params)
 
 
 def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:

@@ -24,6 +24,10 @@ if TYPE_CHECKING:
     from tests.okx import Case, Row
 
 
+OBJECTS = {'R61', 'R92'}
+SERIES = {'R93', 'R94'}
+
+
 def test_reference_inventory() -> None:
     app = create_app()
     declared = {
@@ -166,16 +170,16 @@ def test_declared_fields(operation: str, spec: dict[str, Any]) -> None:
     result = api['responses']['200']['content']['application/json']['schema']
     envelope = result['properties']
     assert envelope.keys() == _envelope(path.removeprefix('/api/v5/'), post=method == 'POST')
-    assert envelope['data']['type'] == ('object' if key == 'R61' else 'array')
+    assert envelope['data']['type'] == ('object' if key in OBJECTS else 'array')
     assert all(schema['type'] == 'string' for name, schema in envelope.items() if name != 'data')
-    row = envelope['data'] if key == 'R61' else envelope['data']['items']
+    row = envelope['data'] if key in OBJECTS else envelope['data']['items']
     if '$ref' in row:
         row = spec['components']['schemas'][row['$ref'].split('/')[-1]]
     if key == 'R59':
         # The documented underlying example returns data: [[...]], without an object wrapper.
         assert fields(case['data']) == {'uly': 'array'}
         assert row == {'type': 'array', 'items': {'type': 'string'}}
-    elif key in CANDLES:
+    elif key in CANDLES or key in SERIES:
         assert row['type'] == 'array'
         assert row['items']['type'] == 'string'
         assert row['minItems'] == row['maxItems'] == len(fields(case['data']))
@@ -226,7 +230,7 @@ class Wire:
             assert isinstance(reply['outTime'], str)
             assert 10**15 <= int(reply['inTime']) <= int(reply['outTime']) < 10**16
         data = reply['data']
-        if key == 'R61':
+        if key in OBJECTS:
             assert isinstance(data, dict)
             data = [data]
         assert isinstance(data, list)
@@ -237,7 +241,7 @@ class Wire:
         descriptor = self.schema['paths'][path][method.lower()]['responses']['200']['content'][
             'application/json'
         ]['schema']['properties']['data']
-        if key != 'R61':
+        if key not in OBJECTS:
             descriptor = descriptor['items']
         if '$ref' in descriptor:
             descriptor = self.schema['components']['schemas'][descriptor['$ref'].split('/')[-1]]
@@ -245,12 +249,13 @@ class Wire:
         for row in data:
             if key == 'R59':
                 assert row == [SPOT]
-            elif key in CANDLES:
+            elif key in CANDLES or key in SERIES:
                 assert len(row) == len(fields(case['data']))
                 assert all(isinstance(v, str) for v in row)
                 assert len(row[0]) == 13
                 assert row[0].isdigit()
-                assert row[-1] in ('0', '1')
+                if key in CANDLES:
+                    assert row[-1] in ('0', '1')
             else:
                 assert row.keys() <= descriptor['properties'].keys(), (
                     key,
@@ -426,6 +431,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
         values = {
             'index': SPOT,
+            'ccy': 'BTC',
             'lever': '5',
             'sz': '1',
             'instId': SWAP,
@@ -453,6 +459,7 @@ def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
                 query.update(instType='SPOT')
             query.update(
                 {
+                    'rubik/stat/taker-volume': {'instType': 'SPOT'},
                     'public/insurance-fund': {'instFamily': SPOT},
                     'public/position-tiers': {'instFamily': SPOT, 'tier': '1'},
                 }.get(endpoint, {})
