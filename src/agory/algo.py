@@ -305,7 +305,7 @@ def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
             )
 
     try:
-        ex.store.execute(owner, None, (), apply, on_failure=failed)
+        ex.store.execute(owner, None, (), apply, on_failure=failed, on_opening=ex._open_due)
     except ExchangeError as exc:
         receipt.update(sCode=exc.code, sMsg=str(exc))
     return receipt

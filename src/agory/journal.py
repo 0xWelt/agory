@@ -14,7 +14,7 @@ from agory import conditions, exposure, flows, rollups
 from agory.bands import BandQuote
 from agory.book import Order, OrderBook
 from agory.codec import decoder, encode_record
-from agory.models import ExchangeError, Receipt, Trade
+from agory.models import ExchangeError, Instrument, Receipt, Trade
 from agory.swap_prices import PricePoint
 
 
@@ -69,6 +69,8 @@ class Journal:
         self._books: dict[str, OrderBook] = {}
         self._changed_books: set[str] = set()
         self.pending_quotes: set[str] = set()
+        self._listings_changed = False
+        self.next_opening: int | None = None
         self._listeners: dict[str, set[Callable[[], None]]] = {}
         self._first_signal: int | None = None
         self.writing = False
@@ -99,6 +101,18 @@ class Journal:
                 rollups.replay(self.db)
                 flows.replay(self.db)
                 exposure.replay(self.db)
+
+        self.next_opening = self._opening_time()
+
+    def _opening_time(self) -> int | None:
+        return min(
+            (
+                due
+                for m in self.records(Instrument)
+                if m.opening and (due := m.opening.due) is not None
+            ),
+            default=None,
+        )
 
     def pin(self) -> None:
         """A deferred BEGIN does not acquire its read snapshot until the first read."""
@@ -184,7 +198,11 @@ class Journal:
             try:
                 yield
                 signals = self._signals() if write else ()
+                # Cache only committed deadlines. Rollbacks and grouped commands must
+                # not let a later cancellation overtake an uncommitted market opening.
+                due = self._opening_time() if self._listings_changed else self.next_opening
                 self.db.commit()
+                self.next_opening = due
                 for wake in signals:
                     try:
                         wake()
@@ -194,6 +212,7 @@ class Journal:
             finally:
                 self._first_signal = None
                 self.pending_quotes.clear()
+                self._listings_changed = False
                 self.writing = False
                 self._changed_books.clear()
                 if self.db.in_transaction:
@@ -280,6 +299,7 @@ class Journal:
         *,
         on_failure: Callable[[], None] | None = None,
         legacy_request: object | None = None,
+        on_opening: Callable[[int], None] | None = None,
     ) -> Receipt:
         """Persist the outcome of a retryable command alongside all its effects."""
         if token is not None and (not isinstance(token, str) or not 1 <= len(token) <= 128):
@@ -302,6 +322,13 @@ class Journal:
                     if row['error']:
                         raise ExchangeError(row['error'], row['message'])
                     return Receipt(row['first_seq'], row['last_seq'], row['order_id'])
+            # A due listing transition precedes this command even if the command fails.
+            if (
+                on_opening
+                and self.next_opening is not None
+                and (now := self.clock()) >= self.next_opening
+            ):
+                on_opening(now)
             first = self.sequence + 1
             self.db.execute('SAVEPOINT changes')
             try:
@@ -345,6 +372,8 @@ class Journal:
             conditions.update(self.db, record)
         if isinstance(record, Order):
             self._changed_books.add(symbol)
+        elif isinstance(record, Instrument) and record.opening:
+            self._listings_changed = True
         elif isinstance(record, BandQuote):
             self.pending_quotes.add(symbol)
         if fields[0] == 'Position':

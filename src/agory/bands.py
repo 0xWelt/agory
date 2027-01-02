@@ -36,7 +36,8 @@ def _index(ex: Ledger, m: Instrument, now: int) -> IndexTrade | None:
 
 
 def sample(ex: Ledger, m: Instrument, now: int) -> None:
-    if m.listed is not None and now - m.listed < INITIAL - MAX_AGE:
+    start = m.continuous_start
+    if start is not None and now - start < INITIAL - MAX_AGE:
         return
     index = _index(ex, m, now)
     if not index:
@@ -89,7 +90,10 @@ def _premium(ex: Ledger, symbol: str, slot: int) -> tuple[int, int]:
 
 
 def limits(ex: Ledger, m: Instrument, now: int) -> tuple[int, int] | None:
-    initial = m.listed is not None and now - m.listed < INITIAL
+    if m.opening and m.collecting and m.enabled:
+        return m.opening.buy, m.opening.sell
+    start = m.continuous_start
+    initial = start is not None and now - start < INITIAL
     if initial and not m.swap:
         # The local spot template has no initial band. This allows the initial
         # price to form from participant orders without a reference market.

@@ -1200,6 +1200,8 @@ def tick(ex: Exchange) -> Receipt:
     def run() -> str:
         nonlocal next_reprice, now
         now = ex.store.clock()
+        if ex.store.next_opening is not None and ex.store.next_opening <= now:
+            ex._open_due(now)
         caa.expire(ex, now)
         next_reprice = twap.run(ex, now)
         iceberg.run(ex, now)

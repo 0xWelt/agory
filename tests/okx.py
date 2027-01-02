@@ -31,7 +31,7 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R02 W20': 'uTime details',
         'R03 R04': 'billId ccy type subType balChg ts',
         'R05': 'uid mainUid posMode acctStpMode feeType liquidationGear ip perm label',
-        'R06 R28 W08': 'instId instIdCode instType tickSz lotSz minSz state listTime auctionEndTime contTdSwTime',
+        'R06 R28 W08': 'instId instIdCode instType tickSz lotSz minSz state listTime auctionEndTime contTdSwTime openType',
         'R07 R41': 'instId lever mgnMode',
         'R08': 'instId availBuy availSell',
         'R09': 'instId maxBuy maxSell',

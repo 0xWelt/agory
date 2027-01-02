@@ -15,6 +15,8 @@ from agory.models import (
     ExchangeError,
     Instrument,
     Movement,
+    Opening,
+    PreQuote,
     Receipt,
     SubAccount,
     fixed,
@@ -79,18 +81,34 @@ class Ledger:
         min_size: str | None = None,
         maker_fee: str = '0',
         taker_fee: str = '0',
+        pre_quote: PreQuote | None = None,
     ) -> Instrument:
         base, _, quote = symbol.partition('-')
+        now = self.store.clock()
+        opening = None
+        tick = fixed(tick_size)
+        if pre_quote is not None:
+            opening = Opening(pre_quote.end, fixed(pre_quote.max_buy), fixed(pre_quote.min_sell))
+            if (
+                quote != 'USDT'
+                or type(opening.end) is not int
+                or not now < opening.end < 2**63
+                or opening.sell > opening.buy
+                or opening.buy % tick
+                or opening.sell % tick
+            ):
+                raise ValueError('Expected a future USDT spot opening with valid price limits')
         market = Instrument(
             symbol,
             asset_code(base),
             asset_code(quote),
-            fixed(tick_size),
+            tick,
             fixed(lot_size),
             fixed(lot_size if min_size is None else min_size),
             fixed(maker_fee, zero=True),
             fixed(taker_fee, zero=True),
-            listed=self.store.clock(),
+            listed=now,
+            opening=opening,
         )
         with self.store.transaction(write=True):
             if self.store.get(Instrument, symbol):

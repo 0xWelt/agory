@@ -95,7 +95,7 @@ def prepare(
     """Plan a cash sweep against the band before touching collateral or depth."""
     band = 0
     if order.kind == 'market':
-        if order.budget and market.market_amount:
+        if order.budget and (market.market_amount or market.opening):
             market.check_amount(order.budget, market=True)
         band = bands.aggressive(ledger, market, order.side, ledger.store.clock())
     if order.budget:
@@ -115,7 +115,7 @@ def prepare(
         and (worst > band if order.buying else worst < band)
     ):
         matched = Plan(matched.actions, 'price_limit')
-    if market.market_amount and order.kind == 'market' and not order.budget:
+    if (market.market_amount or market.opening) and order.kind == 'market' and not order.budget:
         # A base-sized order has no quote amount. Check all executable lots
         # before any STP cancellation, fill or posting becomes visible.
         market.check_amount(
@@ -145,7 +145,12 @@ def reserve(ledger: Ledger, market: Instrument, order: Order, plan: Plan) -> Ord
     else:
         funds = multiply(order.price, order.remaining) if order.buying else order.remaining
     if order.quote_fee:
-        fee = _hold_fee(market, order, plan)
+        # Until price-time replay at the open, either liquidity role is possible.
+        fee = (
+            funds * max(market.maker, market.taker) // UNIT
+            if market.collecting
+            else _hold_fee(market, order, plan)
+        )
         available = ledger.balance(order.owner, ccy).available
         if funds <= available < funds + fee:
             raise ExchangeError(
