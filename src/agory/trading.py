@@ -229,7 +229,7 @@ def _execute(
                 target=p.get('tgtCcy', ''),
                 client_id=p.get('clOrdId', ''),
                 tag=p.get('tag', ''),
-                stp=p.get('stpMode', 'cancel_maker'),
+                stp=p.get('stpMode'),
                 mode=p['tdMode'],
                 pos_side=p.get('posSide', 'net'),
                 reduce_only=p.get('reduceOnly') == 'true',
@@ -415,6 +415,8 @@ def order_row(ex: Exchange, order: Order) -> Row:
         reason = 'Cancel all after triggered'
     elif order.reason == 'match_limit':
         reason = 'The order exceeds the maximum number of order matches per taker order'
+    elif order.reason == 'self_trade':
+        reason = 'Self trade prevention'
     elif order.reason == 'price_limit':
         reason = 'Order canceled: The order price is beyond the limit'
     elif order.reason == 'price_protection':
@@ -818,7 +820,7 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
                 'feeType': account.fee_type,
                 'liquidationGear': GEAR,
                 'posMode': ex.position_mode(owner),
-                'acctStpMode': 'cancel_maker',
+                'acctStpMode': account.stp_mode,
                 'level': 'Lv1',
                 'autoLoan': False,
             }

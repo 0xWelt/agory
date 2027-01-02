@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import TypedDict, Unpack
 
 from agory import attached, bands, market_orders, pending, spot, swap, trigger
-from agory.book import Attachment, Order, Plan, plan, validate_kind
+from agory.book import STP_MODES, Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
 
@@ -19,6 +19,15 @@ class OrderOptions(TypedDict, total=False):
 class Exchange(swap.SwapLedger):
     def tick(self) -> Receipt:
         return swap.tick(self)
+
+    def set_stp_mode(self, owner: str, mode: str) -> None:
+        """Configure the default for future taker instructions on a local account."""
+        if mode not in STP_MODES:
+            raise ExchangeError('51000', 'Invalid self-trade prevention mode')
+        with self.store.transaction(write=True):
+            current = self.account(owner)
+            if current.stp_mode != mode:
+                self.store.put(owner, replace(current, stp_mode=mode), owner=owner)
 
     def set_market_enabled(self, symbol: str, *, enabled: bool) -> Instrument:
         """Change listing state without stranding orders or open risk."""
@@ -195,7 +204,8 @@ class Exchange(swap.SwapLedger):
         """Close the current leg at market using the position size under the writer lock."""
 
         def close() -> str:
-            self.account(owner).require_futures()
+            account = self.account(owner)
+            account.require_futures()
             market = self.instrument(symbol)
             p = self.store.get(swap.Position, swap.key(owner, symbol, mode, pos_side))
             if not market.swap or not p or not p.size:
@@ -231,6 +241,7 @@ class Exchange(swap.SwapLedger):
                 now,
                 'market',
                 client_id,
+                stp=account.stp_mode,
                 tag=tag,
                 mode=mode,
                 pos_side=pos_side,
@@ -369,7 +380,7 @@ class Exchange(swap.SwapLedger):
         target: str = '',
         client_id: str = '',
         command_id: str | None = None,
-        stp: str = 'cancel_maker',
+        stp: str | None = None,
         tag: str = '',
         mode: str = 'cash',
         pos_side: str = 'net',
@@ -437,7 +448,7 @@ class Exchange(swap.SwapLedger):
                 now,
                 kind,
                 client_id,
-                stp,
+                account.stp_mode if stp is None else stp,
                 budget=quantity if target == 'quote_ccy' else 0,
                 tag=tag,
                 mode=mode,
@@ -450,13 +461,28 @@ class Exchange(swap.SwapLedger):
             self._submit(market, order, ban_amend=ban_amend)
             return order.id
 
-        return self.store.execute(
-            owner,
-            command_id,
-            ['place', symbol, side, quantity, px, kind, target, client_id, stp, tag]
+        request: list[object] = (
+            [
+                'place',
+                symbol,
+                side,
+                quantity,
+                px,
+                kind,
+                target,
+                client_id,
+                stp if stp is not None else 'cancel_maker',
+                tag,
+            ]
             + ([mode, pos_side, reduce_only] if derivative else [])
             + (['banAmend'] if ban_amend else [])
             + (['pxAmendType'] if amend_price else [])
-            + [dict(i.fields) for i in attachments],
-            place,
+            + [dict(i.fields) for i in attachments]
         )
+        # Old receipts conflated the default with an explicit cancel_maker.
+        # Keep them retryable, but record the distinction on new commands.
+        legacy = None
+        if command_id and stp in (None, 'cancel_maker'):
+            legacy = request
+            request = [*request, ['stpMode', stp]]
+        return self.store.execute(owner, command_id, request, place, legacy_request=legacy)

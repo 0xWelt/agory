@@ -180,6 +180,17 @@ def _instructions(path: str) -> Schema:
                     },
                 }
             )
+            rules.append(
+                {
+                    'not': {
+                        'required': ['stpMode'],
+                        'properties': {
+                            'ordType': {'const': 'fok'},
+                            'stpMode': {'const': 'cancel_both'},
+                        },
+                    },
+                }
+            )
         else:
             rules.append(_choices('ordId', 'clOrdId'))
             if action == 'amend-order':

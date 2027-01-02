@@ -83,6 +83,7 @@ class Account:
     enabled: bool = True
     level: str = '2'
     spot_fee_type: str = '0'
+    stp_mode: str = 'cancel_maker'
 
     @property
     def fee_type(self) -> str:

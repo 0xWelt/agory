@@ -111,15 +111,15 @@ def prepare(
     if _protected(order, book, matched):
         matched = Plan((), 'price_protection')
     if order.budget:
-        if matched.filled < market.minimum and matched.cancel_reason not in (
-            'price_limit',
-            'price_protection',
-        ):
+        # A quote-sized trade may encounter only the owner's own quotes.
+        protected = matched.cancel_reason in ('price_limit', 'price_protection', 'self_trade')
+        filled = matched.filled
+        if filled < market.minimum and not protected and (filled or not matched.actions):
             raise ExchangeError('51020', 'Budget too small or book empty')
         if order.buying and ledger.balance(order.owner, market.quote).available < order.budget:
             raise ExchangeError('51008', 'Insufficient balance', sub_code='1000')
         # sz stays in quote currency while fills accumulate in the base currency.
-        order = replace(order, size=matched.filled)
+        order = replace(order, size=filled)
     return order, matched
 
 
