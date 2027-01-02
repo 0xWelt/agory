@@ -2,10 +2,11 @@
 
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from itertools import islice
 from typing import TYPE_CHECKING
 
 from agory import bands, caa, iceberg, market_orders, tiers, twap
-from agory.book import Order, plan
+from agory.book import MAX_MATCHES, Order, plan
 from agory.conditions import Trigger
 from agory.history import DAY
 from agory.ledger import CLEARING, FEES, INSURANCE, Ledger
@@ -964,18 +965,28 @@ def _breached(ex: Ledger, p: Position, positions: list[Position]) -> bool:
     return equity <= sum(leg.requirement for leg in cross)
 
 
-def _at_risk(ex: Exchange, identity: Position) -> Position | None:
+def _at_risk(ex: Exchange, identity: Position) -> list[Position]:
     # A previous sweep can have changed this leg, another market or the account.
     positions = ex.positions(identity.owner)
-    p = next((leg for leg in positions if leg.key == identity.key), None)
-    if not p or not p.mark_price:
-        return None
-    if p.mode == 'cross' and any(not leg.mark_price for leg in positions if leg.mode == 'cross'):
-        return None
-    if _breached(ex, p, positions):
-        return p
-    clear_dry_book(ex, p)
-    return None
+    if identity.mode == 'cross':
+        group = [leg for leg in positions if leg.mode == 'cross']
+    else:
+        group = [leg for leg in positions if leg.key == identity.key]
+    if not group or not all(leg.mark_price for leg in group):
+        return []
+    if _breached(ex, group[0], positions):
+        return group
+    for leg in group:
+        clear_dry_book(ex, leg)
+    return []
+
+
+def _depth(ex: Exchange, leg: Position) -> int:
+    """Local opposing depth in marked quote units within the match budget."""
+    book = ex.store.book(leg.symbol)
+    side = book.bids if leg.size > 0 else book.asks
+    quantities = (o.remaining for o in side if o.owner != leg.owner)
+    return sum(islice(quantities, MAX_MATCHES)) * leg.mark_price
 
 
 def cancel_for_risk(ex: Ledger, p: Position, order: Order | Trigger) -> bool:
@@ -1019,18 +1030,34 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
     ex._cancel_for_risk(p, now)
     if p.mode == 'cross' and p.pos_side != 'net':
         _offset_hedges(ex, p.owner, now)
-    market = ex.instrument(p.symbol)
-    previous = None
-    while current := _at_risk(ex, p):
+    # One step at a time. A fill can change both the shared ratio and the
+    # liquidity ranking. Never follow new or reversed exposure in this pass.
+    group = _at_risk(ex, p)
+    remaining = {leg.key: leg.size for leg in group}
+    while group and remaining:
+        eligible = [
+            leg
+            for leg in group
+            if (cap := remaining.get(leg.key))
+            and (leg.size > 0) == (cap > 0)
+            and abs(leg.size) <= abs(cap)
+        ]
+        if not eligible:
+            return
+        current = (
+            eligible[0]
+            if len(eligible) == 1
+            else max(eligible, key=lambda r: (_depth(ex, r), r.key))
+        )
+        market = ex.instrument(current.symbol)
         size = abs(current.size)
-        if previous is not None and (size >= previous or (current.size > 0) != (p.size > 0)):
-            return
         quantity = tiers.reduction(market, size)
-        if not _reduce(ex, market, current, now, quantity):
-            return
-        if quantity == size:
-            return
-        previous = size
+        if _reduce(ex, market, current, now, quantity) and quantity < size:
+            remaining[current.key] = (size - quantity) * (1 if current.size > 0 else -1)
+        else:
+            del remaining[current.key]
+        if remaining:
+            group = _at_risk(ex, p)
 
 
 def _liquidation_order(ex: Exchange, p: Position, now: int, quantity: int) -> Order:
@@ -1123,6 +1150,40 @@ def _reduce(ex: Exchange, market: Instrument, p: Position, now: int, quantity: i
             ex.store.db.execute('RELEASE liquidation')
 
 
+def _check_positions(ex: Exchange, now: int) -> None:
+    grouped: defaultdict[str, list[Position]] = defaultdict(list)
+    for row in ex.store.records(Position, active=True):
+        grouped[row.owner].append(row)
+    if not grouped:
+        return
+    dry = {
+        row[0]
+        for row in ex.store.db.execute("SELECT key FROM latest WHERE kind='DryBook' AND active=1")
+    }
+    marks: dict[str, tuple[int, int, int]] = {}
+    changed = False
+    for owner in sorted(grouped):
+        # A sweep can change later owners' positions and the mark itself.
+        if changed:
+            rows = ex.store.records(Position, owner=owner, active=True)
+            marks.clear()
+        else:
+            rows = grouped[owner]
+        values = ex._value_positions(owner, rows, marks)
+        valid = all(v.mark_price for v in values if v.row.mode == 'cross')
+        handled_cross = False
+        for v in values:
+            if v.mark_price and (v.row.mode == 'isolated' or valid) and v.margin_ratio <= UNIT:
+                if v.row.mode == 'cross':
+                    if handled_cross:
+                        continue
+                    handled_cross = True
+                liquidate(ex, v.snapshot(), now)
+                changed = True
+            elif v.margin_ratio > UNIT and (changed or (dry and v.row.key in dry)):
+                clear_dry_book(ex, v.row)
+
+
 def tick(ex: Exchange) -> Receipt:
     next_reprice = None
     now = 0
@@ -1141,34 +1202,7 @@ def tick(ex: Exchange) -> Receipt:
                 if retry is not None and (next_reprice is None or retry < next_reprice):
                     next_reprice = retry
         ex._check_triggers()
-        grouped: defaultdict[str, list[Position]] = defaultdict(list)
-        for row in ex.store.records(Position, active=True):
-            grouped[row.owner].append(row)
-        if not grouped:
-            return ''
-        dry = {
-            row[0]
-            for row in ex.store.db.execute(
-                "SELECT key FROM latest WHERE kind='DryBook' AND active=1"
-            )
-        }
-        marks: dict[str, tuple[int, int, int]] = {}
-        changed = False
-        for owner in sorted(grouped):
-            # A sweep can change later owners' positions and the mark itself.
-            if changed:
-                rows = ex.store.records(Position, owner=owner, active=True)
-                marks.clear()
-            else:
-                rows = grouped[owner]
-            values = ex._value_positions(owner, rows, marks)
-            valid = all(v.mark_price for v in values if v.row.mode == 'cross')
-            for v in values:
-                if v.mark_price and (v.row.mode == 'isolated' or valid) and v.margin_ratio <= UNIT:
-                    liquidate(ex, v.snapshot(), now)
-                    changed = True
-                elif v.margin_ratio > UNIT and (changed or (dry and v.row.key in dry)):
-                    clear_dry_book(ex, v.row)
+        _check_positions(ex, now)
         return ''
 
     result = ex.store.execute('@engine', None, ['tick'], run)
