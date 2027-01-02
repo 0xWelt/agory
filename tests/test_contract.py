@@ -57,6 +57,7 @@ def test_openapi_describes_raw_request_handlers():
                 'config',
                 'account-rate-limit',
                 'platform-24-volume',
+                'support-coin',
             ):
                 assert op['parameters']
             if path.endswith('/max-withdrawal'):
@@ -65,6 +66,10 @@ def test_openapi_describes_raw_request_handlers():
             shape = op['responses']['200']['content']['application/json']['schema']
             assert set(shape['required']) == {'code', 'msg', 'data'}
             data = shape['properties']['data']
+            if path.endswith('/support-coin'):
+                assert data['type'] == 'object'
+                assert set(data['properties']) == {'spot', 'contract', 'option'}
+                continue
             if path.endswith('/index-components'):
                 assert data['type'] == 'object'
                 assert data['properties']['components']['type'] == 'array'
@@ -188,6 +193,7 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         ex.create_account('alpha01', master='admin')
         values = {
             'subAcct': 'alpha01',
+            'ccy': 'BTC',
             'ordType': 'trigger',
             'acctLv': '1',
             'instFamily': SPOT,
@@ -205,6 +211,8 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             op = spec[path]['get']
             parameters = {p['name']: p for p in op['parameters']}
             query = {k: values[k] for k, v in parameters.items() if v['required']}
+            if path.endswith('/taker-volume'):
+                query['instType'] = 'SPOT'
             if 'index-' in path and not path.endswith('/index-components'):
                 query['instId'] = SPOT
             elif path == '/api/v5/asset/transfer-state':
@@ -228,4 +236,7 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             assert result['code'] == '0', (path, result)
             if path == '/api/v5/asset/transfer-state':
                 assert result['data'][0]['transId'] == moved['data'][0]['transId']
-            assert isinstance(result['data'], dict if path.endswith('/index-components') else list)
+            assert isinstance(
+                result['data'],
+                dict if path.endswith(('/index-components', '/support-coin')) else list,
+            )

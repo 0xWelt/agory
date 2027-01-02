@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from agory import Exchange, ExchangeError, __version__, private, ws
+from agory import Exchange, ExchangeError, __version__, private, stats, ws
 from agory.contract import describe
 from agory.contract_data import COMPONENTS
 from agory.identity import Identity
@@ -64,7 +64,9 @@ async def reject(_request: Request, exc: Exception) -> JSONResponse:
         result.status_code = 401
     elif exc.code in ('51115', '58102'):
         result.status_code = 429
-    elif exc.code in ('50014', '51000', '51406', '51501', '58114', '59105'):
+    elif isinstance(exc, stats.SelectionError):
+        return result
+    elif exc.code in ('50014', '50029', '51000', '51406', '51501', '58114', '59105'):
         result.status_code = 400
     return result
 
@@ -142,7 +144,7 @@ def public(request: Request) -> JSONResponse:
     with ex.store.transaction():
         _admit(request, ex)
         data = public_data(ex, request.url.path, request.query_params)
-    return response(data[0] if request.url.path == COMPONENTS else data)
+    return response(data[0] if request.url.path in (COMPONENTS, stats.COINS) else data)
 
 
 class AgoryAPI(FastAPI):
