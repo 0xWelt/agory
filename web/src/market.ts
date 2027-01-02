@@ -194,7 +194,7 @@ function connectionDelay() {
 }
 
 export function subscribe(
-  kind: 'public' | 'private',
+  kind: 'public' | 'private' | 'business',
   id: string,
   refresh: (channel?: string) => void,
   status: (s: string) => void,
@@ -244,7 +244,7 @@ export function subscribe(
           }
           if (event.event === 'channel-conn-count') return;
           if (event.event === 'error') {
-            if (kind === 'private' && event.code === '60032') location.reload();
+            if (kind !== 'public' && event.code === '60032') location.reload();
             rejected = true;
             status('订阅异常');
             return;
@@ -283,7 +283,7 @@ export function subscribe(
     ws.onclose = (event) => {
       window.clearInterval(heartbeat);
       if (closed) return;
-      if (kind === 'private' && event.code === 4007) {
+      if (kind !== 'public' && event.code === 4007) {
         disconnect();
         location.reload();
         return;
@@ -309,6 +309,8 @@ type Channel =
   | 'index-tickers'
   | 'funding-rate'
   | 'orders'
+  | 'orders-algo'
+  | 'algo-advance'
   | 'positions'
   | 'account';
 export type Epoch = (...channels: Channel[]) => number;
@@ -344,7 +346,7 @@ export function epochOf(current: Versions): Epoch {
     channels.reduce((n, channel) => n + (current.get(channel) ?? 0), current.get('*') ?? 0);
 }
 
-export function useStream(kind: 'public' | 'private', id: string, swap = false) {
+export function useStream(kind: 'public' | 'private' | 'business', id: string, swap = false) {
   const [status, set] = useState('连接中');
   const [versions, bump] = useReducer(advance, new Map<string, number>());
   useEffect(() => {
@@ -371,8 +373,13 @@ export function cumulative(rows: Level[]) {
   let sum = 0;
   return rows.map(([px, sz]) => ({ px, sz, total: (sum += +sz) }));
 }
-export function channels(kind: 'public' | 'private', id: string, swap: boolean) {
+export function channels(kind: 'public' | 'private' | 'business', id: string, swap: boolean) {
   const instType = swap ? 'SWAP' : 'SPOT';
+  if (kind === 'business')
+    return [
+      { channel: 'orders-algo', instType, instId: id },
+      { channel: 'algo-advance', instType, instId: id },
+    ];
   if (kind === 'private')
     return [
       { channel: 'orders', instType },
