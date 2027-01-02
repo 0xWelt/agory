@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from agory.book import Order, plan
+from agory.conditions import Trigger
 from agory.history import DAY
 from agory.ledger import CLEARING, FEES, INSURANCE, Ledger
 from agory.models import UNIT, ExchangeError, Instrument, Movement, Receipt, fixed, multiply
@@ -355,9 +356,11 @@ class SwapLedger(Ledger):
                 raise ExchangeError('51000', 'Invalid position mode')
             if mode == self.position_mode(owner):
                 return ''
-            if self.store.records(
-                Position, owner=owner, active=True, limit=1
-            ) or self.store.records(Order, owner=owner, active=True, limit=1):
+            if (
+                self.store.records(Trigger, owner=owner, active=True, limit=1)
+                or self.store.records(Position, owner=owner, active=True, limit=1)
+                or self.store.records(Order, owner=owner, active=True, limit=1)
+            ):
                 raise ExchangeError(
                     '59000', 'Close positions and cancel orders before changing mode'
                 )
@@ -534,6 +537,24 @@ def _check_reduction(p: Position, order: Order, others: list[Order]) -> None:
         raise ExchangeError('51112', 'Pending reversal')
 
 
+def margin_cost(market: Instrument, order: Order, plan: Plan, leverage: int, to_close: int) -> int:
+    # Only charge executable quantities for IOC/market orders. Sweep each
+    # level at its own price, closing the old exposure before opening the rest.
+    value = 0
+    fees = 0
+    for action in plan.actions:
+        reduction = min(to_close, action.size)
+        to_close -= reduction
+        opened = multiply(action.maker.price, action.size - reduction)
+        value += opened
+        fees += opened * market.taker // UNIT
+    if not plan.cancel_reason:
+        resting = multiply(order.price, max(0, order.remaining - plan.filled - to_close))
+        value += resting
+        fees += resting * market.maker // UNIT
+    return ceil_div(value, leverage) + fees
+
+
 def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Order:
     status = ex.swap_status(market.symbol)
     fund(ex, status, ex.store.clock())
@@ -548,22 +569,7 @@ def reserve(ex: SwapLedger, market: Instrument, order: Order, plan: Plan) -> Ord
     close = closing(p, order)
     if not status.valid and (not close or order.remaining > abs(p.size)):
         raise ExchangeError('51008', 'A fresh spot index is required to increase exposure')
-    # Only charge executable quantities for IOC/market orders. Sweep each
-    # level at its own price, closing the old exposure before opening the rest.
-    to_close = abs(p.size) if close else 0
-    value = 0
-    fees = 0
-    for action in plan.actions:
-        reduction = min(to_close, action.size)
-        to_close -= reduction
-        opened = multiply(action.maker.price, action.size - reduction)
-        value += opened
-        fees += opened * market.taker // UNIT
-    if not plan.cancel_reason:
-        resting = multiply(order.price, max(0, order.remaining - plan.filled - to_close))
-        value += resting
-        fees += resting * market.maker // UNIT
-    funds = ceil_div(value, p.leverage) + fees
+    funds = margin_cost(market, order, plan, p.leverage, abs(p.size) if close else 0)
     if funds:
         check_collateral(ex, order.owner, funds, require_mark=True)
         if ex.balance(order.owner, CCY).available < funds:
@@ -868,6 +874,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
         before = ex.balance(INSURANCE, CCY).total
         ex.store.db.execute('SAVEPOINT liquidation')
         try:
+            first = ex.store.sequence
             ex._execute(market, order, matched)
         except InsolventOrderError as error:
             ex.store.db.execute('ROLLBACK TO liquidation')
@@ -876,6 +883,7 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
             liquidation_event(
                 ex, p, now, matched.filled, order.id, before - ex.balance(INSURANCE, CCY).total
             )
+            ex._check_triggers(first)
             return
         finally:
             ex.store.db.execute('RELEASE liquidation')
@@ -887,6 +895,7 @@ def tick(ex: Exchange) -> Receipt:
         for market in ex.store.records(Instrument):
             if market.swap:
                 fund(ex, ex.swap_status(market.symbol), now)
+        ex._check_triggers()
         grouped: defaultdict[str, list[Position]] = defaultdict(list)
         for row in ex.store.records(Position, active=True):
             grouped[row.owner].append(row)
