@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { magnitude, signedPercent, toChange } from './change';
-import { Field } from './Field';
-import { Prices } from './Strategy';
+import { Field, Prices } from './Field';
 import { feeds, percentRatio, type Feed, type Leg } from './strategies';
 import { modes, protection, splitLeg, type Protection } from './protection';
 import type { Row } from './market';
@@ -11,11 +10,13 @@ export function ProtectionForm({
   update,
   instrument,
   buy = true,
+  trigger = false,
 }: {
   value: Protection;
   update: (value: Protection) => void;
   instrument: Row;
   buy?: boolean;
+  trigger?: boolean;
 }) {
   const swap = instrument.instId.endsWith('-SWAP');
   const quote = instrument.instId.split('-')[1];
@@ -49,7 +50,7 @@ export function ProtectionForm({
           onChange={(e) => update({ ...protection(), mode: e.target.value as Protection['mode'] })}
         >
           {Object.entries(modes)
-            .filter(([key]) => key !== 'split' || swap)
+            .filter(([key]) => key !== 'split' || (swap && !trigger))
             .map(([key, label]) => (
               <option key={key} value={key}>
                 {label}
@@ -229,8 +230,8 @@ export function ProtectionSummary({ rows }: { rows: Row[] }) {
                 : '止损'}
       </summary>
       {rows.map((row) => (
-        <div key={row.attachAlgoId}>
-          <small>附带单号 {row.attachAlgoId}</small>
+        <div key={row.attachAlgoId || 'trigger'}>
+          {row.attachAlgoId && <small>附带单号 {row.attachAlgoId}</small>}
           {Object.entries(labels)
             .filter(([key]) => row[key])
             .map(([key, label]) => {
@@ -298,8 +299,8 @@ export function EditProtection({
   return (
     <div className="edit-protection">
       {rows.map((r, i) => (
-        <div key={r.attachAlgoId}>
-          <small>附带单号 {r.attachAlgoId}</small>
+        <div key={r.attachAlgoId || 'trigger'}>
+          {r.attachAlgoId ? <small>附带单号 {r.attachAlgoId}</small> : <small>附带保护</small>}
           {Object.entries(labels)
             .filter(([k]) => original[i]?.[k] && original[i][k] !== '-1')
             .map(([k, v]) => {
