@@ -1301,6 +1301,18 @@ td input {
 .order-panel {
   min-width: 0;
 }
+.depth-status {
+  margin: 12px 0 0 16px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  background: #f6af2e14;
+  color: #f0bd62;
+  border-radius: 6px;
+}
+.depth-status b {
+  display: block;
+}
 .order-tabs {
   padding: 14px 0 0 16px;
   gap: 22px;

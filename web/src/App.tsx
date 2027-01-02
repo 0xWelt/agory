@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Admin, Keys, LoginFields } from './Management';
 import { isLocal, manage, type Credentials } from './accountApi';
 import { activate, disconnect } from './signing';
@@ -11,6 +11,7 @@ import { Activity, Ticket } from './Trading';
 import { StrategyActivity, StrategyTicket } from './Strategy';
 import type { Kind } from './strategies';
 import {
+  availableMarkets,
   depthChannel,
   message,
   product,
@@ -60,10 +61,12 @@ export function Terminal({
   instrument: m,
   user,
   spot,
+  reloadListing,
 }: {
   instrument: Row;
   user: string;
   spot?: () => void;
+  reloadListing?: () => void;
 }) {
   const id = m.instId,
     query = '?instId=' + encodeURIComponent(id);
@@ -71,6 +74,11 @@ export function Terminal({
   const depth = depthChannel(m);
   const market = useStream('public', id, swap, depth),
     account = useStream('private', user, swap);
+  const postOnly = swap && m.state === 'post_only';
+  const instrumentUpdates = market.epoch('instruments') - market.epoch();
+  useEffect(() => {
+    if (instrumentUpdates) reloadListing?.();
+  }, [instrumentUpdates, reloadListing]);
   const [advanced, toggle] = useState(false);
   const [strategy, selectStrategy] = useState<Kind>('trigger');
   const [lastStrategy, placed] = useState('');
@@ -86,7 +94,7 @@ export function Terminal({
   const limits = useSnapshot<Band>('public/price-limit' + query, market.epoch('price-limit'));
   const products = useSnapshot<Row>(
     'account/instruments?instType=' + (swap ? 'SWAP' : 'SPOT'),
-    account.epoch(),
+    account.epoch() + instrumentUpdates,
   );
   const rules = {
     band: limits.data?.[0],
@@ -106,7 +114,12 @@ export function Terminal({
   );
   const [price, setPrice] = useState(''),
     [qty, setQty] = useState(''),
-    [kind, setKind] = useState('limit');
+    [kind, setKind] = useState(postOnly ? 'post_only' : 'limit');
+  // Never bring back a previously selected market order when the book reopens.
+  if (postOnly && kind !== 'post_only') {
+    setKind('post_only');
+    setQty('');
+  }
   const book = books.data?.[0] || { asks: [], bids: [] };
   const t = ticker.data?.[0] || {},
     change = +t.last / +t.open24h - 1;
@@ -180,6 +193,11 @@ export function Terminal({
           }}
         />
         <div className="order-panel">
+          {postOnly && (
+            <div className="depth-status" role="status">
+              <b>仅限挂单</b> 可改撤只挂单、撤销其他委托或追加保证金。
+            </div>
+          )}
           <AccountSettings
             revision={revision + account.epoch('orders') - account.epoch()}
             config={settings}
@@ -266,6 +284,7 @@ export function Terminal({
       )}
       {swap && (
         <Positions
+          postOnly={postOnly}
           id={id}
           state={state}
           epoch={account.epoch('positions', 'orders')}
@@ -344,6 +363,7 @@ function Workspace({ user }: { user: string }) {
     </>
   );
 }
+
 function Listing({
   user,
   swap,
@@ -362,18 +382,16 @@ function Listing({
     'public/instruments?instType=' + (swap ? 'SWAP' : product.instType),
     epoch,
   );
+  const update = useCallback(() => bump((n) => n + 1), []);
   useEffect(() => {
-    const update = () => bump((n) => n + 1);
     const timer = window.setInterval(update, 15000);
     window.addEventListener('focus', update);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', update);
     };
-  }, []);
-  const list = (data?.filter((m) => !m.state || m.state === 'live') || []).sort((a, b) =>
-    a.instId.localeCompare(b.instId),
-  );
+  }, [update]);
+  const list = availableMarkets(data, swap);
   const current = list.find((m) => (m.instFamily || m.instId) === family) || list[0];
   const active = current?.instFamily || current?.instId;
   useEffect(() => {
@@ -398,11 +416,20 @@ function Listing({
           }}
         >
           {list.map((m) => (
-            <option key={m.instId}>{m.instId}</option>
+            <option key={m.instId} value={m.instId}>
+              {m.instId}
+              {m.state === 'post_only' ? ' · 仅限挂单' : ''}
+            </option>
           ))}
         </select>
       )}
-      <Terminal spot={spot} key={current.instId} instrument={current} user={user} />
+      <Terminal
+        reloadListing={update}
+        spot={spot}
+        key={current.instId}
+        instrument={current}
+        user={user}
+      />
     </>
   );
 }

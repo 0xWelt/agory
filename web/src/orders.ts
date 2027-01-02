@@ -7,6 +7,14 @@ export const kinds: Record<string, string> = {
   fok: 'FOK',
 };
 export const swapKinds: Record<string, string> = { ...kinds, optimal_limit_ioc: '最优 IOC' };
+export function canAmend(row: Row, market?: Row) {
+  return (
+    row.ordType !== 'market' &&
+    !['13', '34'].includes(row.source) &&
+    (market?.state !== 'post_only' || row.ordType === 'post_only')
+  );
+}
+
 export const positive = (v: string) =>
   !!v && v.length <= 40 && /^\d+(\.\d+)?$/.test(v) && Number.isFinite(+v) && +v > 0;
 // rpi describes the instrument and maker role. Taker eligibility is still
