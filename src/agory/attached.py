@@ -289,7 +289,17 @@ def _activate(ex: Exchange, order: Order, item: Attachment, market: Instrument) 
         if 'slTriggerPx' in fields:
             fields.update(ordType='oco', cxlOnClosePos=True)
             stop = stops.place(ex, order.owner, market, fields, completing=order.id)
-        take_profit.submit(ex, order, fields['tpOrdPx'], stop=stop, client=client)
+        # Only the single-target translation uses attachAlgoClOrdId as the
+        # ordinary client ID. Keep split exits in their own internal group.
+        grouped = len(order.attachments) > 1
+        take_profit.submit(
+            ex,
+            order,
+            fields['tpOrdPx'],
+            stop=stop,
+            client='' if grouped else client,
+            part=fixed(fields['sz']) if grouped else 0,
+        )
         return
     if 'callbackRatio' in fields or 'callbackSpread' in fields:
         fields.update(ordType=trailing.KIND)
@@ -324,8 +334,13 @@ def after_sweep(ex: Exchange, order: Order) -> None:
 def finish(ex: Exchange, order: Order) -> Order:
     """Honor the July 2026 rule for partially filled orders with the rest canceled."""
     market = ex.instrument(order.symbol)
-    result = []
-    for item in order.attachments:
+    result = list(order.attachments)
+    targets = list(enumerate(order.attachments))
+    if len(targets) > 1 and resting(order):
+        # An immediately executable limit needs its own SL to exist first.
+        # Keep client-facing attachments in their submitted order.
+        targets.sort(key=lambda pair: ('tpOrdKind', 'limit') in pair[1].fields)
+    for i, item in targets:
         completed = item
         _claim(ex, order, item, active=False)
         if order.filled and (len(order.attachments) == 1 or order.state == 'filled'):
@@ -339,7 +354,7 @@ def finish(ex: Exchange, order: Order) -> Order:
             finally:
                 if db.in_transaction:
                     db.execute('RELEASE protective_exit')
-        result.append(completed)
+        result[i] = completed
     return replace(order, attachments=tuple(result))
 
 

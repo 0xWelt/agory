@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 
 def save(ex: Exchange, item: Trigger) -> None:
-    if item.linked_take and item.state == 'canceled':
+    if (item.linked_take or item.limit_group) and item.state == 'canceled':
         take_profit.withdraw(ex, item, 'sl_canceled')
     if item.cover and item.state == 'canceled':
         attached.release(ex, item)
@@ -189,7 +189,7 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
     # child prepare() takes it over in this same transaction.
     if parent.cover:
         attached.release(ex, parent)
-    if parent.linked_take:
+    if parent.linked_take or parent.limit_group:
         # Release the resting quote before reserving the SL quantity.
         take_profit.withdraw(ex, parent, 'sl_triggered')
     db.execute('SAVEPOINT trigger_child')

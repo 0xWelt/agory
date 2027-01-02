@@ -224,9 +224,9 @@ def _change(ex: Exchange, market: Instrument, old: Trigger, p: Row, name: str) -
 def amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
     if p.keys() & {'newTriggerPx', 'newOrdPx', 'newTriggerPxType'}:
         raise ExchangeError('51000', 'Invalid stop amendment')
-    if old.linked_take and 'newSz' in p:
+    if (old.linked_take or old.limit_group) and 'newSz' in p:
         raise ExchangeError('51090', 'Change the linked TP order size instead')
-    if old.linked_take and any(key.startswith('newTp') for key in p):
+    if (old.linked_take or old.limit_group) and any(key.startswith('newTp') for key in p):
         raise ExchangeError('51098', 'This stop loss already has a linked TP limit')
     if old.full_close and 'newSz' in p:
         raise ExchangeError('51524', 'Cannot change size for a full position stop')

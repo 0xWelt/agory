@@ -248,6 +248,8 @@ The terminal accepts positive percentage magnitudes and displays the direction o
 
 A perpetual entry can split a take profit into two to ten conditional targets. Supply one `sz` per target, with total size equal to the entry, distinct trigger prices or ratios, one shared price source and `tpOrdPx="-1"`. A separate stop-loss object can use `amendPxOnTriggerType="1"` to move its trigger to the parent's average execution price when the first take profit triggers. Split protection waits for a complete fill. Canceling the unexecuted part of a partially filled split entry does not arm it.
 
+For split [limit targets](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order), use `tpOrdKind="limit"`, a distinct positive `tpOrdPx` and a size on each target. Keep all targets the same kind. After full entry execution, find the resting TP orders in ordinary pending orders. A separate SL covers this entry's remaining quantity. Agory treats the first fill on a limit target as the activation for cost-price SL. The precise partial-fill timing on OKX is unverified. Canceling or triggering this SL removes only this group's outstanding limits.
+
 ## Trailing stops
 
 Place `ordType=move_order_stop` with either `callbackRatio` (for example `0.05` for 5%) or a fixed price distance in `callbackSpread`. Optionally supply `activePx` to wait for a price crossing before tracking starts. A sell follows the highest trade since activation, a buy follows the lowest. A reversal by the specified distance submits a market child with `source=25`. No funds are reserved while tracking. The current level is `moveTriggerPx`. Use the strategy cancellation route to stop tracking. Trailing stops cannot be amended.

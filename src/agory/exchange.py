@@ -12,6 +12,7 @@ from agory import (
     market_orders,
     pending,
     rpi,
+    split,
     spot,
     swap,
     take_profit,
@@ -429,6 +430,8 @@ class Exchange(swap.SwapLedger):
         if not order.active and order.held:
             market = self.instrument(order.symbol)
             order = (swap if market.swap else spot).release(self, market, order)
+        if order.tp_group:
+            split.filled(self, order, trade.size)
         self._save(order, exits=exits)
         fill = Fill(
             str(self.store.sequence + 1),

@@ -65,6 +65,7 @@ class Order:
     rpi_rounded: bool = False
     tp_limit: bool = False
     linked_stop: str = ''
+    tp_group: str = ''
 
     @property
     def active(self) -> bool:
