@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 55 REST operations, 20 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 55 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -81,7 +81,7 @@ Private REST requests always require signatures and private WebSockets require a
 
 | Operation | Local behavior |
 | --- | --- |
-| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL or OCO order |
+| `POST /api/v5/trade/order-algo` | Place a trigger, conditional TP/SL, OCO or trailing stop |
 | `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
 | `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
@@ -152,6 +152,12 @@ Each leg takes a limit price or `-1` for a market execution. A spot market buy w
 
 Use `closeFraction="1"` instead of `sz` for one market-executed full-position stop per perpetual leg. Net mode requires `reduceOnly=true`. [The parameter update](https://www.okx.com/docs-v5/log_en/#2023-06-20) also allows a long or short position side. At activation the child is sized to the available position, taking into account existing closing orders. Read `closeOrderAlgo` on the position for the current strategy ID and its trigger prices. A fixed-size TP/SL with both `cxlOnClosePos=true` and `reduceOnly=true` is canceled if its position is closed independently.
 
+## Trailing stops
+
+Place `ordType=move_order_stop` with either `callbackRatio` (for example `0.05` for 5%) or a fixed price distance in `callbackSpread`. Optionally supply `activePx` to wait for a price crossing before tracking starts. A sell follows the highest trade since activation, a buy follows the lowest. A reversal by the specified distance submits a market child with `source=25`. No funds are reserved while tracking. The current level is `moveTriggerPx`. Use the strategy cancellation route to stop tracking. Trailing stops cannot be amended.
+
+Subscribe to [algo-advance](https://www.okx.com/docs-v5/en/#order-book-trading-algo-trading-ws-advance-algo-orders-channel) after logging in on the business socket. It sends the matching live strategies first, then changes. Filters include `instType`, `instId` and `algoId`. Trailing stops appear on this channel separately from `orders-algo`.
+
 ## Order rules
 
 - Use `limit`, `market`, `post_only`, `ioc` or `fok`. Supply `px` except for market orders. Self-trade prevention defaults to `cancel_maker`. The alternatives are `cancel_taker` and `cancel_both`, with the latter excluded for FOK.
@@ -197,7 +203,7 @@ For each [private channel](https://www.okx.com/docs-v5/en/#overview-websocket-co
 | Socket | Channels or operations |
 | --- | --- |
 | `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
-| `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all`. After login, `orders-algo` |
+| `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all`. After login, `orders-algo` and `algo-advance` |
 | `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `orders`, and the single and batch order placement, amendment and cancellation operations |
 
 ```json

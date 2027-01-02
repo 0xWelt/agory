@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import swap
+from agory import swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -143,7 +143,7 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         if buy and not parent.price and not market.swap and parent.target != 'base_ccy'
         else 0,
         reduce_only=parent.reduce_only,
-        source='7' if parent.stops else '6',
+        source='25' if parent.kind == trailing.KIND else '7' if parent.stops else '6',
         mode=parent.mode,
         pos_side=parent.pos_side or 'net',
         tag=parent.tag,
@@ -233,6 +233,9 @@ def _drain(ex: Exchange, points: deque[tuple[str, str, int]]) -> None:
                 raise RuntimeError('Invalid live strategy index')
             if item.state != 'live':
                 # Another leg in this batch can have consumed the same OCO order.
+                continue
+            if item.kind == trailing.KIND and (not item.extreme or oid < 0):
+                save(ex, trailing.update(item, price, ex.store.clock()))
                 continue
             if item.stops:
                 side = 'sl' if oid < 0 else 'tp'

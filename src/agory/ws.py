@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.concurrency import run_in_threadpool
 
-from agory import algo
+from agory import algo, trailing
 from agory.book import Order
 from agory.cash_stream import cash_updates
 from agory.codec import decoder
@@ -61,11 +61,13 @@ def _validate(arg: dict[str, str]) -> None:
     elif channel == 'balance_and_position':
         if set(arg) != {'channel'}:
             raise invalid()
-    elif channel in ('orders', 'positions', 'orders-algo'):
+    elif channel in ('orders', 'positions', 'orders-algo', 'algo-advance'):
         if not arg.get('instType'):
             raise ExchangeError('60027', 'Parameter instType cannot be empty')
         types = ('ANY', 'SWAP') if channel == 'positions' else ('ANY', 'SPOT', 'SWAP')
         allowed = {'channel', 'instType', 'instId', 'instFamily'}
+        if channel == 'algo-advance':
+            allowed = {'channel', 'instType', 'instId', 'algoId'}
         if channel == 'positions':
             allowed.add('extraParams')
         if set(arg) - allowed or arg['instType'] not in types:
@@ -105,12 +107,34 @@ def order_changes(
     return frames, rows[-1]['seq'] if len(rows) == PAGE else end
 
 
+def _strategy_frame(owner: str, arg: dict[str, str], order: Trigger, now: int) -> Frame | None:
+    advanced = arg['channel'] == 'algo-advance'
+    if advanced != (order.kind == trailing.KIND):
+        return None
+    if arg.get('algoId', order.id) != order.id or arg.get('instId', order.symbol) != order.symbol:
+        return None
+    if order.kind == 'trigger' and order.failure == '51008':
+        return None
+    if arg['instType'] not in ('ANY', inst_type(order.symbol)):
+        return None
+    if 'instFamily' in arg and order.symbol != arg['instFamily'] + '-SWAP':
+        return None
+    row = algo.advanced_row(order, now) if advanced else algo.row(order, event=True)
+    return {'arg': dict(arg, uid=owner), 'data': [row]}
+
+
 def algo_changes(
     ex: Exchange, owner: str, arg: dict[str, str], since: int
 ) -> tuple[list[Frame], int]:
     end = ex.store.sequence
-    if since < 0 or since == end:
+    if since == end:
         return [], end
+    now = ex.store.clock()
+    if since < 0:
+        if arg['channel'] == 'orders-algo':
+            return [], end
+        initial = ex.store.records(Trigger, owner=owner, active=True)
+        return [frame for item in initial if (frame := _strategy_frame(owner, arg, item, now))], end
     rows = ex.store.db.execute(
         """SELECT seq,payload FROM events WHERE kind='Trigger' AND owner=? AND seq>?
            ORDER BY seq LIMIT ?""",
@@ -119,16 +143,8 @@ def algo_changes(
     frames: list[Frame] = []
     for change in rows:
         order = decoder(Trigger).decode(change['payload'])
-        # OKX documents this exact exception to trigger-order failure pushes.
-        if order.kind == 'trigger' and order.failure == '51008':
-            continue
-        if arg['instType'] not in ('ANY', inst_type(order.symbol)):
-            continue
-        if arg.get('instId', order.symbol) != order.symbol:
-            continue
-        if 'instFamily' in arg and order.symbol != arg['instFamily'] + '-SWAP':
-            continue
-        frames.append({'arg': dict(arg, uid=owner), 'data': [algo.row(order, event=True)]})
+        if frame := _strategy_frame(owner, arg, order, now):
+            frames.append(frame)
     return frames, rows[-1]['seq'] if len(rows) == PAGE else end
 
 
@@ -145,7 +161,7 @@ class Subscription:
         ms = ex.store.clock()
         now = ms // 1000
         channel = self.arg['channel']
-        if channel == 'orders-algo':
+        if channel in ('orders-algo', 'algo-advance'):
             if not owner:
                 raise ExchangeError('60011', 'Login required')
             frames, self.seen = algo_changes(ex, owner, self.arg, self.seen)
@@ -274,7 +290,7 @@ class Socket:
         channel = arg.get('channel', '')
         if 'uly' in arg:
             raise ExchangeError('64000', 'Use instFamily instead of uly')
-        if channel == 'orders-algo':
+        if channel in ('orders-algo', 'algo-advance'):
             if self.stream != 'business':
                 raise ExchangeError('60018', 'Wrong URL or channel')
             if not self.actor:

@@ -73,7 +73,7 @@ def amount(market: Instrument, side: str, target: str, parts: tuple[Stop, ...], 
         market.validate(market.tick, qty)
 
 
-def _mode(ex: Exchange, owner: str, market: Instrument, p: Row) -> tuple[str, int]:
+def mode_for(ex: Exchange, owner: str, market: Instrument, p: Row) -> tuple[str, int]:
     if not market.swap:
         if (
             p.get('tdMode') != 'cash'
@@ -89,7 +89,12 @@ def _mode(ex: Exchange, owner: str, market: Instrument, p: Row) -> tuple[str, in
     valid = ('long', 'short') if hedge else ('net',)
     if mode not in ('cross', 'isolated') or pos not in valid or 'tradeQuoteCcy' in p:
         raise ExchangeError('51000', 'Invalid margin or position mode')
-    if p.get('reduceOnly') and hedge and (p['side'] == 'buy') != (pos == 'short'):
+    if (
+        p.get('reduceOnly')
+        and p['ordType'] in KINDS
+        and hedge
+        and (p['side'] == 'buy') != (pos == 'short')
+    ):
         raise ExchangeError('51170', 'Reduce-only order would increase the position')
     return pos, ex.leverage(owner, market.symbol, mode, pos)
 
@@ -133,7 +138,7 @@ def _close_size(
 def place(ex: Exchange, owner: str, market: Instrument, p: Row) -> Trigger:
     if p.keys() & {'triggerPx', 'triggerPxType', 'advanceOrdType', 'orderPx'}:
         raise ExchangeError('51000', 'Invalid stop parameters')
-    pos, lever = _mode(ex, owner, market, p)
+    pos, lever = mode_for(ex, owner, market, p)
     parts = legs(ex, market, p)
     current = ex.store.records(Trigger, owner=owner, symbol=market.symbol, active=True)
     qty = _close_size(ex, market, owner, p, pos, parts, current)

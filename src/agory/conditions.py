@@ -61,11 +61,17 @@ class Trigger:
     target: str = ''
     full_close: bool = False
     cancel_on_close: bool = False
+    ratio: int = 0
+    spread: int = 0
+    activation: int = 0
+    extreme: int = 0
 
 
 def level(price: int) -> str:
     # Unsigned fixed-point prices have up to 16 whole and 8 fractional digits.
     # Keep exact ordering beyond SQLite's signed 64-bit integer range.
+    if price >= 10**24:
+        return 'z'
     return f'{price:024d}'
 
 
@@ -94,6 +100,12 @@ def update(db: sqlite3.Connection, order: Trigger) -> None:
         ]
     else:
         rows = [(key, stream(order.symbol, order.feed), order.rising, level(order.threshold))]
+    if order.extreme:
+        # The adverse direction activates a child. A strictly better price only
+        # changes the extreme. Waiting for activation needs one level, not two.
+        higher = order.side == 'sell'
+        next_price = order.extreme + (1 if higher else -1)
+        rows.append((-key, order.symbol, higher, level(next_price)))
     db.executemany('INSERT INTO armed VALUES(?,?,?,?)', rows)
 
 
