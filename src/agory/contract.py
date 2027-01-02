@@ -33,6 +33,7 @@ _QUERIES = {
     'positions': 'instType instId posId',
     'positions-history': 'instType instId posId mgnMode type after before limit',
     'leverage-info': '!instId !mgnMode',
+    'adjust-leverage-info': '!instType !mgnMode !lever !instId ccy posSide',
     'trade-fee': '!instType instId instFamily groupId',
     'max-size': '!instId !tdMode px leverage tradeQuoteCcy',
     'max-avail-size': '!instId !tdMode tradeQuoteCcy',
@@ -396,6 +397,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'time': 'ts',
         'cancel-all-after': 'triggerTime tag ts',
         'set-account-level': 'acctLv',
+        'adjust-leverage-info': 'estAvailQuoteTrans estAvailTrans estLiqPx estMgn estQuoteMgn estMaxAmt estQuoteMaxAmt maxLever minLever',
         'convert-contract-coin': 'type instId px sz unit',
         'max-withdrawal': 'ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx',
         'account-rate-limit': 'fillRatio mainFillRatio accRateLimit nextAccRateLimit ts',
@@ -414,6 +416,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'close-position': 'instId posSide clOrdId tag',
     }
     row = _object(names[name])
+    if name == 'adjust-leverage-info':
+        row['properties']['existOrd'] = {'type': 'boolean'}
     if name == 'config':
         row['properties']['autoLoan'] = {'type': 'boolean'}
     return row
@@ -454,6 +458,7 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         'positions',
         'positions-history',
         'account-position-risk',
+        'adjust-leverage-info',
     ):
         for param in operation['parameters']:
             if param['name'] == 'instType':

@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 64 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 65 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -121,6 +121,7 @@ Private REST requests always require signatures and private WebSockets require a
 | `GET /api/v5/account/positions-history` | Closing activity in the last 3 months, grouped by open/close cycle |
 | `GET /api/v5/account/account-position-risk` | Account balances and positions from one snapshot |
 | `GET /api/v5/account/leverage-info` | Leverage by instrument and margin mode |
+| `GET /api/v5/account/adjust-leverage-info` | Estimate SWAP margin, transferable collateral, liquidation price, pending orders and additional contract capacity for `lever` |
 | `POST /api/v5/account/set-position-mode` | `net_mode` or `long_short_mode` when the account has no orders or positions |
 | `POST /api/v5/account/set-leverage` | Integer `lever` from 1 to 100. Cancel affected orders before changing it |
 | `POST /api/v5/account/position/margin-balance` | `add` or `reduce` isolated collateral with a positive `amt` |
@@ -197,6 +198,7 @@ A taker can [match up to 1,000 maker orders](https://www.okx.com/docs-v5/log_en/
 - For spot use `tdMode=cash`. A market buy spends quote currency by default. A market sell specifies base quantity. Use `tgtCcy` to select `base_ccy` or `quote_ccy` explicitly. Fees come out of the asset received. If supplied, `tradeQuoteCcy` must match the local listing.
 - A [spot market order](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order) can shrink to fit available funds. Set `banAmend` to `true` to reject the order when funds are insufficient. Check `sz` in the requested unit and `accFillSz` in base units. When sizing by the asset to receive, Agory uses executable local levels and rounds down to the lot step. It does not simulate OKX's advance price-risk reserve. Insufficient depth can still result in a partial fill with the remainder canceled.
 - For a swap such as `BTC-USDT-SWAP`, use `tdMode=isolated` or `cross`. Size is in contracts. One contract represents one unit of the base asset and can be divided by the lot size. In net mode a sufficiently large opposite trade reverses the position. Use `reduceOnly=true` for a close without reversal.
+- [Leverage previews](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-leverage-estimated-info) use the current local mark, entry costs and reserved collateral. Specify `posSide` in hedge mode to select a leg. Cross leverage changes both directions together. Estimates leave the wallet unchanged. A pending order or a shortfall may prevent the actual change. Without a fresh mark the estimate shows zero opening capacity and no liquidation price.
 - In hedge mode, `buy/long` and `sell/short` open separate legs. `sell/long` and `buy/short` close them. Cross leverage is shared by both directions. Isolated hedge leverage is set per `posSide`.
 - A market order, including a full-position close, can be partially filled or canceled for lack of liquidity. Check the resulting position. For amendments `newSz` includes fills already received. Reducing it to or below the filled quantity completes the order as `filled` and releases the remainder. Do not include the same order twice in one amendment batch. When both identifiers are supplied, `ordId` takes precedence over `clOrdId`.
 
