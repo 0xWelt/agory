@@ -44,14 +44,22 @@ def test_channel(subscription: str) -> None:
     with TestClient(app) as web, web.websocket_connect(path) as ws:
         ex = app.state.exchange
         for user in ('a', 'b', 'c', 'buyer', 'seller'):
-            ex.create_account(user, vip=4 if name == 'fills' and user == 'a' else 0)
+            ex.create_account(
+                user,
+                vip=4 if name in ('fills', 'books-l2-tbt', 'books50-l2-tbt') and user == 'a' else 0,
+            )
             ex.credit(user, 'USDT', '10000')
             ex.credit(user, 'BTC', '100')
         spot(ex)
         ex.set_leverage('a', SYM, 10, mode='isolated')
         trade(ex)
         ex.place_order('c', SYM, mode='cross', side='buy', size='0.4', price='80')
-        if path == '/ws/v5/private' or name in ('orders-algo', 'algo-advance'):
+        if path == '/ws/v5/private' or name in (
+            'orders-algo',
+            'algo-advance',
+            'books-l2-tbt',
+            'books50-l2-tbt',
+        ):
             login(ws, app.state.identity.new_key('a', 'wire', trade=True), ex.store.clock())
         if name == 'algo-advance':
             result = trade_request(
@@ -127,7 +135,7 @@ def _check_push(frame: Row, case: Case, arg: dict[str, str], *, private: bool) -
     assert isinstance(frame['data'], list)
     assert frame['data']
     envelope = {'arg', 'data'}
-    if name in ('books', 'books-rpi'):
+    if name in ('books', 'books-rpi', 'books-l2-tbt', 'books50-l2-tbt'):
         envelope.add('action')
         assert frame['action'] == 'snapshot'
     if name in ('account', 'positions'):

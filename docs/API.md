@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 88 REST operations, 26 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 88 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -587,7 +587,7 @@ For each [private channel](https://www.okx.com/docs-v5/en/#overview-websocket-co
 
 | Socket | Channels or operations |
 | --- | --- |
-| `/ws/v5/public` | `instruments`, `tickers`, `books`, `books-rpi`, `books5`, `bbo-tbt`, `bbo-rpi-tbt`, `price-limit`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
+| `/ws/v5/public` | `instruments`, `tickers`, `books-l2-tbt`, `books50-l2-tbt`, `books`, `books-rpi`, `books5`, `bbo-tbt`, `bbo-rpi-tbt`, `price-limit`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
 | `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all`. After login, `orders-algo` and `algo-advance` |
 | `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `liquidation-warning`, `orders`, and the single and batch order placement, amendment and cancellation operations |
 
@@ -642,6 +642,15 @@ Business channels support the [documented candle periods](https://www.okx.com/do
 Pushes follow the local clock. Changed quotes use 100 ms for tickers, index and depth snapshots or deltas, 10 ms for best bid/offer, 200 ms for marks, 1 s for candles and 3 s for open interest. Funding uses 30 s. Quiet marks repeat every 10 s and quiet indices every minute. The server can coalesce changes and delivery can take longer under load.
 
 Read the instrument list from `GET /api/v5/public/instruments`. The [`instruments` subscription](https://www.okx.com/docs-v5/log_en/#2022-12-28) only reports subsequent changes.
+
+For 10 ms incremental depth, sign in on `/ws/v5/public` with a local
+VIP4 or higher key. `books-l2-tbt` carries 400 levels and
+`books50-l2-tbt` carries 50. Both use the same snapshot and incremental
+format as `books`. A public login grants no private data or order access.
+The 400-level tick stream [takes precedence](https://www.okx.com/docs-v5/log_en/#2024-07-17)
+over `books` and `books50-l2-tbt` on the same connection and instrument.
+Subscribing to it replaces both. Adding either while it is active produces
+a subscription acknowledgment followed by `64004`.
 
 For [`books`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel), start with a snapshot (`prevSeqId=-1`). Replace levels or delete zero sizes. Each update must link its `prevSeqId` to the previous `seqId`. IDs need not be consecutive. Discard the local book and resubscribe if the link is broken. The [deprecated checksum](https://www.okx.com/docs-v5/log_en/#2026-06-23-deprecation-of-checksum-field-in-order-book-channels) is always zero. A minute without changes produces empty arrays and repeats the sequence ID. `books5` and `bbo-tbt` deliver complete snapshots instead.
 

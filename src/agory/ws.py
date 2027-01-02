@@ -28,6 +28,7 @@ from agory.speed import Admission
 from agory.streams import (
     DEPTH,
     DEPTH_PRIORITY,
+    FAST_DEPTH,
     PAGE,
     Frame,
     MarketCursor,
@@ -57,6 +58,7 @@ OPS = {
 }
 
 
+TICK_CHANNELS = frozenset(('bbo-tbt', 'bbo-rpi-tbt', *FAST_DEPTH))
 JOURNAL_DRIVEN = frozenset(
     {
         'orders',
@@ -299,7 +301,7 @@ class Socket:
     def login(self, args: list[dict[str, str]]) -> Frame:
         if self.actor:
             raise ExchangeError('60031', 'Already logged in')
-        if self.stream not in ('private', 'business') or len(args) != 1:
+        if len(args) != 1:
             raise invalid()
         entry = args[0]
         if not isinstance(entry, dict) or not all(isinstance(v, str) for v in entry.values()):
@@ -331,6 +333,22 @@ class Socket:
         self.limits = self.service.state.limits
         return {'event': 'login', 'code': '0', 'msg': '', 'connId': self.id}
 
+    def _projection_owner(self) -> str:
+        # Public login verifies depth entitlement. Never project a private feed here.
+        return self.actor.owner if self.actor and self.stream != 'public' else ''
+
+    def _public(self, channel: str) -> None:
+        if channel in FAST_DEPTH and (
+            not self.actor or self.exchange.vip_tier(self.actor.owner) < 4
+        ):
+            raise ExchangeError(
+                '64003', "Your trading fee tier doesn't meet the requirement to access this channel"
+            )
+        if business_channel(channel):
+            if channel == 'trades-all':
+                raise ExchangeError('60018', 'Wrong URL or channel')
+            raise ExchangeError('64001', 'Candles use the business URL')
+
     def prepare(self, arg: dict[str, str]) -> tuple[Subscription, list[Frame]]:
         channel = arg.get('channel', '')
         if 'uly' in arg:
@@ -347,15 +365,13 @@ class Socket:
             _validate(arg)
         elif self.stream == 'business' and not business_channel(channel):
             raise ExchangeError('64002', 'Channel not available on the business URL')
-        elif self.stream == 'public' and business_channel(channel):
-            if channel == 'trades-all':
-                raise ExchangeError('60018', 'Wrong URL or channel')
-            raise ExchangeError('64001', 'Candles use the business URL')
+        elif self.stream == 'public':
+            self._public(channel)
         sub = Subscription(arg)
         try:
-            return sub, sub.read(self.exchange, self.actor.owner if self.actor else '')
+            return sub, sub.read(self.exchange, self._projection_owner())
         except ExchangeError as exc:
-            if not self.actor:
+            if not self.actor or self.stream == 'public':
                 raise ExchangeError('60018', 'Wrong URL, channel or parameters') from exc
             raise
 
@@ -391,6 +407,37 @@ class Socket:
         with self.exchange.store.lock:
             self.replace({})
 
+    def _select_depth(
+        self, pending: dict[str, Subscription], arg: dict[str, str], frames: list[Frame]
+    ) -> bool:
+        """After acknowledging a subscription, prefer the full 10 ms stream per symbol."""
+        channel = arg['channel']
+        if channel not in ('books-l2-tbt', 'books50-l2-tbt', 'books'):
+            return True
+        symbol = arg['instId']
+
+        def depth_key(name: str) -> str:
+            return json.dumps({'channel': name, 'instId': symbol}, sort_keys=True)
+
+        if channel != 'books-l2-tbt':
+            if depth_key('books-l2-tbt') in pending:
+                frames.append(
+                    {
+                        'event': 'error',
+                        'code': '64004',
+                        'msg': f'Subscribe to both {channel} and books-l2-tbt for {symbol} is not allowed. Unsubscribe books-l2-tbt first.',
+                        'connId': self.id,
+                    }
+                )
+                return False
+        else:
+            for name in ('books50-l2-tbt', 'books'):
+                key = depth_key(name)
+                if key in pending:
+                    old = pending.pop(key)
+                    frames.append({'event': 'unsubscribe', 'arg': old.arg, 'connId': self.id})
+        return True
+
     def subscribe(self, op: str, args: list[dict[str, str]]) -> list[Frame]:
         if self.stream == 'private' and not self.actor:
             raise ExchangeError('60011', 'Login required')
@@ -418,6 +465,8 @@ class Socket:
                 if key in pending and pending[key].arg == arg:
                     continue
                 sub, initial = self.prepare(arg)
+                if self.stream == 'public' and not self._select_depth(pending, arg, frames):
+                    continue
                 if self.actor and self.stream == 'private' and arg['channel'] != 'fills':
                     channel = arg['channel']
                     count, accepted = self.limits.subscription(self.actor.owner, self.id, channel)
@@ -565,7 +614,7 @@ class Socket:
     def poll_interval(self) -> float:
         if not self.subs:
             return 1.0
-        if any(sub.arg['channel'] in ('bbo-tbt', 'bbo-rpi-tbt') for sub in self.subs.values()):
+        if any(sub.arg['channel'] in TICK_CHANNELS for sub in self.subs.values()):
             return 0.01
         if self.stream != 'private':
             return 0.1
@@ -579,8 +628,9 @@ class Socket:
             self.queued = False
             self.refresh()
             frames = []
+            owner = self._projection_owner()
             for sub in self.subs.values():
-                frames.extend(sub.read(self.exchange, self.actor.owner if self.actor else ''))
+                frames.extend(sub.read(self.exchange, owner))
                 if (
                     sub.arg['channel'] in ('orders', 'fills', 'balance_and_position')
                     and sub.seen < self.auth.store.sequence
