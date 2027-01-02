@@ -61,7 +61,12 @@ def test_openapi_describes_raw_request_handlers():
                 assert 'instrument IDs' not in op['description']
             shape = op['responses']['200']['content']['application/json']['schema']
             assert set(shape['required']) == {'code', 'msg', 'data'}
-            items = shape['properties']['data']['items']
+            data = shape['properties']['data']
+            if path.endswith('/index-components'):
+                assert data['type'] == 'object'
+                assert data['properties']['components']['type'] == 'array'
+                continue
+            items = data['items']
             assert (
                 items.get('type') in ('array', 'object')
                 or items['$ref'].split('/')[-1] in schema['components']['schemas']
@@ -154,6 +159,8 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
         ][0]['algoId']
         values = {
             'ordType': 'trigger',
+            'index': SPOT,
+            'sz': '1',
             'instId': SYM,
             'instType': 'SWAP',
             'mgnMode': 'isolated',
@@ -163,7 +170,7 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             op = spec[path]['get']
             parameters = {p['name']: p for p in op['parameters']}
             query = {k: values[k] for k, v in parameters.items() if v['required']}
-            if 'index-' in path:
+            if 'index-' in path and not path.endswith('/index-components'):
                 query['instId'] = SPOT
             elif path == TRADE + 'order-algo':
                 query.update(algoId=strategy)
@@ -178,4 +185,4 @@ def test_all_documented_get_routes_accept_the_declared_parameters():
             headers = signed(key, 'GET', target) if path in PRIVATE_GET else {}
             result = web.get(target, headers=headers).json()
             assert result['code'] == '0', (path, result)
-            assert isinstance(result['data'], list)
+            assert isinstance(result['data'], dict if path.endswith('/index-components') else list)

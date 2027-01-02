@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from agory import algo, attached, caa, stops, trailing
+from agory import algo, attached, caa, contract_data, stops, trailing
 from agory.history import HISTORY_PARAMS
 from agory.market import PUBLIC_PARAMS, PUBLIC_PATHS
 from agory.private import EXPIRING
@@ -388,6 +388,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
     names = {
         'time': 'ts',
         'cancel-all-after': 'triggerTime tag ts',
+        'convert-contract-coin': 'type instId px sz unit',
         'max-withdrawal': 'ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx',
         'account-rate-limit': 'fillRatio mainFillRatio accRateLimit nextAccRateLimit ts',
         'status': '',
@@ -439,6 +440,7 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
     operation['parameters'] = [_parameter(k) for k in fields.split()]
     if name in (
         'mark-price',
+        'underlying',
         'open-interest',
         'positions',
         'positions-history',
@@ -453,10 +455,28 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         operation['description'] += ' Supply up to 20 comma-separated currencies in ccy.'
     elif name in ('max-size', 'max-avail-size'):
         operation['description'] += ' Supply up to five comma-separated instrument IDs of one type.'
+    if path == contract_data.CONVERT:
+        fields_by_name = {p['name']: p['schema'] for p in operation['parameters']}
+        fields_by_name['sz']['description'] = (
+            'Input amount in currency units (type 1) or contracts (type 2).'
+        )
+        fields_by_name['px']['description'] = 'Price, required for USDT conversion with unit=usds.'
+        fields_by_name['type'].update(enum=['1', '2'], default='1')
+        fields_by_name['unit'].update(enum=['coin', 'usds'], default='coin')
+        fields_by_name['opType'].update(enum=['open', 'close'], default='close')
     if name == 'index-tickers':
         operation['description'] = 'Supply instId or quoteCcy.'
     elif name == 'order':
         operation['description'] += ' Supply instId, plus ordId or clOrdId.'
+
+
+def _response_data(path: str, *, write: bool) -> Schema:
+    # The underlying example is a nested array. The index-components data is an object.
+    if path == contract_data.UNDERLYING:
+        return _array(_array({'type': 'string'}))
+    if path == contract_data.COMPONENTS:
+        return _object('index last ts', components=_array(_object('exch symbol symPx wgt cnvPx')))
+    return _array(_response_item(path, write=write))
 
 
 def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
@@ -475,7 +495,7 @@ def _describe_route(operation: Schema, path: str, *, write: bool) -> None:
         _describe_query(operation, path, name)
     schema = _object(
         'code msg inTime outTime' if write and path in ORDER_POST else 'code msg',
-        data=_array(_response_item(path, write=write)),
+        data=_response_data(path, write=write),
     )
     schema['required'] = ['code', 'msg', 'data']
     operation['responses']['200'] = {

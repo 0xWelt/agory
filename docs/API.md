@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 58 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 61 REST operations, 21 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -51,6 +51,8 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | --- | --- |
 | `GET /api/v5/public/time` | Server time in Unix milliseconds |
 | `GET /api/v5/system/status` | Empty maintenance list. Accepts the documented `state` filter |
+| `GET /api/v5/public/underlying` | Supply `instType=SWAP`. The [response example](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-underlying) wraps the list of local underlying pairs in a second array |
+| `GET /api/v5/public/convert-contract-coin` | Convert `sz` for a linear swap `instId`. Type `1` converts currency to contracts and type `2` reverses it. Use `unit=coin` (default) or `unit=usds` with `px`. In type 1, `opType=open` floors to a lot and `close` (default) rounds to the nearest lot |
 | `GET /api/v5/public/instruments` | Use `instType=SPOT` or `SWAP`. Inspect `state`, `tickSz`, `lotSz` and `minSz` before submitting |
 | `GET /api/v5/market/ticker` | One local market by `instId` |
 | `GET /api/v5/market/tickers` | All markets for an instrument type |
@@ -60,6 +62,7 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | `GET /api/v5/market/history-trades` | Up to 100 trades per page for the last 3 months. Cursor is a trade ID, or a timestamp with `type=2` and `after` |
 | `GET /api/v5/market/candles` | Local OHLC and volume, up to 300 rows per page |
 | `GET /api/v5/market/history-candles` | Older local bars. `bar=1s` covers up to 3 months |
+| `GET /api/v5/market/index-components` | Supply `index=BTC-USDT`. The `data` object contains one local component. `symPx` is the last spot print and `cnvPx` is its filtered reference. An expired index leaves `last` and `cnvPx` empty |
 | `GET /api/v5/market/index-tickers` | Supply a spot pair such as `BTC-USDT` or `quoteCcy=USDT` |
 | `GET /api/v5/market/index-candles` | Local spot index samples in OHLC bars |
 | `GET /api/v5/market/history-index-candles` | Earlier index bars, up to 100 per page |

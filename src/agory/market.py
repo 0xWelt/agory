@@ -4,6 +4,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 from zlib import crc32
 
+from agory import contract_data
 from agory.bars import DAY, interval, number, recent_start
 from agory.history import months_ago
 from agory.models import ExchangeError, Instrument, Trade, fmt
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 
 PUBLIC_PATHS = (
     *SWAP_PATHS,
+    *contract_data.PATHS,
     '/api/v5/public/time',
     '/api/v5/public/instruments',
     '/api/v5/system/status',
@@ -38,6 +40,9 @@ type Row = dict[str, object] | list[str]
 _BARS = '!instId bar after before limit'
 PUBLIC_PARAMS = {
     'time': '',
+    'underlying': '!instType',
+    'convert-contract-coin': '!instId !sz type px unit opType',
+    'index-components': '!index',
     'status': 'state',
     'instruments': '!instType instId instFamily',
     'tickers': '!instType instFamily',
@@ -57,6 +62,15 @@ PUBLIC_PARAMS = {
         for prefix in ('', 'history-')
         for kind in ('', 'mark-price-', 'index-')
     },
+}
+
+
+_FIELDS = {
+    key: (
+        {part.removeprefix('!') for part in spec.split()},
+        tuple(part[1:] for part in spec.split() if part.startswith('!')),
+    )
+    for key, spec in PUBLIC_PARAMS.items()
 }
 
 
@@ -230,16 +244,18 @@ def trade_candles(
 
 
 def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
-    """Return the OKX data array. The transport owns the response envelope."""
+    """Return market rows. The transport owns the response envelope."""
     if path not in PUBLIC_PATHS:
         raise ExchangeError('50115', 'Unknown public endpoint')
-    spec = PUBLIC_PARAMS[path.rsplit('/', 1)[-1]]
-    if params.keys() - set(spec.removeprefix('!').split()):
+    fields, required = _FIELDS[path.rsplit('/', 1)[-1]]
+    if params.keys() - fields:
         raise ExchangeError('51000', 'Unsupported market parameter')
-    if spec.startswith('!') and not params.get(spec.split()[0][1:]):
+    if any(not params.get(k) for k in required):
         raise ExchangeError('51000', 'Missing required market parameter')
     if params.get('bar', '').removesuffix('utc') == '5D':
         raise ExchangeError('51000', 'Invalid bar')
+    if path in contract_data.PATHS:
+        return contract_data.reference_data(ex, path, params)
     if path in SWAP_PATHS:
         return swap_data(ex, path, params)
     return _snapshot(ex, path, params)
