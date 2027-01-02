@@ -111,7 +111,7 @@ def test_adjust_to_available_margin_and_missing_leg() -> None:
 
 def test_retarget_price_and_cancel_swap_strategy() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.05')
         ex.set_position_mode('a', 'long_short_mode')
         trade(ex, buyer='c')
         oid = place(ex, **SHORT, triggerPxType='last', triggerPx='98', orderPx='103')

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agory import conditions, rollups
+from agory.bands import BandQuote
 from agory.book import Order, OrderBook
 from agory.codec import decoder, encode_record
 from agory.models import ExchangeError, Receipt, Trade
@@ -66,6 +67,7 @@ class Journal:
         self.lock = threading.RLock()
         self._books: dict[str, OrderBook] = {}
         self._changed_books: set[str] = set()
+        self.pending_quotes: set[str] = set()
         self._listeners: dict[str, set[Callable[[], None]]] = {}
         self._first_signal: int | None = None
         self.writing = False
@@ -186,6 +188,7 @@ class Journal:
                         logging.getLogger(__name__).exception('Subscriber wakeup failed')
             finally:
                 self._first_signal = None
+                self.pending_quotes.clear()
                 self.writing = False
                 self._changed_books.clear()
                 if self.db.in_transaction:
@@ -200,7 +203,7 @@ class Journal:
         with self.lock:
             return self.db.execute('SELECT coalesce(max(seq), 0) FROM events').fetchone()[0]
 
-    def sample_sequence(self, model: type[rollups.Sample], symbol: str) -> int:
+    def sample_sequence(self, model: type[object], symbol: str) -> int:
         """Last immutable sample in this read snapshot, using the by_market index."""
         with self.lock:
             return self.db.execute(
@@ -331,6 +334,8 @@ class Journal:
             conditions.update(self.db, record)
         if isinstance(record, Order):
             self._changed_books.add(symbol)
+        elif isinstance(record, BandQuote):
+            self.pending_quotes.add(symbol)
         if isinstance(record, (Trade, PricePoint)):
             assert seq is not None
             rollups.append(self.db, seq, symbol, record)

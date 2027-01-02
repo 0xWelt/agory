@@ -64,6 +64,7 @@ _DESCRIPTIONS = {
 }
 
 _ENUMS = {
+    'pxAmendType': ['0', '1'],
     'acctLv': ['1', '2'],
     'feeType': ['0', '1'],
     'instType': ['SPOT', 'SWAP'],
@@ -290,7 +291,7 @@ def _components() -> dict[str, Schema]:
         ),
     )
     execution = 'tradeId fillPx fillSz fillTime'
-    listing = 'instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
+    listing = 'initPxLmtPct floatPxLmtPct maxPxLmtPct instId instType baseCcy quoteCcy uly groupId instFamily settleCcy tickSz lotSz minSz state ctVal ctMult ctValCcy ctType lever listTime expTime ruleType maxLmtSz maxMktSz maxLmtAmt maxMktAmt'
     return {
         'Instrument': _object(listing, instIdCode=integer),
         'AccountInstrument': _object(
@@ -405,6 +406,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'max-withdrawal': 'ccy maxWd maxWdEx spotOffsetMaxWd spotOffsetMaxWdEx',
         'account-rate-limit': 'fillRatio mainFillRatio accRateLimit nextAccRateLimit ts',
         'status': '',
+        'price-limit': 'instType instId buyLmt sellLmt ts',
         'mark-price': 'instType instId markPx ts',
         'funding-rate': 'instId instType fundingRate nextFundingRate fundingTime nextFundingTime minFundingRate maxFundingRate interestRate premium settState settFundingRate ts',
         'position-tiers': 'uly instFamily instId tier minSz maxSz mmr imr maxLever optMgnFactor quoteMaxLoan baseMaxLoan',
@@ -422,6 +424,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
     row = _object(names[name])
     if name == 'adjust-leverage-info':
         row['properties']['existOrd'] = {'type': 'boolean'}
+    if name == 'price-limit':
+        row['properties']['enabled'] = {'type': 'boolean'}
     if name == 'config':
         row['properties']['autoLoan'] = {'type': 'boolean'}
     return row

@@ -37,6 +37,7 @@ class Ledger:
         _read_only: bool = False,
     ):
         self.store = Journal(path, clock, read_only=_read_only)
+        self.premiums: dict[str, tuple[int, int, tuple[int, int]]] = {}
         self.recent: dict[str, RecentTrades] = {}
         self.depths: defaultdict[tuple[str, int], DepthView] = defaultdict(DepthView)
         self.tickers: defaultdict[str, Ticker] = defaultdict(Ticker)
@@ -75,6 +76,7 @@ class Ledger:
             fixed(lot_size if min_size is None else min_size),
             fixed(maker_fee, zero=True),
             fixed(taker_fee, zero=True),
+            listed=self.store.clock(),
         )
         with self.store.transaction(write=True):
             if self.store.get(Instrument, symbol):

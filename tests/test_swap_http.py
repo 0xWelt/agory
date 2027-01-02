@@ -117,7 +117,9 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     assert bills[0]['subType'] == '3'
     assert bills[0]['tradeId'] == fills[0]['tradeId']
     assert bills[0]['balChg'] == '0'
-    assert b.post(place, dict(LONG, px='105', sz='1', reduceOnly=True))['code'] == '0'
+    assert (
+        b.post(place, dict(LONG, px='105', sz='1', reduceOnly=True, pxAmendType='1'))['code'] == '0'
+    )
     close = {'instId': SYM, 'mgnMode': 'isolated', 'autoCxl': True}
     receipt = a.post(TRADE + 'close-position', close)['data']
     assert receipt == [{'instId': SYM, 'posSide': 'net', 'clOrdId': '', 'tag': ''}]
@@ -125,11 +127,11 @@ def _margin_and_close(a: Agent, b: Agent, read: Agent) -> None:
     assert a.get(positions)['data'][0]['pos'] == '0'
     assert b.get(positions)['data'][0]['pos'] == '0'
     (past,) = a.get(ACCOUNT + 'positions-history?instType=SWAP')['data']
-    assert past['closeAvgPx'] == '105'
-    assert past['realizedPnl'] == '5'
+    assert past['closeAvgPx'] == '102'
+    assert past['realizedPnl'] == '2'
     assert past['posId'] == pos['posId']
     assert past['type'] == '2'
-    assert a.get(ACCOUNT + 'balance?ccy=USDT')['data'][0]['details'][0]['availBal'] == '1105'
+    assert a.get(ACCOUNT + 'balance?ccy=USDT')['data'][0]['details'][0]['availBal'] == '1102'
     assert a.get(ACCOUNT + 'bills-archive?instType=SWAP&type=2')['data'][0]['subType'] == '5'
 
 

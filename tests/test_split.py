@@ -39,7 +39,7 @@ def fill(ex: Exchange, price: str, depth: str) -> None:
 def test_first_tp_moves_sl_to_average_then_closes_remainder(tmp_path: Path) -> None:
     path = tmp_path / 'brackets.db'
     with Exchange(path) as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.06')
         sell(ex, '97')
         sell(ex, '100', '2')
         placed = trade_request(ex, 'a', ORDER, ENTRY)

@@ -435,6 +435,12 @@
       "params": "type",
       "data": "type typeDesc subTypeDetails:array",
       "subTypeDetails": "subType subTypeDesc"
+    },
+    "GET /api/v5/public/price-limit": {
+      "id": "R68",
+      "reference": "public-data-rest-api-get-limit-price",
+      "params": "!instId",
+      "data": "instType instId buyLmt sellLmt ts enabled:boolean"
     }
   },
   "ws": {
@@ -621,6 +627,12 @@
       "reference": "trading-account-websocket-position-risk-warning",
       "params": "!channel !instType instFamily instId",
       "data": "instType mgnMode posId posSide pos posCcy instId lever markPx mgnRatio ccy cTime uTime pTime"
+    },
+    "/ws/v5/public channel price-limit": {
+      "id": "W30",
+      "reference": "public-data-websocket-price-limit-channel",
+      "params": "!channel !instId",
+      "data": "instType instId buyLmt sellLmt ts enabled:boolean"
     }
   }
 }

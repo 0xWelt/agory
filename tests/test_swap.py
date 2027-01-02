@@ -27,9 +27,9 @@ class Clock:
         return self.time
 
 
-def setup(ex: Exchange, fee: str = '0', *, cold: bool = False) -> None:
+def setup(ex: Exchange, fee: str = '0', *, cold: bool = False, initial_limit: str = '0.02') -> None:
     ex.add_spot(SPOT)
-    ex.add_swap(SYM, maker_fee=fee, taker_fee=fee)
+    ex.add_swap(SYM, maker_fee=fee, taker_fee=fee, initial_limit=initial_limit)
     for name in ('a', 'b', 'c', 'buyer', 'seller'):
         ex.create_account(name)
         ex.credit(name, 'USDT', '10000')
@@ -78,7 +78,7 @@ def spot(ex: Exchange, price: str = '100', *, reverse: bool = False) -> None:
 @pytest.mark.parametrize('mode', ['cross', 'isolated'])
 def test_net_reversal_and_fees(mode: str) -> None:
     with Exchange() as ex:
-        setup(ex, '0.001')
+        setup(ex, '0.001', initial_limit='0.3')
         ex.set_leverage('a', SYM, 5, mode=mode)
         trade(ex, mode=mode)
         trade(ex, '120', mode=mode)
@@ -100,7 +100,7 @@ def test_net_reversal_and_fees(mode: str) -> None:
 
 def test_hedged_partial_and_locked_close() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.1')
         ex.set_position_mode('a', 'long_short_mode')
         trade(ex, pos='long')
         ex.place_order(
@@ -315,7 +315,7 @@ def test_non_executable_orders_leave_no_holds(kind: str) -> None:
 
 def test_liquidation_skips_insolvent_close_and_replays_sweep_once() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.7')
         ex.set_leverage('a', SYM, 10, mode='isolated')
         ex.set_leverage('c', SYM, 10, mode='isolated')
         trade(ex)
@@ -339,7 +339,7 @@ def test_liquidation_skips_insolvent_close_and_replays_sweep_once() -> None:
 
 def test_leverage_adjustment_and_net_reduction() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.1')
         trade(ex, mode='cross')
         spot(ex)
         ex.set_leverage('a', SYM, 10)
@@ -417,7 +417,7 @@ def test_cross_releases_orders_before_liquidating() -> None:
 
 def test_cross_can_use_other_cross_margin() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.2')
         ex.create_account('small')
         ex.credit('small', 'USDT', '110')
         ex.add_spot('ETH-USDT')
@@ -500,7 +500,7 @@ def test_bounded_basis_and_signed_funding(tmp_path: Path, price: str, sign: int)
     clock = Clock(INTERVAL - 1000)
     path = tmp_path / 'funding.db'
     with Exchange(path, clock=clock) as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.1')
         spot(ex)
         trade(ex, price)
         assert ex.swap_status(SYM).basis == sign * fixed('0.005')
@@ -629,7 +629,7 @@ def test_cross_loss_rechecks_old_spot_bid_and_other_symbols() -> None:
 
 def test_premium_uses_one_observation_per_taker_and_excludes_round_trip() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.1')
         spot(ex)
         for price in ('102', '103'):
             ex.place_order('a', SYM, side='sell', mode='cross', price=price, size='1')
@@ -798,7 +798,7 @@ def test_no_opening_below_maintenance_and_no_partial_sweep_on_failure() -> None:
 
 def test_invalid_maker_removal_replans_fok_without_double_fill() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.15')
         ex.set_leverage('b', SYM, 10, mode='isolated')
         for owner, price in [('c', '86'), ('b', '87'), ('seller', '100')]:
             ex.place_order(owner, SYM, mode='isolated', side='sell', price=price, size='1')

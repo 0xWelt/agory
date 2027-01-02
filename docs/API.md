@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 67 REST operations, 22 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 68 REST operations, 23 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -69,6 +69,7 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | `GET /api/v5/public/mark-price` | Supply `instType=SWAP` and optionally `instId` |
 | `GET /api/v5/market/mark-price-candles` | Mark samples for a swap, up to 100 bars |
 | `GET /api/v5/market/history-mark-price-candles` | Earlier mark bars |
+| `GET /api/v5/public/price-limit` | Active highest bid and lowest ask. When no internal reference is available, `enabled` is false and both prices are empty |
 | `GET /api/v5/public/position-tiers` | SWAP risk tiers for one to five comma-separated families in cross or isolated mode. Filter by `tier` |
 | `GET /api/v5/public/open-interest` | Contracts counted once per matched pair |
 | `GET /api/v5/public/funding-rate` | Current simulated rate and settlement time |
@@ -192,6 +193,14 @@ The [fee preference](https://www.okx.com/docs-v5/en/#trading-account-rest-api-se
 
 ## Order rules
 
+### Price limits
+
+[Price limits](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-limit-price) and the public [price-limit channel](https://www.okx.com/docs-v5/en/#public-data-websocket-price-limit-channel) share the order admission calculation. A buy above `buyLmt` or a sell below `sellLmt` fails with `51006`. Set `pxAmendType` to the string `"1"` at placement or amendment to use the nearest permitted price instead. The default is `"0"`. Check the resulting `px` on the order. The channel checks for changes at 200 ms intervals.
+
+The simulator uses the [index-based formula](https://www.okx.com/help/iii-price-limit-rules) with BTC-USDT templates. During the first ten minutes a swap starts with a 2% band. New spot listings have no initial band. Mature local USDT markets use a 0.5% floating width, capped at 1% from the internal spot index. Listings created before listing timestamps were stored follow the mature rules. Both prices are empty when a fresh index is missing.
+
+The local averaging window is one minute. Risk passes sample the midpoint of two-sided quotes against the index and persist changes for recovery. Missing quotes do not add samples. Without observations the premium is zero. An embedded exchange uses `tick()` for risk passes. `add_swap(..., initial_limit="0.05")` selects a different initial width for an experiment. No order request can change those settings.
+
 The [pending order limits](https://www.okx.com/help/adjustment-to-pending-order-limit-for-okx-trading-symbols) are 500 per instrument and 4,000 per account. Spot and swap instruments have distinct counts. The local check includes resting orders and active TP/SL orders. An OCO occupies one slot. A trigger or trailing stop needs a slot for its child at activation. Canceling an order frees capacity.
 
 A taker can [match up to 1,000 maker orders](https://www.okx.com/docs-v5/log_en/#2023-09-28). A sweep that would consume another maker cancels the remainder with `cancelSource="33"`. FOK cancels in full without changing the book. Orders at the same price count separately.
@@ -245,7 +254,7 @@ For each [private channel](https://www.okx.com/docs-v5/en/#overview-websocket-co
 
 | Socket | Channels or operations |
 | --- | --- |
-| `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
+| `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `price-limit`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
 | `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all`. After login, `orders-algo` and `algo-advance` |
 | `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `liquidation-warning`, `orders`, and the single and batch order placement, amendment and cancellation operations |
 

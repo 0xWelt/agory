@@ -4,7 +4,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from agory import caa
+from agory import bands, caa
 from agory.models import ExchangeError
 from agory.swap import Funding
 from agory.swap_prices import MAX_AGE, Premium
@@ -44,6 +44,6 @@ class RiskDriver:
             except ExchangeError:
                 logging.getLogger(__name__).exception('Risk calculation rolled back')
             try:
-                await asyncio.wait_for(stop.wait(), timeout=0.25)
+                await asyncio.wait_for(stop.wait(), timeout=bands.STEP / 1000)
             except TimeoutError:
                 pass

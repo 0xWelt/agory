@@ -68,6 +68,7 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R65': 'estAvailTrans estLiqPx estMgn estMaxAmt existOrd maxLever minLever',
         'R66': 'uly instFamily instId tier minSz maxSz mmr imr maxLever optMgnFactor quoteMaxLoan baseMaxLoan',
         'R67': 'type typeDesc subTypeDetails',
+        'R68 W30': 'instType instId buyLmt sellLmt ts enabled',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',

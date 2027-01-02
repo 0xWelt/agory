@@ -159,14 +159,14 @@ class Subscription:
     cursor: MarketCursor = field(default_factory=MarketCursor)
     portfolio: Portfolio = field(default_factory=Portfolio)
     seen: int = -1
-    second: int = -1
+    time_slot: int = -1
     warnings: Warnings | None = None
 
     def read(self, ex: Exchange, owner: str) -> list[Frame]:
         seq = ex.store.sequence
         ms = ex.store.clock()
-        now = ms // 1000
         channel = self.arg['channel']
+        now = ms // (200 if channel == 'price-limit' else 1000)
         if channel in ('orders-algo', 'algo-advance'):
             if not owner:
                 raise ExchangeError('60011', 'Login required')
@@ -186,7 +186,7 @@ class Subscription:
             self.seen == seq
             and not self.cursor.repeat(channel, ms)
             and (
-                self.second == now
+                self.time_slot == now
                 or channel
                 in (
                     'orders',
@@ -215,7 +215,7 @@ class Subscription:
             if channel in ('trades', 'trades-all', 'liquidation-orders')
             else seq
         )
-        self.second = now
+        self.time_slot = now
         return frames
 
 
