@@ -31,6 +31,7 @@ PUBLIC_PATHS = (
     '/api/v5/public/instruments',
     '/api/v5/system/status',
     '/api/v5/market/platform-24-volume',
+    '/api/v5/market/call-auction-details',
     '/api/v5/market/ticker',
     '/api/v5/market/tickers',
     '/api/v5/market/books',
@@ -58,6 +59,7 @@ PUBLIC_PARAMS = {
     'instruments': '!instType instId instFamily',
     'platform-24-volume': '',
     'tickers': '!instType instFamily',
+    'call-auction-details': '!instId',
     'ticker': '!instId',
     'books': '!instId sz',
     'books-full': '!instId sz',
@@ -143,6 +145,8 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
         'ctValCcy': m.base if swap else '',
         'ctType': 'linear' if swap else '',
         'listTime': str(m.listed) if m.listed is not None else '',
+        'auctionEndTime': '',
+        'contTdSwTime': '',
         'initPxLmtPct': fmt(m.initial_limit) if m.swap else '',
         'floatPxLmtPct': fmt(bands.Y) if m.quote == 'USDT' else '',
         'maxPxLmtPct': fmt(bands.Z) if m.quote == 'USDT' else '',
@@ -287,8 +291,8 @@ def _validate(path: str, params: Mapping[str, str]) -> None:
     fields, required = _FIELDS[path.rsplit('/', 1)[-1]]
     if params.keys() - fields:
         raise ExchangeError('51000', 'Unsupported market parameter')
-    if path == fund.PATH:
-        for key in ('instType', 'instFamily'):
+    if path in (fund.PATH, '/api/v5/market/call-auction-details'):
+        for key in required:
             if not params.get(key):
                 raise ExchangeError('50014', f'Parameter {key} can not be empty.')
     if path in stats.PATHS:
@@ -359,7 +363,27 @@ def _snapshot(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
         ]
     if not symbol:
         raise ExchangeError('51000', 'Expected instId')
-    ex.instrument(symbol)
+    return _by_symbol(ex, ex.instrument(symbol), name, params, now)
+
+
+def _by_symbol(
+    ex: Exchange, market: Instrument, name: str, params: Mapping[str, str], now: int
+) -> list[Row]:
+    symbol = market.symbol
+    if name == 'call-auction-details':
+        # Direct listings have no uncross. Never infer an opening price
+        # from continuous trades or report the continuous book as imbalance.
+        return [
+            {
+                'instId': market.symbol,
+                'eqPx': '',
+                'matchedSz': '0',
+                'unmatchedSz': '0',
+                'auctionEndTime': '',
+                'state': 'continuous_trading',
+                'ts': str(now),
+            }
+        ]
     if name == 'ticker':
         return [_ticker(ex, symbol, now)]
     if name in ('books', 'books-full', 'books-rpi'):

@@ -20,14 +20,14 @@ from tests.test_ws import PRIVATE, login
 # The demo ledger atomically counts successful increases per UTC day (R104).
 DAILY = {'POST /api/v5/account/demo-adjust-balance'}
 
-# R01-R103 in the external reference, checked against each endpoint's rate block.
+# R01-R103 and R105 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
     2: 'R72 R90 R91',
     6: 'R71 R74 R78 R79 R85',
     1: 'R33 R56 R57 R75 R76 R81 R83 R84 R86 R87 R88 R89 R102',
     5: 'R03 R04 R05 R12 R42 R62 R63 R64 R65 R92 R93 R94 R96 R97 R98 R99 R100 R101',
     10: 'R01 R02 R10 R11 R14 R17 R26 R27 R29 R32 R35 R60 R66 R70 R73 R95 R103',
-    20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55 R58 R59 R61 R67 R68 R69 R77 R80 R82',
+    20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55 R58 R59 R61 R67 R68 R69 R77 R80 R82 R105',
     40: 'R13 R15 R37',
     60: 'R34 R36 R39 R44 R47 R49',
     100: 'R25',
