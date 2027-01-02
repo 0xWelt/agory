@@ -357,6 +357,7 @@ def _cancel_source(order: Order) -> str:
         'close_position': '17',
         'cancel_all_after': '20',
         'match_limit': '33',
+        'chase_limit': '42',
         'unfilled': '14' if order.kind in ('ioc', 'optimal_limit_ioc') else '0',
     }.get(order.reason, '0')
 
@@ -415,6 +416,8 @@ def order_row(ex: Exchange, order: Order) -> Row:
         reason = 'Cancel all after triggered'
     elif order.reason == 'match_limit':
         reason = 'The order exceeds the maximum number of order matches per taker order'
+    elif order.reason == 'chase_limit':
+        reason = 'The maximum chase distance was reached'
     elif order.reason == 'self_trade':
         reason = 'Self trade prevention'
     elif order.reason == 'price_limit':

@@ -320,7 +320,7 @@
     "POST /api/v5/trade/order-algo": {
       "id": "R50",
       "reference": "order-book-trading-algo-trading-post-place-algo-order",
-      "params": "!instId !tdMode ccy !side posSide !ordType sz tag tgtCcy algoClOrdId closeFraction tradeQuoteCcy tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx cxlOnClosePos:boolean reduceOnly:boolean triggerPx orderPx advanceOrdType advChaseParams:array triggerPxType attachAlgoOrds:array callbackRatio callbackSpread activePx",
+      "params": "!instId !tdMode ccy !side posSide !ordType sz tag tgtCcy algoClOrdId closeFraction tradeQuoteCcy tpTriggerPx tpTriggerPxType tpOrdPx tpOrdKind slTriggerPx slTriggerPxType slOrdPx cxlOnClosePos:boolean reduceOnly:boolean chaseType chaseVal maxChaseType maxChaseVal triggerPx orderPx advanceOrdType advChaseParams:array triggerPxType attachAlgoOrds:array callbackRatio callbackSpread activePx",
       "data": "algoId clOrdId algoClOrdId sCode sMsg tag"
     },
     "POST /api/v5/trade/cancel-algos": {

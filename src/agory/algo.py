@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from agory import attached, stops, trailing
+from agory import attached, chase, stops, trailing
 from agory.bars import number
 from agory.conditions import Trigger
 from agory.history import months_ago, nearest_newer
@@ -42,7 +42,9 @@ BODIES = {
         'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType reduceOnly tgtCcy '
         + stops.FIELDS
         + ' '
-        + trailing.FIELDS,
+        + trailing.FIELDS
+        + ' '
+        + chase.FIELDS,
         'instId tdMode side ordType',
     ),
     AMEND: (
@@ -97,7 +99,9 @@ def _mode(ex: Exchange, owner: str, p: Row, market: Instrument) -> int | str:
 
 def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
     market = ex.instrument(p['instId'])
-    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND) or p.get('side') not in (
+    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND, chase.KIND) or p.get(
+        'side'
+    ) not in (
         'buy',
         'sell',
     ):
@@ -107,6 +111,11 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         raise ExchangeError('51068', 'Duplicate attached strategy ID')
     if client and (existing := lookup(ex, owner, '', client)) and existing.state == 'live':
         raise ExchangeError('51065', 'algoClOrdId already exists')
+    if p['ordType'] == chase.KIND:
+        pos, lever = stops.mode_for(ex, owner, market, p)
+        return chase.place(ex, owner, market, p, pos, lever)
+    if p.keys() & set(chase.FIELDS.split()):
+        raise ExchangeError('51000', 'Unexpected chase parameters')
     if p['ordType'] == trailing.KIND:
         if p.keys() & set(
             stops.FIELDS.split()
@@ -206,7 +215,7 @@ def _current(ex: Exchange, owner: str, p: Row, path: str) -> Trigger:
         if old and old.symbol == p['instId'] and old.triggered:
             raise ExchangeError('51416', 'Order has been triggered')
         raise ExchangeError('51400', 'Order has been filled, canceled or does not exist')
-    if path == AMEND and old.kind == trailing.KIND:
+    if path == AMEND and old.kind in (trailing.KIND, chase.KIND):
         raise ExchangeError('51506', 'This order type cannot be amended')
     return old
 
@@ -242,7 +251,11 @@ def _one(ex: Exchange, owner: str, path: str, item: object) -> Row:
                     previous, state='canceled', updated=ex.store.clock(), request='', amendment=''
                 )
             )
-        save(ex, order)
+        if order.kind == chase.KIND:
+            if path == CANCEL:
+                ex._cancel(ex.get_order(owner, order.child), 'user')
+        else:
+            save(ex, order)
         receipt.update(algoId=order.id, algoClOrdId=order.client)
         if path != AMEND:
             receipt.update(tag=order.tag)
@@ -315,6 +328,8 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'uTime': str(order.updated),
         'attachAlgoOrds': [],
     }
+    if order.kind == chase.KIND:
+        value.update(chase.fields(order))
     if order.kind == trailing.KIND:
         value.update(trailing.fields(order))
         value['triggerPxType'] = ''
@@ -353,7 +368,7 @@ def query(ex: Exchange, owner: str, path: str, p: Mapping[str, str]) -> list[Row
         if not found:
             raise ExchangeError('51603', 'Order does not exist')
         return [row(found)]
-    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND):
+    if p.get('ordType') not in ('trigger', *stops.KINDS, trailing.KIND, chase.KIND):
         raise ExchangeError('51000', 'Invalid ordType')
     state = p.get('state', '')
     if path == HISTORY:

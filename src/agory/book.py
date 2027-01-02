@@ -178,6 +178,7 @@ class OrderBook:
     asks: _Side = field(default_factory=_Side)
     orders: dict[str, Order] = field(default_factory=dict)
     markets: dict[str, Order] = field(default_factory=dict)
+    chases: dict[str, Order] = field(default_factory=dict)
 
     def opposite(self, taker: Order) -> _Side:
         return self.asks if taker.buying else self.bids
@@ -186,6 +187,7 @@ class OrderBook:
         for key in closed:
             if old := self.orders.pop(key, None):
                 self.markets.pop(key, None)
+                self.chases.pop(key, None)
                 (self.bids if old.buying else self.asks).remove(old)
         # Last update time can differ from queue priority, including at startup.
         for order in sorted(active, key=lambda o: o.priority):
@@ -197,6 +199,8 @@ class OrderBook:
             self.orders[order.id] = order
             if order.kind == 'market' and order.mode != 'cash' and order.price:
                 self.markets[order.id] = order
+            elif order.source == '34':
+                self.chases[order.id] = order
         self.sequence = sequence
 
     def depth(self, limit: int) -> dict[str, list[tuple[int, int, int]]]:
