@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 from typing import TypedDict, Unpack
 
-from agory import attached, bands, pending, spot, swap, trigger
+from agory import attached, bands, market_orders, pending, spot, swap, trigger
 from agory.book import Attachment, Order, Plan, plan, validate_kind
 from agory.conditions import Trigger
 from agory.models import ExchangeError, Fill, Instrument, Receipt, Trade, fixed, multiply
@@ -126,6 +126,8 @@ class Exchange(swap.SwapLedger):
             if not current.active:
                 raise ExchangeError('51503', 'Order already completed')
             original = current
+            if current.kind == 'market':
+                raise ExchangeError('51506', 'Order modification unavailable for the order type.')
             if price is None and size is None and not attachments:
                 raise ExchangeError('51000', 'Missing new price or size')
             if not re.fullmatch('[a-zA-Z0-9]{0,32}', request_id):
@@ -248,7 +250,8 @@ class Exchange(swap.SwapLedger):
         if not order.amend_result:
             pending.admit(self, order.owner, order.symbol)
         first = self.store.sequence
-        matched = self._match(market, order, ban_amend=ban_amend)
+        priced = market_orders.price(self, market, order)
+        matched = self._match(market, priced, ban_amend=ban_amend)
         if matched.actions:
             self._check_triggers(first)
 

@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import bands, pending, split, spot, swap, trailing
+from agory import bands, market_orders, pending, split, spot, swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -159,7 +159,9 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         if not swap.closing(position, order):
             raise ExchangeError('51058', 'No available position for this algo order')
         order = replace(order, size=abs(position.size), reduce_only=True)
-    return _swap_size(ex, market, order) if market.swap else order
+    if market.swap:
+        return _swap_size(ex, market, market_orders.price(ex, market, order))
+    return order
 
 
 def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | None:
@@ -175,7 +177,8 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
         if not parent.stops:
             pending.admit(ex, parent.owner, parent.symbol)
         order = _child(ex, market, parent, now)
-        bands.check(ex, market, order.side, order.price, False)
+        if order.kind != 'market':
+            bands.check(ex, market, order.side, order.price, False)
         matched = ex._match(market, order, ban_amend=False)
         actual = ex.get_order(parent.owner, order.id)
     except ExchangeError as err:

@@ -186,7 +186,11 @@ def reconcile(a: LocalClient, b: LocalClient, trade_id: str) -> tuple[str, str, 
     assert coin['frozenBal'] == '0'
     assert one(b, 'account/balance?ccy=BTC')['details'][0]['availBal'] == '4'
     close = one(a, 'trade/order?instId=BTC-USDT-SWAP&clOrdId=exit1')
-    assert close['state'] == 'canceled'
+    assert close['state'] == 'partially_filled'
+    assert close['ordType'] == 'market'
+    assert close['px'] == '98'
+    assert close['sz'] == '3'
+    assert close['cancelSource'] == ''
     assert close['accFillSz'] == '1'
     exit_fill = one(a, 'trade/fills?instType=SWAP&ordId=' + close['ordId'])
     assert exit_fill['fillSz'] == '1'
@@ -197,10 +201,12 @@ def reconcile(a: LocalClient, b: LocalClient, trade_id: str) -> tuple[str, str, 
     assert one(b, 'account/positions?instType=SWAP')['pos'] == '-2'
     assert exit_fill['tradeId']
     assert trade_id
-    for client in (a, b):
-        pending = client.request('/api/v5/trade/orders-pending')
-        assert pending['code'] == '0'
-        assert pending['data'] == []
+    pending = one(a, 'trade/orders-pending')
+    assert pending['ordId'] == close['ordId']
+    assert pending['accFillSz'] == '1'
+    other = b.request('/api/v5/trade/orders-pending')
+    assert other['code'] == '0'
+    assert other['data'] == []
     return close['ordId'], exit_fill['tradeId'], position['posId']
 
 
@@ -225,6 +231,16 @@ with TemporaryDirectory() as directory:
         private.send('ping')
         assert private.recv(timeout=5) == 'pong'
         assert reconcile(first, second, match) == before_restart
+        ref = {'instId': 'BTC-USDT-SWAP', 'ordId': before_restart[0]}
+        assert one(first, 'trade/cancel-order', ref)['sCode'] == '0'
+        closed = one(first, 'trade/order?instId=BTC-USDT-SWAP&clOrdId=exit1')
+        assert closed['state'] == 'canceled'
+        assert closed['cancelSource'] == '1'
+        assert closed['accFillSz'] == '1'
+        for client in (first, second):
+            pending = client.request('/api/v5/trade/orders-pending')
+            assert pending['code'] == '0'
+            assert pending['data'] == []
 
 # Execute with -I, resolving agory from the installed wheel or source distribution.
 runpy.run_path(str(examples / 'two_agents.py'), run_name='__main__')

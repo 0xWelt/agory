@@ -28,7 +28,7 @@ SHORT = dict(LONG, posSide='short', side='sell', tdMode='cross')
 def test_three_independent_price_feeds_and_durable_arm(tmp_path: Path) -> None:
     db = tmp_path / 'trigger.sqlite'
     with Exchange(db) as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.08')
         ex.set_position_mode('a', 'long_short_mode')
         by_index = place(ex, **LONG, triggerPxType='index', triggerPx='101', orderPx='95')
         by_mark = place(ex, **LONG, triggerPxType='mark', triggerPx='100.5', orderPx='94')
@@ -135,7 +135,7 @@ def test_retarget_price_and_cancel_swap_strategy() -> None:
 def test_expired_premium_is_repriced_before_fresh_index_expires() -> None:
     clock = Clock()
     with Exchange(clock=clock) as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.08')
         ex.set_position_mode('a', 'long_short_mode')
         trade(ex, '108', buyer='c')
         clock.time += 30000

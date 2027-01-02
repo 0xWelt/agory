@@ -65,7 +65,10 @@ def trade(
     seller: str = 'b',
 ) -> None:
     ex.place_order(seller, SYM, mode=mode, side='sell', price=price, size=size)
-    ex.place_order(buyer, SYM, mode=mode, side='buy', pos_side=pos, kind='market', size=size)
+    receipt = ex.place_order(
+        buyer, SYM, mode=mode, side='buy', pos_side=pos, kind='market', size=size
+    )
+    assert ex.get_order(buyer, receipt.order_id).state == 'filled'
     check(ex)
 
 
@@ -219,7 +222,7 @@ def test_rejection_and_replay() -> None:
 
 def test_bankrupt_voluntary_close_rolls_back_both_sides() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.2')
         ex.set_leverage('a', SYM, 10, mode='isolated')
         trade(ex)
         ex.place_order('c', SYM, mode='cross', side='buy', price='80', size='1')
@@ -234,14 +237,16 @@ def test_bankrupt_voluntary_close_rolls_back_both_sides() -> None:
         check(ex)
 
 
-def test_sweep_reserves_actual_levels_and_partial_market() -> None:
+def test_sweep_reserves_actual_levels_and_partial_optimal_ioc() -> None:
     with Exchange() as ex:
         setup(ex)
         ex.create_account('small')
         ex.credit('small', 'USDT', '201')
         for owner, price in [('a', '100'), ('b', '101')]:
             ex.place_order(owner, SYM, mode='cross', side='sell', price=price, size='1')
-        result = ex.place_order('small', SYM, mode='cross', side='buy', kind='market', size='50')
+        result = ex.place_order(
+            'small', SYM, mode='cross', side='buy', kind='optimal_limit_ioc', size='50'
+        )
         assert ex.get_order('small', result.order_id).state == 'canceled'
         (p,) = ex.positions('small')
         assert (p.avg_price, p.margin) == (fixed('100.5'), 201 * UNIT)
@@ -535,7 +540,7 @@ def test_bounded_basis_and_signed_funding(tmp_path: Path, price: str, sign: int)
 def test_adjust_margin_partial_close_and_reverse_history() -> None:
     clock = Clock()
     with Exchange(clock=clock) as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.2')
         ex.set_leverage('a', SYM, 5, mode='isolated')
         trade(ex)
         ex.adjust_margin('a', SYM, '10', command_id='add')
@@ -784,7 +789,7 @@ def test_expiry_forbids_opening_on_either_side_but_allows_paired_close() -> None
 
 def test_no_opening_below_maintenance_and_no_partial_sweep_on_failure() -> None:
     with Exchange() as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.5')
         ex.set_leverage('a', SYM, 10, mode='isolated')
         for owner, price in [('b', '100'), ('c', '150')]:
             ex.place_order(owner, SYM, mode='cross', side='sell', price=price, size='1')

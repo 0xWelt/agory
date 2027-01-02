@@ -26,7 +26,7 @@ def test_sell_sweeps_bids() -> None:
     assert plan(ask, book, UNIT).filled == 5 * UNIT
     assert plan(replace(ask, kind='ioc'), book, UNIT).cancel_reason == 'unfilled'
     assert plan(replace(ask, kind='post_only'), book, UNIT).actions == ()
-    assert plan(replace(ask, kind='market'), book, UNIT).filled == 9 * UNIT
+    assert plan(replace(ask, kind='market', price=0), book, UNIT).filled == 9 * UNIT
     assert depth(book)['bids'][0][0] == 101 * UNIT
 
 

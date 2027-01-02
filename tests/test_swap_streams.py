@@ -124,7 +124,7 @@ def test_time_driven_updates_without_trades_and_account_isolation():
 def test_rapid_net_reversal_reuses_position_id_and_preserves_close_history():
     clock = Clock()
     with Exchange(clock=clock) as ex:
-        setup(ex)
+        setup(ex, initial_limit='0.05')
         trade(ex)
         sub = Subscription(POS)
         combined = Subscription({'channel': 'balance_and_position'})

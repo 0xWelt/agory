@@ -183,7 +183,7 @@ def test_mixed_batch_code_hedging_and_close_lock():
 def test_funding_bills_account_marks_and_grouped_history():
     clock = Clock(INTERVAL - 1000)
     with Exchange(clock=clock) as ex:
-        setup(ex, '0.001')
+        setup(ex, '0.001', initial_limit='0.1')
         trade(ex, mode='cross')
         clock.time = INTERVAL
         ex.tick()
@@ -293,7 +293,12 @@ def test_close_ack_is_independent_of_fills(liquidity: str, left: str) -> None:
         # Reconcile after a lost acknowledgment using the original client ID.
         order = a.get(TRADE + 'order?instId=' + SYM + '&clOrdId=close1')['data'][0]
         assert order['accFillSz'] == liquidity
-        assert order['state'] == ('filled' if left == '0' else 'canceled')
+        assert order['state'] == (
+            'filled' if left == '0' else 'live' if liquidity == '0' else 'partially_filled'
+        )
+        assert order['px'] == '98'
+        assert not order['cancelSource']
+        assert len(ex.orders('a')) == int(left != '0')
         rows = a.get(TRADE + 'fills?instType=SWAP&instId=' + SYM + '&ordId=' + order['ordId'])[
             'data'
         ]
