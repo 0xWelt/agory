@@ -24,6 +24,8 @@ const errors = new Map<string, string>([
     'Close positions and cancel orders before changing mode',
     '切换持仓模式前，请先撤销挂单并平仓。',
   ],
+  ['Order exceeds the position limit at this leverage', '委托超过当前杠杆的仓位上限。'],
+  ['Leverage exceeds the maximum at this position size', '杠杆超过当前持仓档位上限。'],
   ['Cancel active orders before changing leverage', '调整杠杆前，请先撤销挂单。'],
   ['Cancel pending orders and strategies before switching modes', '请先撤销委托和策略。'],
   ['Close incompatible positions before switching modes', '请先平掉永续仓位。'],
@@ -115,7 +117,12 @@ export function snapshotReader<T>(
   publish: (value: Snapshot<T>) => void,
 ) {
   const operation = path.split('?')[0];
-  const gap = ['account/config', 'account/trade-fee', 'account/bills-archive'].includes(operation)
+  const gap = [
+    'account/config',
+    'account/trade-fee',
+    'account/adjust-leverage-info',
+    'account/bills-archive',
+  ].includes(operation)
     ? 450
     : 225;
   let active = true,

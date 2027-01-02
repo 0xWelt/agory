@@ -40,12 +40,40 @@ export function size(
   const [r, rs] = fraction(fee);
   const units =
     ((f * a * ps * ls * BigInt(percent) * rs) / (fs * (b * rs + a * r) * p * l * 100n)) * l;
-  const rest = (units % ls)
-    .toString()
-    .padStart(ls.toString().length - 1, '0')
-    .replace(/0+$/, '');
-  return (units / ls).toString() + (rest ? '.' + rest : '');
+  return decimal(units, ls);
 }
+
+function decimal(units: bigint, scale: bigint) {
+  const rest = (units % scale)
+    .toString()
+    .padStart(scale.toString().length - 1, '0')
+    .replace(/0+$/, '');
+  return (units / scale).toString() + (rest ? '.' + rest : '');
+}
+
+// Only the opening part of a net reversal needs new margin. Round up once, like settlement.
+export function openingMargin(
+  quantity: string,
+  offset: string,
+  price: string,
+  face: string,
+  leverage: string,
+) {
+  if (![quantity, price, face, leverage].every(positive) || (offset !== '0' && !positive(offset)))
+    return '—';
+  const [q, qs] = fraction(quantity),
+    [o, os] = fraction(offset);
+  const opened = q * os - o * qs;
+  if (opened <= 0n) return '0';
+  const [p, ps] = fraction(price),
+    [c, cs] = fraction(face),
+    [a, b] = fraction(leverage);
+  const scale = 100000000n;
+  const numerator = opened * p * c * b * scale;
+  const denominator = qs * os * ps * cs * a;
+  return decimal((numerator + denominator - 1n) / denominator, scale);
+}
+
 export function aligned(value: string, step: string, min = step) {
   if (![value, step, min].every(positive)) return false;
   const [v, d] = fraction(value),

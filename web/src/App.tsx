@@ -196,7 +196,9 @@ export function Terminal({
               ) : swap ? (
                 <SwapTicket
                   state={state}
-                  epoch={account.epoch('positions', 'orders')}
+                  epoch={
+                    account.epoch('positions', 'orders', 'account') + market.epoch('mark-price')
+                  }
                   {...{
                     instrument: m,
                     qty,

@@ -1,10 +1,13 @@
 import { useState } from 'react';
+import { Leverage } from './Leverage';
+import { useEstimate } from './leveragePreview';
 import { useProtection } from './protection';
 import { ProtectionForm } from './Attached';
 import { closeRequest, reconcileClose, type CloseRequest } from './close';
 import { api, message, number, useSnapshot, type Row } from './market';
 import {
   aligned,
+  openingMargin,
   closable,
   pendingOrders,
   direction,
@@ -12,8 +15,6 @@ import {
   positive,
   size,
   swapOrder,
-  tradeFee,
-  type TradeFees,
 } from './orders';
 import type { Props } from './Trading';
 import type { SwapState } from './useSwap';
@@ -103,11 +104,6 @@ export function SwapTicket({
   const hedged = s.mode === 'long_short_mode';
   const { side, posSide } = direction(hedged, buy, closing);
   const id = m.instId;
-  const fees = useSnapshot<TradeFees>(
-    'account/trade-fee?instType=SWAP&instFamily=' + encodeURIComponent(m.instFamily),
-    0,
-  );
-  const fee = tradeFee(fees.data?.[0], m.groupId, true);
   const lev = useSnapshot<Row>(
     'account/leverage-info?instId=' + encodeURIComponent(id) + '&mgnMode=' + tdMode,
     epoch,
@@ -130,7 +126,19 @@ export function SwapTicket({
   const market = kind === 'market',
     ref = market ? s.mark : price;
   const validPrice = market || aligned(price, m.tickSz);
-  const openingQty = !hedged && canClose ? Math.max(0, +qty - Math.abs(+position.pos)) : +qty;
+  const maxPath =
+    !closing && s.ready && lever && validPrice
+      ? 'account/max-size?' +
+        new URLSearchParams({
+          instId: id,
+          tdMode,
+          leverage: lever,
+          ...(market ? {} : { px: price }),
+        }).toString()
+      : '';
+  const maximum = useEstimate<Row>(maxPath, epoch, 240);
+  const capacity = maximum.data?.[0]?.[buy ? 'maxBuy' : 'maxSell'];
+  const offset = !hedged && canClose ? position.pos.replace(/^-/, '') : '0';
   const validQty = aligned(qty, m.lotSz, m.minSz);
   const action = hedged
     ? closing
@@ -197,33 +205,24 @@ export function SwapTicket({
             <option value="long_short_mode">双向持仓</option>
           </select>
         </div>
-        <div className="row leverage">
-          <small>
-            {hedged && tdMode === 'isolated' ? (posSide === 'long' ? '多仓' : '空仓') : ''}杠杆{' '}
-            {lever ? lever + '×' : '—'}
-          </small>
-          <input
-            aria-label="新杠杆倍数"
-            inputMode="numeric"
-            placeholder="1–100"
-            value={input}
-            onChange={(e) => set(e.target.value)}
-          />
-          <button
-            disabled={!configured || !/^([1-9]\d?|100)$/.test(input)}
-            onClick={() =>
-              void command.run(
-                'account/set-leverage',
-                { ...leverageBody, lever: input },
-                '杠杆已设置',
-                reset,
-              )
-            }
-          >
-            设置
-          </button>
-        </div>
-        {(lev.error || fees.error) && <small role="alert">{lev.error || fees.error}</small>}
+        <Leverage
+          id={id}
+          mode={tdMode}
+          side={posSide}
+          value={input}
+          edit={set}
+          current={configured ? lever : undefined}
+          epoch={epoch}
+          apply={() =>
+            void command.run(
+              'account/set-leverage',
+              { ...leverageBody, lever: input },
+              '杠杆已设置',
+              reset,
+            )
+          }
+        />
+        {lev.error && <small role="alert">{lev.error}</small>}
         {hedged ? (
           <div className="tools">
             {['开仓', '平仓'].map((v, i) => (
@@ -231,6 +230,7 @@ export function SwapTicket({
                 key={v}
                 className={closing === !!i ? 'on' : ''}
                 onClick={() => {
+                  command.clear();
                   close(!!i);
                   reset();
                 }}
@@ -258,6 +258,7 @@ export function SwapTicket({
               key={String(b)}
               className={buy === b ? (b ? 'buyAct' : 'sellAct') : ''}
               onClick={() => {
+                command.clear();
                 choose(b);
                 reset();
               }}
@@ -272,6 +273,7 @@ export function SwapTicket({
               key={key}
               className={kind === key ? 'on' : ''}
               onClick={() => {
+                command.clear();
                 setKind(key);
                 setQty('');
               }}
@@ -307,23 +309,11 @@ export function SwapTicket({
           {[25, 50, 75, 100].map((n) => (
             <button
               key={n}
-              disabled={
-                closing
-                  ? !positive(available)
-                  : !s.ready ||
-                    !positive(free) ||
-                    !ref ||
-                    !positive(ref) ||
-                    !lever ||
-                    fee === undefined
-              }
-              onClick={() =>
-                setQty(
-                  closing
-                    ? size(available, '1', m.lotSz, n)
-                    : size(free, ref || '', m.lotSz, n, lever, fee),
-                )
-              }
+              disabled={!positive((closing ? available : capacity) || '')}
+              onClick={() => {
+                command.clear();
+                setQty(size((closing ? available : capacity) || '', '1', m.lotSz, n));
+              }}
             >
               {n}%
             </button>
@@ -333,6 +323,14 @@ export function SwapTicket({
           <small>可用保证金</small>
           {free || '—'} USDT
         </div>
+        {!closing && (
+          <div className="row">
+            <small>可开{buy ? '多' : '空'}</small>
+            {capacity !== undefined
+              ? capacity + ' 张'
+              : maximum.error || (maxPath ? '核对中…' : '—')}
+          </div>
+        )}
         <div className="row">
           <small>{closing ? '可平数量' : '预估初始保证金'}</small>
           {closing
@@ -340,7 +338,7 @@ export function SwapTicket({
               ? available + ' 张'
               : holds.error || '核对中…'
             : validQty && validPrice && ref && lever
-              ? number((openingQty * +ref * +(m.ctVal || 1)) / +lever) + ' USDT'
+              ? openingMargin(qty, offset, ref, m.ctVal || '1', lever) + ' USDT'
               : '—'}
         </div>
         {protect.form && <ProtectionForm {...protect.form} />}
