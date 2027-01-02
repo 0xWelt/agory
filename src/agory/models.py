@@ -95,6 +95,11 @@ class Account:
     level: str = '2'
     spot_fee_type: str = '0'
     stp_mode: str = 'cancel_maker'
+    master: str = ''
+
+    @property
+    def main_uid(self) -> str:
+        return self.master or self.name
 
     @property
     def fee_type(self) -> str:
@@ -103,6 +108,14 @@ class Account:
     def require_futures(self) -> None:
         if self.level == '1':
             raise ExchangeError('51010', 'Request unsupported under current account mode')
+
+
+@dataclass(frozen=True, slots=True)
+class SubAccount:
+    name: str
+    created: int
+    label: str
+    transfer_out: bool = False
 
 
 @dataclass(frozen=True, slots=True)

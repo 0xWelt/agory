@@ -56,18 +56,18 @@ def signed_div(value: int, denominator: int) -> int:
 
 
 def observe(ex: Ledger, market: Instrument, maker: Order, taker: Order, trade: Trade) -> None:
-    if trade.rpi or market.quote != 'USDT' or maker.owner == taker.owner or taker.liquidation:
+    if trade.rpi or market.quote != 'USDT' or maker.main_uid == taker.main_uid or taker.liquidation:
         return
     buyer, seller = (taker, maker) if taker.buying else (maker, taker)
-    pair = ':'.join((market.symbol, *sorted((buyer.owner, seller.owner))))
+    pair = ':'.join((market.symbol, *sorted((buyer.main_uid, seller.main_uid))))
     previous = ex.store.get(IndexTrade, pair)
     if (
         previous
         and trade.time - previous.time <= MAX_AGE
-        and (buyer.owner, seller.owner) == (previous.seller, previous.buyer)
+        and (buyer.main_uid, seller.main_uid) == (previous.seller, previous.buyer)
     ):
         return
-    record = IndexTrade(trade.price, trade.time, buyer.owner, seller.owner, taker.id)
+    record = IndexTrade(trade.price, trade.time, buyer.main_uid, seller.main_uid, taker.id)
     ex.store.put(pair, record, symbol=market.symbol)
     if market.swap:
         update_premium(ex, market.symbol, record)

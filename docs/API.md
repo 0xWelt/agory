@@ -129,7 +129,7 @@ Verify the source address and HTTPS handling when upgrading a proxied deployment
 | `GET /api/v5/trade/fills` | Executions from the last 3 days, with maker/taker flag, fee and PnL |
 | `GET /api/v5/trade/account-rate-limit` | Current two-second new/amend order cap. Lv1 accounts have empty fill ratios and no projected limit. One query per second per user |
 | `GET /api/v5/trade/fills-history` | Executions from the last 3 months. Requires `instType` |
-| `GET /api/v5/account/config` | Account ID, position mode, `acctStpMode` and requesting key `label`, `ip` and `perm` |
+| `GET /api/v5/account/config` | Account and master IDs, position mode, `acctStpMode` and requesting key `label`, `ip` and `perm` |
 | `GET /api/v5/account/instruments` | Local listings with permitted spot quote currencies |
 | `GET /api/v5/account/set-account-switch-precheck` | Check `acctLv` and inspect `sCode`, unmatched orders, strategies or positions, and available equity |
 | `POST /api/v5/account/set-fee-type` | In Spot mode choose fees in the received currency (`0`) or quote currency (`1`). Check `feeType` in `account/config` |
@@ -408,6 +408,13 @@ A taker can [match up to 1,000 maker orders](https://www.okx.com/docs-v5/log_en/
 
 - For a SWAP [optimal limit IOC](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order), send `ordType=optimal_limit_ioc` and omit `px`. The order takes up to the active buy limit or down to the active sell limit. Any remainder cancels immediately. Check `accFillSz` and `cancelSource` (`14` for an incomplete IOC). Without a local reference, this order cannot increase exposure or execute an unpriced close.
 - Both products support `limit`, `market`, `post_only`, `ioc` and `fok`. Of these, only `market` omits `px`. [Self-trade prevention](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order) uses the taker's `stpMode` or the account default `acctStpMode` from `GET /api/v5/account/config`. The initial setting is `cancel_maker`. An embedded exchange can set `set_stp_mode(owner, mode)` for future orders. `cancel_taker` leaves the maker in place. `cancel_both` cancels both orders and conflicts with FOK (`50016`). Self-trade cancellations report `cancelSource=32`.
+
+For an embedded exchange, `create_account("desk1", master="team")` creates a first-level
+member of an existing account. The [master-level STP rule](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order)
+covers the master itself and all members, including strategy children. A member inherits
+the group's default for new takers. Membership is fixed at creation. Balances, positions,
+orders and client IDs remain separate. The simulator excludes related accounts from
+liquidation depth and groups reverse trades by master when updating the internal index.
 - For spot use `tdMode=cash`. A market buy spends quote currency by default. A market sell specifies base quantity. Use `tgtCcy` to select `base_ccy` or `quote_ccy` explicitly. Fees come out of the asset received. If supplied, `tradeQuoteCcy` must match the local listing.
 - [Spot price protection](https://www.okx.com/help/iii-price-limit-rules) cancels an entire order when its estimated fill price is more than 5% worse than the best opposite quote (`cancelSource=27`). The local estimate uses the volume-weighted average of planned fills before fees. It excludes self-trade cancellations. Equality passes. A spot market order can take only the portion within an active price band. When the band blocks the rest, completed fills stand and the remaining size cancels (`cancelSource=15`).
 - A [spot market order](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order) can shrink to fit available funds. Set `banAmend` to `true` to reject the order when funds are insufficient. Check `sz` in the requested unit and `accFillSz` in base units. When sizing by the asset to receive, Agory uses executable local levels and rounds down to the lot step. It does not simulate OKX's advance price-risk reserve. Insufficient depth can still result in a partial fill with the remainder canceled.

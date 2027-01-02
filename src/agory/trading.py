@@ -890,7 +890,7 @@ def _query(ex: Exchange, owner: str, path: str, params: Mapping[str, str]) -> li
         return [
             {
                 'uid': owner,
-                'mainUid': owner,
+                'mainUid': account.main_uid,
                 'acctLv': account.level,
                 'feeType': account.fee_type,
                 'liquidationGear': GEAR,
