@@ -31,11 +31,12 @@ def submit(
     *,
     stop: Trigger | None = None,
     client: str = '',
+    part: int = 0,
 ) -> None:
     """Persist both IDs before matching, so immediate executions see their stop."""
     if isinstance(parent, Order):
         side = 'sell' if parent.buying else 'buy'
-        qty = parent.filled
+        qty = part or parent.filled
         if client and (existing := ex.store.client_order(parent.owner, client)) and existing.active:
             raise ExchangeError('51016', 'Client ID already in use')
     else:
@@ -66,12 +67,18 @@ def submit(
         stp=account.stp_mode,
         tag=parent.tag,
         tp_limit=True,
+        tp_group=parent.id if part else '',
         linked_stop=stop.id if stop else '',
     )
     ex._submit(market, order)
 
 
 def withdraw(ex: Exchange, stop: Trigger, reason: str) -> None:
+    if stop.limit_group:
+        for order in ex.orders(stop.owner, stop.symbol):
+            if order.tp_group == stop.group:
+                ex._cancel(order, reason)
+        return
     take = ex.get_order(stop.owner, stop.linked_take, symbol=stop.symbol)
     if take.active:
         ex._cancel(take, reason)

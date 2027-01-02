@@ -129,6 +129,7 @@ class Trigger:
     ice: Ice | None = None
     cover: Attachment | None = None
     linked_take: str = ''
+    limit_group: bool = False
 
     @property
     def active(self) -> bool:
