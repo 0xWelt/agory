@@ -4,10 +4,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from agory.ledger import asset_code
-from agory.models import ExchangeError
+from agory.models import ExchangeError, fmt
 from agory.private import decode
 from agory.streams import PAGE, Frame
-from agory.swap_account import ACCOUNT, account_data, position_row
+from agory.swap_account import ACCOUNT, account_data, last_price, position_row
 from agory.trading import account_row
 
 
@@ -52,8 +52,16 @@ def _pages(
 
 
 def _closed(ex: Exchange, owner: str, old: Frame, now: int) -> Frame:
+    last = last_price(ex, old['instId'])
+    status = ex.swap_status(old['instId'])
     row = dict(
         old,
+        last=fmt(last) if last else '',
+        idxPx=fmt(status.index_price) if status.valid else '',
+        markPx=fmt(status.mark_price) if status.valid else '',
+        notionalUsd='0',
+        uplLastPx='0',
+        uplRatioLastPx='',
         pos='0',
         closeOrderAlgo=[],
         availPos='',

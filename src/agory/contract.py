@@ -569,7 +569,7 @@ def _components() -> dict[str, Schema]:
         'ccy eq cashBal availBal availEq frozenBal ordFrozen uTime eqUsd upl isoUpl liab isoEq imr mmr mgnRatio'
     )
     position = _object(
-        'instType instId posId tradeId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee liqPenalty realizedPnl cTime uTime',
+        'instType instId posId tradeId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx last usdPx notionalUsd upl uplRatio uplLastPx uplRatioLastPx imr margin mmr mgnRatio liqPx pnl fee fundingFee liqPenalty realizedPnl cTime uTime',
         closeOrderAlgo=_array(
             _object('algoId slTriggerPx slTriggerPxType tpTriggerPx tpTriggerPxType closeFraction')
         ),
