@@ -90,8 +90,8 @@ Private REST requests always require signatures and private WebSockets require a
 | `POST /api/v5/trade/amend-algos` | Amend trigger prices, TP/SL legs or quantity |
 | `POST /api/v5/trade/cancel-algos` | Cancel an array of 1 to 10 strategies. Inspect each `sCode` |
 | `GET /api/v5/trade/order-algo` | Query by `algoId` or `algoClOrdId`. The exchange ID takes precedence |
-| `GET /api/v5/trade/orders-algo-pending` | Active strategies by `ordType`, optionally filtered by instrument or strategy ID |
-| `GET /api/v5/trade/orders-algo-history` | Terminal strategies from the past three months. Supply `ordType` and either `state` or `algoId` |
+| `GET /api/v5/trade/orders-algo-pending` | Active strategies by `ordType`, optionally filtered by instrument or strategy ID. Use `conditional,oco` for both TP/SL types in one page |
+| `GET /api/v5/trade/orders-algo-history` | Terminal strategies from the past three months. Supply `ordType` and either `state` or `algoId`. The same `conditional,oco` filter applies |
 | `POST /api/v5/trade/order` | Place a cash or perpetual order |
 | `POST /api/v5/trade/batch-orders` | Place 1–20 orders with one result per input |
 | `POST /api/v5/trade/amend-order` | Change price or total quantity. An increase or price change loses queue priority |
