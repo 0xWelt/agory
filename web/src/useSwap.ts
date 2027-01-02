@@ -7,7 +7,7 @@ export function openPositions(rows: Row[] | undefined) {
   return rows?.filter((p) => positive(p.pos.replace(/^-/, '')));
 }
 
-export function useSwap(id: string, market: Epoch, account: Epoch) {
+export function useSwap(id: string, market: Epoch, account: Epoch, mode?: string) {
   const indexId = id.replace(/-SWAP$/, '');
   const query = '?instId=' + encodeURIComponent(id);
   const prices = market('mark-price', 'index-tickers');
@@ -20,13 +20,11 @@ export function useSwap(id: string, market: Epoch, account: Epoch) {
     id && 'public/funding-rate' + query,
     market('mark-price', 'index-tickers', 'trades', 'funding-rate'),
   );
-  const config = useSnapshot<Row>(id && 'account/config', account('positions'));
   const positions = useSnapshot<Row>(
     id && 'account/positions' + query + '&instType=SWAP',
     account('positions', 'account', 'orders') +
       market('mark-price', 'index-tickers', 'funding-rate'),
   );
-  const mode = config.data?.[0]?.posMode;
   const ready = usable(mark.data?.[0], 'markPx') && usable(index.data?.[0], 'idxPx');
   return {
     mark: mark.data?.[0]?.markPx,
@@ -35,7 +33,7 @@ export function useSwap(id: string, market: Epoch, account: Epoch) {
     ready,
     mode,
     positions: openPositions(positions.data),
-    error: mark.error || index.error || funding.error || config.error || positions.error,
+    error: mark.error || index.error || funding.error || positions.error,
   };
 }
 export type SwapState = ReturnType<typeof useSwap>;

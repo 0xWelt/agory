@@ -25,6 +25,11 @@ const errors = new Map<string, string>([
     '切换持仓模式前，请先撤销挂单并平仓。',
   ],
   ['Cancel active orders before changing leverage', '调整杠杆前，请先撤销挂单。'],
+  ['Cancel pending orders and strategies before switching modes', '请先撤销委托和策略。'],
+  ['Close incompatible positions before switching modes', '请先平掉永续仓位。'],
+  ['Cancel pending spot orders before switching fee currency', '请先撤销现货委托和策略。'],
+  ['Unsupported fee currency for this account mode', '请切换到现货模式后调整手续费。'],
+  ['Insufficient balance for the spot fee in quote currency', '余额不足以支付计价币手续费。'],
   ['Insufficient balance', '可用余额不足。'],
   ['Insufficient cross collateral', '全仓可用保证金不足。'],
   ['Cannot release collateral', '当前无法释放这部分保证金，请检查标记价格与仓位风险。'],
@@ -93,7 +98,9 @@ export async function api<T = Row>(path: string, body?: object) {
     body,
   );
   const first = data?.[0] as Row | undefined;
-  if (String(code) !== '0' || (first?.sCode && String(first.sCode) !== '0'))
+  // The switch precheck uses sCode to report blockers in a successful GET result.
+  const precheck = !body && path.split('?')[0] === 'account/set-account-switch-precheck';
+  if (String(code) !== '0' || (!precheck && first?.sCode && String(first.sCode) !== '0'))
     throw new ApiError(String(first?.sCode || code), first?.sMsg || msg || '请求未成功');
   return data;
 }

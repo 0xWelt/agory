@@ -80,16 +80,25 @@ export function swapOrder(
 
 export type TradeFees = {
   feeGroup?: { groupId: string; maker: string; taker: string }[];
+  maker?: string;
+  taker?: string;
   makerU?: string;
   takerU?: string;
 };
-export function swapFee(fees: TradeFees | undefined, groupId: string) {
+export function tradeFee(
+  fees: TradeFees | undefined,
+  groupId: string,
+  swap: boolean,
+  kind = 'limit',
+) {
   if (!fees) return undefined;
   const rate = fees.feeGroup?.find((row) => row.groupId === groupId);
-  const maker = rate?.maker ?? fees.makerU;
-  const taker = rate?.taker ?? fees.takerU;
-  if (!maker || !taker) return undefined;
-  return (+maker < +taker ? maker : taker).replace(/^-/, '');
+  const maker = rate?.maker ?? (swap ? fees.makerU : fees.maker);
+  const taker = rate?.taker ?? (swap ? fees.takerU : fees.taker);
+  if (!maker || !taker || !Number.isFinite(+maker) || !Number.isFinite(+taker)) return undefined;
+  const rateToPay =
+    kind === 'post_only' ? maker : kind === 'limit' && +maker < +taker ? maker : taker;
+  return +rateToPay < 0 ? rateToPay.replace(/^-/, '') : '0';
 }
 
 export async function pendingOrders(path: string, load: (path: string) => Promise<Row[]> = api) {

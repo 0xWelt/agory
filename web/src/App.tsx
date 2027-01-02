@@ -3,6 +3,7 @@ import { Admin, Keys, LoginFields } from './Management';
 import { isLocal, manage, type Credentials } from './accountApi';
 import { activate, disconnect } from './signing';
 import { SwapQuotes, SwapTicket, Positions } from './Swap';
+import { AccountSettings } from './AccountSettings';
 import { useSwap } from './useSwap';
 import { Chart, OrderBook } from './Chart';
 import { Activity, Ticket } from './Trading';
@@ -70,7 +71,13 @@ export function Terminal({
   const [advanced, toggle] = useState(false);
   const [strategy, selectStrategy] = useState<Kind>('trigger');
   const business = useStream('business', advanced ? id : '', swap);
-  const state = useSwap(swap ? id : '', market.epoch, account.epoch);
+  const [changing, lock] = useState(false);
+  const [revision, advance] = useState(0);
+  const [beforeWrite, hold] = useState<Row>();
+  const config = useSnapshot<Row>('account/config', account.epoch());
+  const settings = config.data?.[0];
+  const updating = changing || (!!settings && settings === beforeWrite);
+  const state = useSwap(swap ? id : '', market.epoch, account.epoch, settings?.posMode);
   const ticker = useSnapshot<Row>('market/ticker' + query, market.epoch('tickers'));
   const books = useSnapshot<{ asks: Level[]; bids: Level[] }>(
     'market/books' + query + '&sz=50',
@@ -88,6 +95,7 @@ export function Terminal({
     change = +t.last / +t.open24h - 1;
   const balances = balance.data ? (balance.data[0]?.details ?? []) : undefined;
   const refresh = () => {
+    advance((n) => n + 1);
     market.refresh();
     account.refresh();
     if (advanced) business.refresh();
@@ -135,7 +143,9 @@ export function Terminal({
         </div>
       </div>
       {(ticker.error || balance.error) && <p role="alert">{ticker.error || balance.error}</p>}
-      {swap && <SwapQuotes state={state} spot={() => spot?.()} />}
+      {swap && (
+        <SwapQuotes futures={settings?.acctLv === '2'} state={state} spot={() => spot?.()} />
+      )}
       <div className="cols">
         <Chart id={id} epoch={market.epoch('trades')} book={book} />
         <OrderBook
@@ -153,31 +163,69 @@ export function Terminal({
           }}
         />
         <div className="order-panel">
-          <nav className="order-tabs" aria-label="委托方式">
-            <button className={!advanced ? 'pick' : ''} onClick={() => toggle(false)}>
-              普通委托
-            </button>
-            <button className={advanced ? 'pick' : ''} onClick={() => toggle(true)}>
-              策略委托
-            </button>
-          </nav>
-          {advanced ? (
-            <StrategyTicket
-              kind={strategy}
-              pick={selectStrategy}
-              context={{ instrument: m, last: t.last, ...state }}
-              refresh={refresh}
-            />
-          ) : swap ? (
-            <SwapTicket
-              state={state}
-              epoch={account.epoch('positions', 'orders')}
-              {...{ instrument: m, qty, setQty, balances, refresh, price, setPrice, kind, setKind }}
-            />
+          <AccountSettings
+            revision={revision + account.epoch('orders') - account.epoch()}
+            config={settings}
+            error={config.error}
+            busy={updating}
+            lock={lock}
+            refresh={() => {
+              hold(settings);
+              account.refresh();
+            }}
+          />
+          {swap && settings?.acctLv === '1' ? (
+            <div className="empty">现货模式下可查看行情。交易永续合约请先切换到合约模式。</div>
           ) : (
-            <Ticket
-              {...{ instrument: m, qty, setQty, balances, refresh, price, setPrice, kind, setKind }}
-            />
+            <fieldset disabled={updating || !settings?.acctLv}>
+              <nav className="order-tabs" aria-label="委托方式">
+                <button className={!advanced ? 'pick' : ''} onClick={() => toggle(false)}>
+                  普通委托
+                </button>
+                <button className={advanced ? 'pick' : ''} onClick={() => toggle(true)}>
+                  策略委托
+                </button>
+              </nav>
+              {advanced ? (
+                <StrategyTicket
+                  kind={strategy}
+                  pick={selectStrategy}
+                  context={{ instrument: m, last: t.last, ...state }}
+                  refresh={refresh}
+                />
+              ) : swap ? (
+                <SwapTicket
+                  state={state}
+                  epoch={account.epoch('positions', 'orders')}
+                  {...{
+                    instrument: m,
+                    qty,
+                    setQty,
+                    balances,
+                    refresh,
+                    price,
+                    setPrice,
+                    kind,
+                    setKind,
+                  }}
+                />
+              ) : (
+                <Ticket
+                  quoteFee={settings?.feeType === '1'}
+                  {...{
+                    instrument: m,
+                    qty,
+                    setQty,
+                    balances,
+                    refresh,
+                    price,
+                    setPrice,
+                    kind,
+                    setKind,
+                  }}
+                />
+              )}
+            </fieldset>
           )}
         </div>
       </div>

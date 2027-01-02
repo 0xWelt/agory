@@ -12,7 +12,7 @@ import {
   positive,
   size,
   swapOrder,
-  swapFee,
+  tradeFee,
   type TradeFees,
 } from './orders';
 import type { Props } from './Trading';
@@ -44,7 +44,15 @@ function useCommand(refresh: () => void) {
   }
   return { busy, notice, run, clear: () => report('') };
 }
-export function SwapQuotes({ state: s, spot }: { state: SwapState; spot: () => void }) {
+export function SwapQuotes({
+  state: s,
+  spot,
+  futures,
+}: {
+  state: SwapState;
+  spot: () => void;
+  futures: boolean;
+}) {
   return (
     <div className="swapQuotes">
       <div>
@@ -65,7 +73,8 @@ export function SwapQuotes({ state: s, spot }: { state: SwapState; spot: () => v
       </div>
       {!s.ready && (
         <div className="stale" role="status">
-          现货指数待更新，仅可减仓。<button onClick={spot}>前往现货成交更新指数 →</button>
+          {futures ? '现货指数待更新，仅可减仓。' : '现货指数待更新。'}
+          <button onClick={spot}>前往现货成交更新指数 →</button>
         </div>
       )}
       {s.error && <div role="alert">{s.error}</div>}
@@ -98,7 +107,7 @@ export function SwapTicket({
     'account/trade-fee?instType=SWAP&instFamily=' + encodeURIComponent(m.instFamily),
     0,
   );
-  const fee = swapFee(fees.data?.[0], m.groupId);
+  const fee = tradeFee(fees.data?.[0], m.groupId, true);
   const lev = useSnapshot<Row>(
     'account/leverage-info?instId=' + encodeURIComponent(id) + '&mgnMode=' + tdMode,
     epoch,

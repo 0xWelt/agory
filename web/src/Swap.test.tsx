@@ -3,7 +3,7 @@ import { expect, test } from 'vite-plus/test';
 import { Terminal } from './App';
 import { Positions } from './Swap';
 import { channels } from './market';
-import { aligned, direction, size, swapOrder, swapFee, closable, pendingOrders } from './orders';
+import { aligned, direction, size, swapOrder, tradeFee, closable, pendingOrders } from './orders';
 import { openPositions, usable } from './useSwap';
 
 const id = 'BTC-USDT-SWAP';
@@ -137,10 +137,10 @@ test('fee estimates select the instrument group and USDT swap fallback', () => {
       { groupId: '5', maker: '-0.0002', taker: '-0.0008' },
     ],
   };
-  expect(swapFee(fees, '5')).toBe('0.0008');
-  expect(swapFee(fees, '4')).toBe('0');
-  expect(swapFee(fees, 'other')).toBeUndefined();
-  expect(swapFee({ makerU: '-0.0003', takerU: '-0.001' }, '')).toBe('0.001');
+  expect(tradeFee(fees, '5', true)).toBe('0.0008');
+  expect(tradeFee(fees, '4', true)).toBe('0');
+  expect(tradeFee(fees, 'other', true)).toBeUndefined();
+  expect(tradeFee({ makerU: '-0.0003', takerU: '-0.001' }, '', true)).toBe('0.001');
 });
 
 test('closable size accounts for all pages and only the unfilled part of this leg', async () => {

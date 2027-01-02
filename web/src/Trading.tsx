@@ -2,7 +2,16 @@ import { useState } from 'react';
 import { EditProtection, ProtectionSummary, ProtectionForm } from './Attached';
 import { attachments, protectionChanges, useProtection } from './protection';
 import { api, number, message, product, useSnapshot, type Epoch, type Row } from './market';
-import { aligned, billLabel, kinds, payload, positive, size } from './orders';
+import {
+  aligned,
+  billLabel,
+  kinds,
+  payload,
+  positive,
+  size,
+  tradeFee,
+  type TradeFees,
+} from './orders';
 
 export type Props = {
   instrument: Row;
@@ -25,7 +34,8 @@ export function Ticket({
   setPrice,
   kind,
   setKind,
-}: Props) {
+  quoteFee,
+}: Props & { quoteFee: boolean }) {
   const [side, direction] = useState('buy'),
     [notice, report] = useState(''),
     [busy, lock] = useState(false);
@@ -36,6 +46,11 @@ export function Ticket({
     currency = buy ? quote : base;
   const funds = balances?.find((r) => r.ccy === currency);
   const available = funds?.availBal ?? (balances ? '0' : '');
+  const fees = useSnapshot<TradeFees>(
+    quoteFee && buy ? 'account/trade-fee?instType=SPOT&instId=' + encodeURIComponent(m.instId) : '',
+    0,
+  );
+  const rate = quoteFee && buy ? tradeFee(fees.data?.[0], m.groupId, false, kind) : '0';
   const validQty = budget ? aligned(qty, '0.00000001') : aligned(qty, m.lotSz, m.minSz);
   const valid = validQty && (market || aligned(price, m.tickSz));
   const protect = useProtection({ instrument: m, buy, price: market ? '' : price, qty });
@@ -128,10 +143,19 @@ export function Ticket({
           {[25, 50, 75, 100].map((n) => (
             <button
               key={n}
-              disabled={!positive(available) || (buy && !market && !positive(price))}
+              disabled={
+                rate === undefined || !positive(available) || (buy && !market && !positive(price))
+              }
               onClick={() =>
                 setQty(
-                  size(available, buy && !market ? price : '1', budget ? '0.00000001' : m.lotSz, n),
+                  size(
+                    available,
+                    buy && !market ? price : '1',
+                    budget ? '0.00000001' : m.lotSz,
+                    n,
+                    '1',
+                    rate,
+                  ),
                 )
               }
             >
@@ -151,6 +175,12 @@ export function Ticket({
           <small>委托金额</small>
           {!valid ? '—' : budget ? qty : market ? '按成交价结算' : number(+price * +qty)} {quote}
         </div>
+        {quoteFee && buy && (
+          <div className="row">
+            <small>预留手续费率</small>
+            {rate === undefined ? fees.error || '读取中…' : number(+rate * 100) + '% · ' + quote}
+          </div>
+        )}
         {protect.form && <ProtectionForm {...protect.form} />}
         <button
           className={'submit ' + side + 'Act'}
