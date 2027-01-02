@@ -618,6 +618,19 @@ class InsolventOrderError(ExchangeError):
         self.owner = order.owner
 
 
+def cancel_for_close(ex: Ledger, position: Position, child: Order, now: int) -> None:
+    # The executing strategy will finalize once its child has settled.
+    for item in ex.store.records(
+        Trigger, owner=position.owner, symbol=position.symbol, active=True
+    ):
+        if not (item.cancel_on_close or item.full_close) or item.id == child.algo_id:
+            continue
+        if item.mode != position.mode or item.pos_side != position.pos_side:
+            continue
+        updated = replace(item, state='canceled', updated=now, request='', amendment='')
+        ex.store.put(item.id, updated, owner=item.owner, symbol=item.symbol, active=False)
+
+
 def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
     p = position(ex, o)
     closed = min(t.size, abs(p.size)) if closing(p, o) else 0
@@ -689,6 +702,7 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
         )
         ex.store.put(event.id, event, owner=p.owner, symbol=p.symbol)
     if closed and closed == abs(p.size):
+        cancel_for_close(ex, p, o, t.time)
         clear_dry_book(ex, p)
     save(ex, replace(updated, margin=updated.margin + margin))
     return replace(

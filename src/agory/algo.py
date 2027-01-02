@@ -41,7 +41,7 @@ BODIES = {
     PLACE: (
         'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType reduceOnly tgtCcy '
         + stops.FIELDS,
-        'instId tdMode side ordType sz',
+        'instId tdMode side ordType',
     ),
     AMEND: (
         'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType '
@@ -62,7 +62,7 @@ def _validate(p: Row, path: str) -> None:
         raise ExchangeError('51281', 'Trigger orders do not support tgtCcy')
     allowed, _ = BODIES[path]
     if p.keys() - set(allowed.split()) or any(
-        not isinstance(value, bool if key in ('cxlOnFail', 'reduceOnly') else str)
+        not isinstance(value, bool if key in ('cxlOnFail', 'reduceOnly', 'cxlOnClosePos') else str)
         for key, value in p.items()
     ):
         raise ExchangeError('51000', 'Invalid strategy order parameter')
@@ -275,7 +275,7 @@ def row(order: Trigger, *, event: bool = False) -> Row:
         'posSide': order.pos_side,
         'lever': str(order.leverage) if order.leverage else '',
         'side': order.side,
-        'sz': fmt(order.size),
+        'sz': '' if order.full_close else fmt(order.size),
         'ordType': order.kind,
         'state': order.state,
         'triggerPx': fmt(order.threshold),
@@ -303,6 +303,8 @@ def row(order: Trigger, *, event: bool = False) -> Row:
             reduceOnly='true' if order.reduce_only else 'false',
             tgtCcy=stops.target_currency(order),
         )
+    if not event:
+        value['closeFraction'] = '1' if order.full_close else ''
     if event:
         value.update(reqId=order.request, amendResult=order.amendment)
     return value

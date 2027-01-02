@@ -3,9 +3,11 @@
 from typing import TYPE_CHECKING, Any
 
 from agory.bars import number
+from agory.conditions import Trigger
 from agory.history import months_ago
 from agory.market import public_data
 from agory.models import UNIT, Balance, ExchangeError, fixed, fmt
+from agory.stops import fields as stop_fields
 from agory.swap import CCY, MAINTENANCE, Position, free_collateral, key, retained
 from agory.swap_prices import signed_div
 
@@ -61,6 +63,26 @@ def _liquidation(p: Position, positions: list[Position], available: int) -> str:
     return fmt(px) if px > 0 else ''
 
 
+def close_orders(ex: Exchange, p: Position) -> list[Row]:
+    """Only full-position stops belong in closeOrderAlgo."""
+    if not p.size:
+        return []
+    items = ex.store.records(Trigger, owner=p.owner, symbol=p.symbol, active=True)
+    result = []
+    for item in items:
+        if not item.full_close or (item.mode, item.pos_side) != (p.mode, p.pos_side):
+            continue
+        prices = stop_fields(item)
+        result.append(
+            {
+                'algoId': item.id,
+                'closeFraction': '1',
+                **{k: v for k, v in prices.items() if 'TriggerPx' in k},
+            }
+        )
+    return result
+
+
 def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
     net = p.pos_side == 'net'
     status = ex.swap_status(p.symbol)
@@ -71,6 +93,7 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
         'instType': 'SWAP',
         'instId': p.symbol,
         'posId': p.id,
+        'closeOrderAlgo': close_orders(ex, p),
         'tradeId': ex.store.position_trade(p.owner, p.symbol, p.mode, p.pos_side),
         'mgnMode': p.mode,
         'posSide': p.pos_side,

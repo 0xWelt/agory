@@ -59,6 +59,8 @@ class Trigger:
     actual_side: str = ''
     reduce_only: bool = False
     target: str = ''
+    full_close: bool = False
+    cancel_on_close: bool = False
 
 
 def level(price: int) -> str:

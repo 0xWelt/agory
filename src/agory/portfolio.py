@@ -55,6 +55,7 @@ def _closed(ex: Exchange, owner: str, old: Frame, now: int) -> Frame:
     row = dict(
         old,
         pos='0',
+        closeOrderAlgo=[],
         availPos='',
         avgPx='',
         margin='',
@@ -96,7 +97,7 @@ class Portfolio:
             not initial
             and self.seen != seq
             and ex.store.db.execute(
-                """SELECT 1 FROM latest WHERE kind IN ('Balance','Position')
+                """SELECT 1 FROM latest WHERE kind IN ('Balance','Position','Trigger')
             AND owner<>'' AND owner=? AND seq>? LIMIT 1""",
                 (owner, self.seen),
             ).fetchone()

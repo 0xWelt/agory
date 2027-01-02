@@ -150,6 +150,11 @@ def _child(ex: Exchange, market: Instrument, parent: Trigger, now: int) -> Order
         algo_id=parent.id,
         algo_client=parent.client,
     )
+    if parent.full_close:
+        position = swap.position(ex, order)
+        if not swap.closing(position, order):
+            raise ExchangeError('51058', 'No available position for this algo order')
+        order = replace(order, size=abs(position.size), reduce_only=True)
     return _swap_size(ex, market, order) if market.swap else order
 
 
