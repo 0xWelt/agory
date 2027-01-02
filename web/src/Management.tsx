@@ -291,7 +291,7 @@ function date(value: string) {
 }
 export function Keys({ user }: { user?: string }) {
   const [access, select] = useState<KeyInfo>();
-  const [connected, setConnected] = useState(false);
+  const [level, setLevel] = useState<string>();
   const attempt = useRef(0);
   function invalidate() {
     ++attempt.current;
@@ -300,7 +300,7 @@ export function Keys({ user }: { user?: string }) {
   function close() {
     invalidate();
     select(undefined);
-    setConnected(false);
+    setLevel(undefined);
   }
   const model = useManagement<KeyInfo>('keys');
   const [secret, save] = useState<Credentials>();
@@ -318,17 +318,18 @@ export function Keys({ user }: { user?: string }) {
   async function connect(key: KeyInfo, credentials: Credentials) {
     if (!user) return;
     const token = ++attempt.current;
-    await connectMaster(user, credentials);
+    const tier = await connectMaster(user, credentials);
     if (token !== attempt.current) {
       disconnect();
       return;
     }
     select(key);
-    setConnected(true);
+    setLevel(tier);
     save(undefined);
   }
   if (user && access) {
-    if (connected) return <Members user={user} access={access} close={close} />;
+    if (level !== undefined)
+      return <Members user={user} access={access} close={close} level={level} />;
     return <Unlock access={access} close={close} connect={(creds) => connect(access, creds)} />;
   }
   const fresh = model.rows?.find((k) => k.apiKey === secret?.apiKey);

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { GroupTransfer } from './GroupTransfer';
 import { MemberKeys } from './MemberKeys';
+import { PositionMoves } from './PositionMoves';
 import { MemberWallet } from './MemberWallet';
 import type { Credentials, KeyInfo } from './accountApi';
 import { message, useSnapshot } from './market';
@@ -66,7 +67,14 @@ export function Unlock({
   );
 }
 
-export function Members({ user, access, close }: Gate & { user: string }) {
+export function Members({
+  user,
+  access,
+  close,
+  level = '',
+}: Gate & { user: string; level?: string }) {
+  const [moves, viewMoves] = useState(false);
+  const eligible = /^VIP[6-9]$/.test(level);
   const [revision, bump] = useState(0),
     [filter, search] = useState(''),
     [status, choose] = useState('');
@@ -97,6 +105,18 @@ export function Members({ user, access, close }: Gate & { user: string }) {
     report('');
     show('');
   }
+  if (eligible && moves)
+    return (
+      <PositionMoves
+        user={user}
+        trade={access.trade}
+        close={() => {
+          viewMoves(false);
+          refresh();
+          reloadFunds();
+        }}
+      />
+    );
   return (
     <section className="manage members">
       <div className="row">
@@ -106,6 +126,11 @@ export function Members({ user, access, close }: Gate & { user: string }) {
             {user} · {access.label} · {access.trade ? '读取与交易' : '只读'}
           </small>
         </div>
+        {eligible && (
+          <button disabled={busy || locked} onClick={() => viewMoves(true)}>
+            组内移仓
+          </button>
+        )}
         <button disabled={busy} onClick={close}>
           断开并返回密钥页
         </button>
