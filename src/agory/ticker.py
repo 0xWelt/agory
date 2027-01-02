@@ -22,6 +22,7 @@ class Day:
     seq: int = -1
     start: int = 0
     expires: int = 0
+    turnover: int = 0
     stats: dict[str, str] = field(default_factory=dict)
     rows: list[Summary] = field(default_factory=list)
 
@@ -61,11 +62,12 @@ class Day:
 
         self.stats, self.expires = _stats(recent, now)
         if model is Trade:
+            self.turnover = sum(t.quote for t in recent)
             self.stats.update(
                 last=fmt(rows[0].close) if rows else '',
                 lastSz=fmt(rows[0].last_size) if rows else '',
                 vol24h=fmt(sum(t.volume for t in recent)),
-                volCcy24h=fmt(sum(t.quote for t in recent)),
+                volCcy24h=fmt(self.turnover),
             )
         # Fall back to rereading the projection after anomalous clock jumps.
         self.rows = rows if len(rows) <= DAY // MINUTE + 1 else []

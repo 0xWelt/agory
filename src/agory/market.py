@@ -4,7 +4,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 from zlib import crc32
 
-from agory import bands, contract_data, fund
+from agory import bands, contract_data, fund, valuation
 from agory.bars import DAY, interval, number, recent_start
 from agory.depth import DepthView
 from agory.history import months_ago
@@ -28,6 +28,7 @@ PUBLIC_PATHS = (
     '/api/v5/public/time',
     '/api/v5/public/instruments',
     '/api/v5/system/status',
+    '/api/v5/market/platform-24-volume',
     '/api/v5/market/ticker',
     '/api/v5/market/tickers',
     '/api/v5/market/books',
@@ -51,6 +52,7 @@ PUBLIC_PARAMS = {
     'index-components': '!index',
     'status': 'state',
     'instruments': '!instType instId instFamily',
+    'platform-24-volume': '',
     'tickers': '!instType instFamily',
     'ticker': '!instId',
     'books': '!instId sz',
@@ -156,6 +158,25 @@ def _ticker(ex: Exchange, symbol: str, now: int) -> dict[str, object]:
         # values derived from an in-flight command into the shared view.
         view = Ticker() if ex.store.writing else ex.tickers[symbol]
         return view.read(ex, symbol, inst_type(symbol), now)
+
+
+def _total_volume(ex: Exchange) -> Row:
+    """Sum matched quote turnover once per book, before SWAP ticker unit conversion."""
+    with ex.store.transaction():
+        now = ex.store.clock()
+        amounts: dict[str, int] = {}
+        for market in ex.store.records(Instrument):
+            day = (Ticker() if ex.store.writing else ex.tickers[market.symbol]).day
+            day.read(ex.store, Trade, market.symbol, now)
+            if day.turnover:
+                amounts[market.quote] = amounts.get(market.quote, 0) + day.turnover
+        usd = valuation.convert(ex, amounts, 'USD', now)
+        cny = valuation.convert(ex, amounts, 'CNY', now)
+        return {
+            'ts': str(now),
+            'volUsd': fmt(usd) if usd is not None else '',
+            'volCny': fmt(cny) if cny is not None else '',
+        }
 
 
 class RecentTrades(NamedTuple):
@@ -282,6 +303,8 @@ def rpi_query(ex: Exchange, params: Mapping[str, str]) -> tuple[str, int]:
 def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
     """Return market rows. The transport owns the response envelope."""
     _validate(path, params)
+    if path == '/api/v5/market/platform-24-volume':
+        return [_total_volume(ex)]
     if path == fund.PATH:
         return [fund.snapshot(ex, params)]
     if path == bands.PATH:

@@ -14,7 +14,7 @@ def test_public_metadata():
     with Exchange(clock=lambda: 123) as ex:
         setup(ex)
         seq = ex.store.sequence
-        assert len(set(PUBLIC_PATHS)) == 28
+        assert len(set(PUBLIC_PATHS)) == 29
         assert public_data(ex, '/api/v5/public/time', {}) == [{'ts': '123'}]
         assert public_data(ex, '/api/v5/system/status', {}) == []
         path = '/api/v5/public/instruments'
