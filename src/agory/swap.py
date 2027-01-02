@@ -72,6 +72,15 @@ class Position:
     fees: int = 0
     peak: int = 0
     penalty: int = 0
+    close_rate: int = 0
+
+    @property
+    def requirement(self) -> int:
+        """Margin at the current mark plus the fee to close this leg."""
+        if not self.close_rate:
+            return self.mmr
+        rate = tiers.current(self.symbol, self.size).maintenance + self.close_rate
+        return ceil_div(self.mark_price * abs(self.size) * rate, UNIT**2)
 
     @property
     def avg_price(self) -> int:
@@ -90,6 +99,8 @@ class _Valuation:
     mark_price: int
     upl: int
     mmr: int
+    close_rate: int
+    requirement: int
     margin_ratio: int = 0
 
     def snapshot(self) -> Position:
@@ -98,6 +109,7 @@ class _Valuation:
             mark_price=self.mark_price,
             upl=self.upl,
             mmr=self.mmr,
+            close_rate=self.close_rate,
             margin_ratio=self.margin_ratio,
         )
 
@@ -470,7 +482,7 @@ class SwapLedger(Ledger):
         self,
         owner: str,
         rows: list[Position],
-        marks: dict[str, tuple[int, int]],
+        marks: dict[str, tuple[int, int, int]],
     ) -> list[_Valuation]:
         """Share a mark only within an unchanged snapshot and clock millisecond."""
         values = []
@@ -479,21 +491,27 @@ class SwapLedger(Ledger):
             now = self.store.clock()
             cached = marks.get(p.symbol)
             if not cached or cached[0] != now:
-                cached = (now, self._status_at(p.symbol, now).mark_price)
+                cached = (
+                    now,
+                    self._status_at(p.symbol, now).mark_price,
+                    self.instrument(p.symbol).taker,
+                )
                 marks[p.symbol] = cached
-            mark = cached[1]
+            _, mark, close_rate = cached
             upl = unrealized(p, mark) if mark else 0
             rate = tiers.current(p.symbol, p.size).maintenance
-            mmr = ceil_div(mark * abs(p.size) * rate, UNIT**2)
-            value = _Valuation(p, mark, upl, mmr)
+            notional = mark * abs(p.size)
+            mmr = ceil_div(notional * rate, UNIT**2)
+            required = ceil_div(notional * (rate + close_rate), UNIT**2) if close_rate else mmr
+            value = _Valuation(p, mark, upl, mmr, close_rate, required)
             if p.mode == 'cross':
                 cross.append(value)
-            elif mmr:
-                value.margin_ratio = (p.margin + upl) * UNIT // mmr
+            elif required:
+                value.margin_ratio = (p.margin + upl) * UNIT // required
             values.append(value)
         if cross and all(v.mark_price for v in cross):
             equity = self.balance(owner, CCY).available + sum(v.row.margin + v.upl for v in cross)
-            maintenance = sum(v.mmr for v in cross)
+            maintenance = sum(v.requirement for v in cross)
             shared = equity * UNIT // maintenance if maintenance else 0
             for v in cross:
                 v.margin_ratio = shared
@@ -534,7 +552,7 @@ def free_collateral(ex: SwapLedger, owner: str) -> int:
 
 
 def collateral_adjustment(cross: list[Position]) -> int:
-    return sum(min(0, p.upl, p.margin + p.upl - p.mmr) for p in cross)
+    return sum(min(0, p.upl, p.margin + p.upl - p.requirement) for p in cross)
 
 
 def check_collateral(ex: Ledger, owner: str, funds: int, *, require_mark: bool = False) -> None:
@@ -928,10 +946,10 @@ def _breached(ex: Ledger, p: Position, positions: list[Position]) -> bool:
         return p.margin_ratio < UNIT
     # Enough collateral for just one more atom displays as 100% after truncation.
     if p.mode == 'isolated':
-        return p.margin + p.upl <= p.mmr
+        return p.margin + p.upl <= p.requirement
     cross = [leg for leg in positions if leg.mode == 'cross']
     equity = ex.balance(p.owner, CCY).available + sum(leg.margin + leg.upl for leg in cross)
-    return equity <= sum(leg.mmr for leg in cross)
+    return equity <= sum(leg.requirement for leg in cross)
 
 
 def _at_risk(ex: Exchange, identity: Position) -> Position | None:
@@ -1052,7 +1070,7 @@ def tick(ex: Exchange) -> Receipt:
                 "SELECT key FROM latest WHERE kind='DryBook' AND active=1"
             )
         }
-        marks: dict[str, tuple[int, int]] = {}
+        marks: dict[str, tuple[int, int, int]] = {}
         changed = False
         for owner in sorted(grouped):
             # A sweep can change later owners' positions and the mark itself.

@@ -61,7 +61,7 @@ def _fields(p: Mapping[str, object], allowed: set[str]) -> None:
 
 
 def _liquidation(p: Position, positions: list[Position], available: int) -> str:
-    """Solve equity = maintenance while holding other instruments' marks fixed."""
+    """Solve equity = maintenance + closing fees at otherwise unchanged marks."""
     group = [p] if p.mode == 'isolated' else [r for r in positions if r.mode == 'cross']
     if not all(r.mark_price for r in group):
         return ''
@@ -71,10 +71,10 @@ def _liquidation(p: Position, positions: list[Position], available: int) -> str:
         collateral += leg.margin
         if leg.symbol == p.symbol:
             collateral += -leg.cost if leg.size > 0 else leg.cost
-            rate = tiers.current(leg.symbol, leg.size).maintenance
+            rate = tiers.current(leg.symbol, leg.size).maintenance + leg.close_rate
             slope += leg.size * UNIT - abs(leg.size) * rate
         else:
-            collateral += leg.upl - leg.mmr
+            collateral += leg.upl - leg.requirement
     px = -collateral * UNIT**2 // slope if slope else 0
     return fmt(px) if px > 0 else ''
 
@@ -139,6 +139,8 @@ def position_row(ex: Exchange, p: Position, positions: list[Position]) -> Row:
 
 def balance_row(ex: Exchange, b: Balance, now: str, positions: list[Position]) -> Row:
     rows = positions if b.currency == CCY else []
+    cross = [p for p in rows if p.mode == 'cross']
+    cross_valid = bool(cross) and all(p.mark_price for p in cross)
     margin = sum(p.margin for p in rows)
     valid = all(p.mark_price for p in rows)
     upl = sum(p.upl for p in rows)
@@ -157,7 +159,8 @@ def balance_row(ex: Exchange, b: Balance, now: str, positions: list[Position]) -
         'liab': '0',
         'isoEq': fmt(sum(p.margin + p.upl for p in rows if p.mode == 'isolated')) if valid else '',
         'imr': fmt(sum(p.margin for p in rows if p.mode == 'cross')),
-        'mmr': fmt(sum(p.mmr for p in rows if p.mode == 'cross')) if valid else '',
+        'mmr': fmt(sum(p.mmr for p in cross)) if cross_valid else '',
+        'mgnRatio': fmt(cross[0].margin_ratio) if cross_valid else '',
     }
 
 

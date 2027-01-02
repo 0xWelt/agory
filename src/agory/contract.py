@@ -479,7 +479,7 @@ def _components() -> dict[str, Schema]:
     integer = {'type': 'integer'}
     levels = _array(_array({'type': 'string'}))
     balance = _object(
-        'ccy eq cashBal availBal availEq frozenBal ordFrozen uTime eqUsd upl liab isoEq imr mmr'
+        'ccy eq cashBal availBal availEq frozenBal ordFrozen uTime eqUsd upl liab isoEq imr mmr mgnRatio'
     )
     position = _object(
         'instType instId posId tradeId mgnMode posSide pos availPos ccy lever avgPx markPx idxPx upl uplRatio imr margin mmr mgnRatio liqPx pnl fee fundingFee liqPenalty realizedPnl cTime uTime',
