@@ -404,7 +404,11 @@ class Exchange(swap.SwapLedger):
         ):
             raise ExchangeError('51000', 'Invalid order parameters')
         quantity = fixed(size)
-        if kind == 'market':
+        if kind == 'optimal_limit_ioc':
+            if not derivative or price is not None:
+                raise ExchangeError('51000', 'Expected a swap order without px')
+            px = 0
+        elif kind == 'market':
             if price or target not in ('', 'base_ccy', 'quote_ccy'):
                 raise ExchangeError('51000', 'Invalid market price or target')
             target = target or ('quote_ccy' if side == 'buy' and not derivative else 'base_ccy')
@@ -432,7 +436,9 @@ class Exchange(swap.SwapLedger):
                 owner,
                 symbol,
                 side,
-                bands.check(self, market, side, px, amend_price),
+                bands.aggressive(self, market, side, now)
+                if kind == 'optimal_limit_ioc'
+                else bands.check(self, market, side, px, amend_price),
                 quantity,
                 seq,
                 now,
