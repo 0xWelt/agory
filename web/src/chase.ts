@@ -1,4 +1,4 @@
-import { positive } from './orders';
+import { positive, scaled } from './orders';
 import type { Row } from './market';
 
 export function chaseDraft() {
@@ -7,21 +7,6 @@ export function chaseDraft() {
 
 type Settings = ReturnType<typeof chaseDraft>;
 
-// Move the decimal point as text so re-opening an edit cannot change the offset.
-function scaled(amount: string, places: number) {
-  const [whole, fraction = ''] = amount.split('.');
-  const digits = whole + fraction;
-  const end = whole.length + places;
-  const integer =
-    end <= 0
-      ? '0'
-      : digits
-          .padEnd(end, '0')
-          .slice(0, end)
-          .replace(/^0+(?=\d)/, '');
-  const tail = ('0'.repeat(Math.max(0, -end)) + digits.slice(Math.max(0, end))).replace(/0+$/, '');
-  return integer + (tail ? '.' + tail : '');
-}
 function raw(amount: string, percent: boolean) {
   if (!positive(amount)) return '';
   const v = scaled(amount, percent ? -2 : 0);

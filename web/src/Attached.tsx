@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Field, Prices } from './Strategy';
+import { Field } from './Field';
+import { Prices } from './Strategy';
 import { feeds, percentRatio, type Feed, type Leg } from './strategies';
 import { modes, protection, splitLeg, type Protection } from './protection';
 import type { Row } from './market';

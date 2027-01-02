@@ -17,28 +17,9 @@ import {
   type Leg,
 } from './strategies';
 
-type FieldProps = {
-  name: string;
-  value: string;
-  unit: string;
-  change: (v: string) => void;
-  hint?: string;
-};
-export function Field({ name, value, unit, change, hint }: FieldProps) {
-  return (
-    <label className="field">
-      {name}
-      <input
-        aria-label={name}
-        inputMode="decimal"
-        placeholder={hint}
-        value={value}
-        onChange={(e) => change(e.target.value.trim())}
-      />
-      <small>{unit}</small>
-    </label>
-  );
-}
+import { Field } from './Field';
+import { SliceTicket } from './SliceTicket';
+import { slicing, sliceSummary, sliceStatus } from './slices';
 
 export function Prices({
   name,
@@ -147,11 +128,13 @@ export function StrategyTicket({
   kind,
   pick,
   context: c,
+  onPlaced,
   refresh,
 }: {
   kind: Kind;
   pick: (value: Kind) => void;
   context: Context;
+  onPlaced?: (id: string) => void;
   refresh: () => void;
 }) {
   const [d, set] = useState(draft);
@@ -159,6 +142,8 @@ export function StrategyTicket({
   const [busy, lock] = useState(false);
   const swap = c.instrument.instId.endsWith('-SWAP');
   const [asset, quote] = c.instrument.instId.split('-');
+  const sliced = slicing(kind);
+  const net = sliced && swap && c.mode === 'net_mode';
   const stops = kind === 'oco' || kind === 'conditional';
   const chasing =
     kind === 'chase' || (kind === 'trigger' && !d.entry.market && d.advanced === 'chase');
@@ -187,24 +172,26 @@ export function StrategyTicket({
       }
     />
   );
-  const action = swap
-    ? d.closing
-      ? d.buy
-        ? '买入平空'
-        : '卖出平多'
+  const action =
+    swap && !net
+      ? d.closing
+        ? d.buy
+          ? '买入平空'
+          : '卖出平多'
+        : d.buy
+          ? '买入开多'
+          : '卖出开空'
       : d.buy
-        ? '买入开多'
-        : '卖出开空'
-    : d.buy
-      ? '买入'
-      : '卖出';
+        ? '买入'
+        : '卖出';
   async function submit() {
     if (!order || busy) return;
     lock(true);
     report('');
     try {
       const [ack] = await api('trade/order-algo', order);
-      report('已提交 · 策略单 ' + ack.algoId);
+      report('最近提交 · 策略单 ' + ack.algoId);
+      onPlaced?.(ack.algoId);
       set((current) => ({ ...current, qty: '' }));
     } catch (e) {
       report(message(e));
@@ -222,7 +209,9 @@ export function StrategyTicket({
             value={kind}
             onChange={(e) => {
               pick(e.target.value as Kind);
-              set(changeKind(d));
+              const next = changeKind(d);
+              if (slicing(e.target.value) && c.mode === 'net_mode') next.closing = false;
+              set(next);
               report('');
             }}
           >
@@ -251,17 +240,21 @@ export function StrategyTicket({
         </div>
         {swap && (
           <div className="row action-mode">
-            <div className="tools">
-              {['开仓', '平仓'].map((v, i) => (
-                <button
-                  key={v}
-                  className={d.closing === !!i ? 'on' : ''}
-                  onClick={() => change({ closing: !!i, full: false, qty: '' })}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+            {net ? (
+              <small>按买卖方向调整净仓</small>
+            ) : (
+              <div className="tools">
+                {['开仓', '平仓'].map((v, i) => (
+                  <button
+                    key={v}
+                    className={d.closing === !!i ? 'on' : ''}
+                    onClick={() => change({ closing: !!i, full: false, qty: '' })}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+            )}
             <small>{c.mode === 'net_mode' ? '单向持仓' : c.mode ? '双向持仓' : '读取中'}</small>
           </div>
         )}
@@ -272,7 +265,7 @@ export function StrategyTicket({
               className={d.buy === b ? (b ? 'buyAct' : 'sellAct') : ''}
               onClick={() => change({ buy: b, qty: '' })}
             >
-              {swap
+              {swap && !net
                 ? d.closing
                   ? b
                     ? '平空'
@@ -312,6 +305,15 @@ export function StrategyTicket({
               </button>
             ))}
           </div>
+        )}
+        {sliced && (
+          <SliceTicket
+            d={d}
+            twap={kind === 'twap'}
+            quote={quote}
+            unit={swap ? '张' : asset}
+            change={change}
+          />
         )}
         {chasing && <ChaseTicket d={d} quote={quote} change={change} />}
         {(kind === 'oco' || (kind === 'conditional' && d.stop === 'tp')) && leg('tp', '止盈')}
@@ -356,7 +358,7 @@ export function StrategyTicket({
         )}
         {!all && (
           <Field
-            name={amount ? '委托金额' : '委托数量'}
+            name={sliced ? '总数量' : amount ? '委托金额' : '委托数量'}
             value={d.qty}
             unit={swap ? '张' : amount ? quote : asset}
             change={(qty) => change({ qty })}
@@ -387,13 +389,17 @@ export function StrategyTicket({
         <div role="status">
           {notice ||
             error ||
-            (chasing
-              ? kind === 'trigger'
-                ? '触发后启动追逐限价。'
-                : '只挂单，跟随同侧最优价。'
-              : kind === 'oco'
-                ? '任一条件触发后，另一侧失效。'
-                : '触发后生成普通委托。')}
+            (sliced
+              ? kind === 'twap'
+                ? '分批尝试成交，未成交部分自动撤回。'
+                : '按盘口分档挂单，成交后补量。'
+              : chasing
+                ? kind === 'trigger'
+                  ? '触发后启动追逐限价。'
+                  : '只挂单，跟随同侧最优价。'
+                : kind === 'oco'
+                  ? '任一条件触发后，另一侧失效。'
+                  : '触发后生成普通委托。')}
         </div>
       </fieldset>
     </section>
@@ -406,7 +412,17 @@ const states: Row = {
   canceled: '已撤销',
   order_failed: '触发失败',
 };
+function label(kind: Kind, key: string) {
+  if (key === 'effective') {
+    if (slicing(kind)) return '已完成';
+    if (kind === 'chase') return '已成交';
+  }
+  if (key === 'order_failed' && slicing(kind)) return '执行失败';
+  return states[key];
+}
+
 function description(r: Row) {
+  if (slicing(r.ordType)) return sliceSummary(r, sizeUnit(r));
   if (r.ordType === 'chase') return chaseSummary(r) + (r.actualPx ? ' · 委托价 ' + r.actualPx : '');
   if (r.advanceOrdType === 'chase')
     return feeds[r.triggerPxType as Feed] + ' ' + r.triggerPx + ' → ' + chaseSummary(r);
@@ -557,7 +573,7 @@ export function StrategyActivity({
     <section className="activity strategies">
       <nav>
         <strong>{kinds[kind]}</strong>
-        {Object.entries(states).map(([k, v]) => (
+        {Object.keys(states).map((k) => (
           <button
             disabled={busy}
             key={k}
@@ -569,7 +585,7 @@ export function StrategyActivity({
             }}
             className={k === filter ? 'pick' : ''}
           >
-            {kind === 'chase' && k === 'effective' ? '已成交' : v}
+            {label(kind, k)}
           </button>
         ))}
         <button onClick={refresh}>刷新 · {status}</button>
@@ -579,11 +595,17 @@ export function StrategyActivity({
         <table>
           <thead>
             <tr>
-              {['时间', '策略单号', '方向', '数量', '触发条件 → 委托价', '执行结果', '操作'].map(
-                (h) => (
-                  <th key={h}>{h}</th>
-                ),
-              )}
+              {[
+                '时间',
+                '策略单号',
+                '方向',
+                '数量',
+                slicing(kind) ? '策略参数' : '触发条件 → 委托价',
+                '执行结果',
+                '操作',
+              ].map((h) => (
+                <th key={h}>{h}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -598,14 +620,7 @@ export function StrategyActivity({
         {!data?.length && !error && (
           <div className="empty">
             {data
-              ? '暂无' +
-                (live
-                  ? '进行中'
-                  : kind === 'chase' && filter === 'effective'
-                    ? '已成交'
-                    : states[filter]) +
-                '的' +
-                kinds[kind]
+              ? '暂无' + (live ? '进行中' : label(kind, filter)) + '的' + kinds[kind]
               : '读取策略中…'}
           </div>
         )}
@@ -646,7 +661,8 @@ function StrategyLine({
   act: (edit: boolean, body: object) => Promise<void>;
 }) {
   const show = active === r.algoId;
-  const adjustable = !['move_order_stop', 'chase'].includes(r.ordType);
+  const sliced = slicing(r.ordType);
+  const adjustable = !sliced && !['move_order_stop', 'chase'].includes(r.ordType);
   const spawned = spawnId(r);
   const action = r.actualSide === 'tp' ? '止盈' : r.actualSide === 'sl' ? '止损' : '';
   return (
@@ -660,21 +676,37 @@ function StrategyLine({
         </td>
         <td>
           {r.closeFraction ? '全部' : r.sz + ' ' + sizeUnit(r)}
-          {r.actualSz && r.actualSz !== r.sz && (
+          {sliced ? (
             <small className="child-size">
-              实际委托 {r.actualSz} {sizeUnit(r)}
+              已成交 {r.actualSz || '0'} {sizeUnit(r)}
+              {r.actualPx && ' · 均价 ' + r.actualPx}
             </small>
+          ) : (
+            r.actualSz &&
+            r.actualSz !== r.sz && (
+              <small className="child-size">
+                实际委托 {r.actualSz} {sizeUnit(r)}
+              </small>
+            )
           )}
         </td>
         <td>{description(r)}</td>
         <td>
-          {r.failCode ||
+          {sliced ? (
+            <>
+              {sliceStatus(r)}
+              {r.failCode && ' · ' + r.failCode}
+              {r.ordId && <small className="child-size">最近子单 {r.ordId}</small>}
+            </>
+          ) : (
+            r.failCode ||
             (spawned && '追逐策略单 ' + spawned) ||
             (r.ordId
               ? (action ? action + ' · ' : '') + '子单 ' + r.ordId
               : live
                 ? '等待触发'
-                : '已撤销')}
+                : '已撤销')
+          )}
         </td>
         <td>
           {live ? (
