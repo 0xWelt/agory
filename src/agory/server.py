@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from agory import Exchange, ExchangeError, __version__, private, stats, ws
+from agory import Exchange, ExchangeError, __version__, archive_index, private, stats, ws
 from agory.contract import describe
 from agory.contract_data import COMPONENTS
 from agory.identity import Identity
@@ -29,7 +29,8 @@ from agory.writer import CommandWriter
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Iterator
+    from typing import BinaryIO
 
     from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -66,7 +67,15 @@ async def reject(_request: Request, exc: Exception) -> JSONResponse:
         result.status_code = 429
     elif isinstance(exc, stats.SelectionError):
         return result
-    elif exc.code in ('50014', '50029', '51000', '51406', '51501', '58114', '59105'):
+    elif isinstance(exc, archive_index.QueryError) or exc.code in (
+        '50014',
+        '50029',
+        '51000',
+        '51406',
+        '51501',
+        '58114',
+        '59105',
+    ):
         result.status_code = 400
     return result
 
@@ -139,6 +148,40 @@ async def rpi_book(request: Request) -> JSONResponse:
     return await run_in_threadpool(_rpi_read, request, symbol, size)
 
 
+def _history_admit(request: Request) -> None:
+    ex: Exchange = request.app.state.market_reader
+    with ex.store.lock:
+        _admit(request, ex)
+
+
+async def history(request: Request) -> JSONResponse:
+    await run_in_threadpool(_history_admit, request)
+    state = request.app.state
+    origin = str(request.base_url).rstrip('/')
+    # Bulk generation cannot exhaust the request thread pool waiting on the reader.
+    async with state.archive_gate:
+        row = await run_in_threadpool(state.archive_catalog.listing, request.query_params, origin)
+    return response([row])
+
+
+def _chunks(stream: BinaryIO) -> Iterator[bytes]:
+    with stream:
+        while chunk := stream.read(65536):
+            yield chunk
+
+
+async def historical_file(request: Request) -> Response:
+    state = request.app.state
+    path = '/cdn/okex/traderecords/' + request.path_params['location']
+    async with state.archive_gate:
+        payload = await run_in_threadpool(state.archive_catalog.download, path)
+    if payload is None:
+        return Response(status_code=404)
+    if isinstance(payload, bytes):
+        return Response(payload, media_type='application/zip')
+    return StreamingResponse(_chunks(payload), media_type='application/zip')
+
+
 def public(request: Request) -> JSONResponse:
     ex: Exchange = request.app.state.market_reader
     with ex.store.transaction():
@@ -186,6 +229,8 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
             application.state.limits = Limits()
             application.state.market_reader = _reader(ex, resources)
             application.state.account_reader = _reader(ex, resources)
+            application.state.archive_catalog = archive_index.Catalog(_reader(ex, resources))
+            application.state.archive_gate = asyncio.Lock()
 
             # Public HTTP quotas are by IP. REST and WS trading continue
             # to share the original admission windows on the writer.
@@ -215,10 +260,17 @@ def create_app(path: str | Path = ':memory:') -> FastAPI:
     private.install(service)
     ws.install(service)
     service.add_api_route('/health', health, include_in_schema=False)
+    service.add_api_route(
+        '/cdn/okex/traderecords/{location:path}',
+        historical_file,
+        methods=['GET'],
+        include_in_schema=False,
+    )
+    routes = {'/api/v5/market/books-rpi': rpi_book, archive_index.PATH: history}
     for url in PUBLIC_PATHS:
         service.add_api_route(
             url,
-            rpi_book if url == '/api/v5/market/books-rpi' else public,
+            routes.get(url, public),
             methods=['GET'],
             tags=['Market data'],
             name=url.rsplit('/', 1)[-1],

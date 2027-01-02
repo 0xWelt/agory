@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 100 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 101 REST operations, 28 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -49,6 +49,7 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 
 | Operation | Local behavior |
 | --- | --- |
+| `GET /api/v5/public/market-data-history` | Local trade, 1m candle and SWAP funding ZIP files (modules `1`, `2`, `3`). Inclusive UTC+8 dates, up to 10 days or 10 months. Files appear two days after the last included date. Use `instIdList` for spot and `instFamilyList` for swaps. The public service rejects a sixth name with `50025` despite the table listing ten. Each file uses `dateTs` as in the [response example](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-historical-market-data). `ANY` combines the day's markets. Individual funding archives are monthly. No depth or borrowing files |
 | `GET /api/v5/public/time` | Server time in Unix milliseconds |
 | `GET /api/v5/system/status` | Empty maintenance list. Accepts the documented `state` filter |
 | `GET /api/v5/public/underlying` | Supply `instType=SWAP`. The [response example](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-underlying) wraps the list of local underlying pairs in a second array |

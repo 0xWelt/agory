@@ -4,7 +4,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, NamedTuple
 from zlib import crc32
 
-from agory import bands, contract_data, fund, stats, valuation
+from agory import archive_index, bands, contract_data, fund, stats, valuation
 from agory.bars import DAY, interval, number, recent_start
 from agory.depth import DepthView
 from agory.history import months_ago
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 
 PUBLIC_PATHS = (
+    archive_index.PATH,
     *SWAP_PATHS,
     *stats.PATHS,
     bands.PATH,
@@ -45,6 +46,7 @@ type Row = dict[str, object] | list[str]
 
 _BARS = '!instId bar after before limit'
 PUBLIC_PARAMS = {
+    'market-data-history': archive_index.PARAMS,
     **stats.PARAMS,
     'time': '',
     'insurance-fund': '!instType !instFamily type before after limit',
@@ -308,6 +310,8 @@ def rpi_query(ex: Exchange, params: Mapping[str, str]) -> tuple[str, int]:
 
 def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]:
     """Return market rows. The transport owns the response envelope."""
+    if path == archive_index.PATH:
+        return [archive_index.Catalog(ex).listing(params)]
     _validate(path, params)
     if path in stats.PATHS:
         return stats.snapshot(ex, path, params)
@@ -318,8 +322,9 @@ def public_data(ex: Exchange, path: str, params: Mapping[str, str]) -> list[Row]
     if path == bands.PATH:
         return [bands.quote(ex, ex.instrument(params['instId']), ex.store.clock())]
     if path in contract_data.PATHS:
-        return contract_data.reference_data(ex, path, params)
-    handler = swap_data if path in SWAP_PATHS else _snapshot
+        handler = contract_data.reference_data
+    else:
+        handler = swap_data if path in SWAP_PATHS else _snapshot
     return handler(ex, path, params)
 
 

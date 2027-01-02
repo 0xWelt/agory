@@ -5,6 +5,7 @@ from typing import Any
 from agory import (
     account_mode,
     algo,
+    archive_index,
     asset_bills,
     attached,
     caa,
@@ -670,6 +671,15 @@ def _components() -> dict[str, Schema]:
             frozenFunc=_array({'type': 'string'}),
             **{k: {'type': 'boolean'} for k in ('enable', 'gAuth', 'canTransOut', 'ifDma')},
         ),
+        'MarketArchive': _object(
+            'ts totalSizeMB dateAggrType',
+            details=_array(
+                _object(
+                    'instId instFamily instType dateRangeStart dateRangeEnd groupSizeMB',
+                    groupDetails=_array(_object('filename dateTs sizeMB url')),
+                )
+            ),
+        ),
         'AssetValuation': _object('totalBal ts', details=_object('funding trading classic earn')),
         'FundingBalance': _object('ccy bal frozenBal availBal'),
         'MemberBill': _object('billId ccy amt type subAcct ts'),
@@ -726,6 +736,7 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'tickers': 'Ticker',
         'books': 'Book',
         'insurance-fund': 'SecurityFund',
+        'market-data-history': 'MarketArchive',
         'books-full': 'FullBook',
         'books-rpi': 'Book',
         'trades': 'PublicTrade',
@@ -894,6 +905,12 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
     ):
         fields_by_name['instType']['enum'] = ['SWAP']
     _account_query(operation, path, fields_by_name)
+    if path == archive_index.PATH:
+        fields_by_name['dateAggrType']['enum'] = ['daily', 'monthly']
+        fields_by_name['module']['enum'] = list(archive_index.MODULES)
+        operation['description'] = (
+            'Local trades (1), minute bars (2) and settled rates (3). Other modules have no local files.'
+        )
     if path in stats.SERIES:
         _series_query(operation, path, fields_by_name)
     if name == 'insurance-fund':

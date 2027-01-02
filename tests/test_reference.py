@@ -406,6 +406,10 @@ def _top_examples(wire: Wire, ex: Exchange) -> None:
 def _read_examples(wire: Wire, ex: Exchange) -> None:
     live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
     values = {
+        'module': '1',
+        'dateAggrType': 'daily',
+        'begin': '1756656000000',
+        'end': '1756656000000',
         'index': SPOT,
         'ccy': 'BTC',
         'lever': '5',
