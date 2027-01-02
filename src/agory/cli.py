@@ -1,6 +1,7 @@
 """Run the self-hosted Agory exchange."""
 
 import argparse
+import os
 from getpass import getpass
 
 import uvicorn
@@ -44,4 +45,9 @@ def main() -> None:
         except ExchangeError as exc:
             parser.error(str(exc))
         return
-    uvicorn.run(create_app(args.db), host=args.host, port=args.port)
+    uvicorn.run(
+        create_app(args.db),
+        host=args.host,
+        port=args.port,
+        forwarded_allow_ips=os.environ.get('FORWARDED_ALLOW_IPS', ''),
+    )

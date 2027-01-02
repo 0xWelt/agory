@@ -56,6 +56,7 @@ async def reject(_request: Request, exc: Exception) -> JSONResponse:
         '50105',
         '50106',
         '50107',
+        '50110',
         '50111',
         '50112',
         '50113',

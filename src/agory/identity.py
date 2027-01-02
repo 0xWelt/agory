@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from agory import ip_binding
 from agory.conditions import Trigger
 from agory.models import Account, ExchangeError
 
@@ -30,7 +31,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE TABLE IF NOT EXISTS api_keys (
     key TEXT PRIMARY KEY, owner TEXT NOT NULL, label TEXT NOT NULL, trade INTEGER NOT NULL,
-    secret TEXT NOT NULL, passphrase BLOB NOT NULL, created INTEGER NOT NULL
+    secret TEXT NOT NULL, passphrase BLOB NOT NULL, created INTEGER NOT NULL,
+    ip TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -51,6 +53,8 @@ class Principal:
     admin: bool = False
     trade: bool = True
     key: str = ''
+    label: str = ''
+    ip: str = ''
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +75,9 @@ class Identity:
         self._temporary: dict[str, _TerminalKey] = {}
         with self.store.lock:
             self.db.executescript(_SCHEMA)
+        with self.store.transaction(write=True):
+            if 'ip' not in {r['name'] for r in self.db.execute('PRAGMA table_info(api_keys)')}:
+                self.db.execute("ALTER TABLE api_keys ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
 
     def setup_required(self) -> bool:
         with self.store.lock:
@@ -169,7 +176,8 @@ class Identity:
             self._temporary[key] = item
             return {'apiKey': key, 'secretKey': item.secret, 'passphrase': item.phrase}
 
-    def new_key(self, user: str, label: str, *, trade: bool) -> dict[str, str]:
+    def new_key(self, user: str, label: str, *, trade: bool, ip: str = '') -> dict[str, str]:
+        ip_binding.validate(ip)
         if not 1 <= len(label.strip()) <= 64:
             raise ExchangeError('51000', 'Invalid key label')
         key = secrets.token_hex(16)
@@ -180,15 +188,15 @@ class Identity:
             if len(self.keys(user)) >= 20:
                 raise ExchangeError('51000', 'Too many active keys')
             self.db.execute(
-                'INSERT INTO api_keys VALUES(?,?,?,?,?,?,?)',
-                (key, user, label, trade, secret, _digest(phrase), self.store.clock()),
+                'INSERT INTO api_keys(key,owner,label,trade,secret,passphrase,created,ip) VALUES(?,?,?,?,?,?,?,?)',
+                (key, user, label, trade, secret, _digest(phrase), self.store.clock(), ip),
             )
         return {'apiKey': key, 'secretKey': secret, 'passphrase': phrase}
 
     def keys(self, user: str) -> list[dict[str, object]]:
         with self.store.lock:
             rows = self.db.execute(
-                'SELECT key,label,trade,created FROM api_keys WHERE owner=? ORDER BY created DESC',
+                'SELECT key,label,trade,created,ip FROM api_keys WHERE owner=? ORDER BY created DESC',
                 (user,),
             )
             return [
@@ -197,6 +205,7 @@ class Identity:
                     'label': r['label'],
                     'trade': bool(r['trade']),
                     'created': str(r['created']),
+                    'ip': r['ip'],
                 }
                 for r in rows
             ]
@@ -222,11 +231,15 @@ class Identity:
                     raise ExchangeError('50119', 'Invalid API key')
                 self.ex.account(item.owner)
                 return Principal(item.owner, trade=item.trade, key=key)
-            row = self.db.execute('SELECT owner,trade FROM api_keys WHERE key=?', (key,)).fetchone()
+            row = self.db.execute(
+                'SELECT owner,trade,label,ip FROM api_keys WHERE key=?', (key,)
+            ).fetchone()
             if not row:
                 raise ExchangeError('50119', 'Invalid API key')
             self.ex.account(row['owner'])
-            return Principal(row['owner'], trade=bool(row['trade']), key=key)
+            return Principal(
+                row['owner'], trade=bool(row['trade']), key=key, label=row['label'], ip=row['ip']
+            )
 
     def verify(
         self,
@@ -237,6 +250,7 @@ class Identity:
         suffix: bytes,
         *,
         ws: bool = False,
+        peer: str = '',
     ) -> Principal:
         try:
             if ws:
@@ -268,10 +282,11 @@ class Identity:
             )
             if not hmac.compare_digest(expected, signature.encode()):
                 raise ExchangeError('50113', 'Invalid signature')
+            ip_binding.authorize(principal.ip, peer)
             return principal
 
     def signed_request(
-        self, headers: Mapping[str, str], method: str, target: bytes, body: bytes
+        self, headers: Mapping[str, str], method: str, target: bytes, body: bytes, *, peer: str = ''
     ) -> Principal:
         for name, code in (
             ('key', '50103'),
@@ -287,4 +302,5 @@ class Identity:
             headers.get('ok-access-sign', ''),
             headers.get('ok-access-timestamp', ''),
             method.encode() + target + body,
+            peer=peer,
         )

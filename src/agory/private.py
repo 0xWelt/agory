@@ -59,7 +59,13 @@ def caller(request: Request, auth: Identity, body: bytes) -> Principal:
     target = request.scope['raw_path']
     if query := request.scope['query_string']:
         target += b'?' + query
-    return auth.signed_request(request.headers, request.method, target, body)
+    return auth.signed_request(
+        request.headers,
+        request.method,
+        target,
+        body,
+        peer=request.client.host if request.client else '',
+    )
 
 
 def expiry(deadline: object, now: int) -> None:
@@ -90,11 +96,14 @@ def _query(request: Request, auth: Identity, body: bytes) -> dict[str, Any]:
                 auth.ex, 'GET ' + path, actor.owner, request.query_params
             )
             reader.store.pin()
-        return {
-            'code': '0',
-            'msg': '',
-            'data': private_data(reader, actor.owner, path, request.query_params),
-        }
+        data = private_data(reader, actor.owner, path, request.query_params)
+        if path == '/api/v5/account/config':
+            data[0].update(
+                label=actor.label,
+                ip=actor.ip,
+                perm='read_only,trade' if actor.trade else 'read_only',
+            )
+        return {'code': '0', 'msg': '', 'data': data}
 
 
 def _write(

@@ -271,8 +271,9 @@ class Socket:
             self.service.state.market_limits if public else self.service.state.limits
         )
         self.control = Window(Rule(480, ms=3600000))
+        self.peer = ws.client.host if ws.client else ''
         with self.auth.store.lock:
-            self.service.state.limits.connect(ws.client.host if ws.client else '')
+            self.service.state.limits.connect(self.peer)
         self.last_sent = self.limits.clock()
         self.admission: Admission | None = None
         self.pending: list[tuple[Admission, Frame]] = []
@@ -307,6 +308,7 @@ class Socket:
                 entry['timestamp'],
                 b'GET/users/self/verify',
                 ws=True,
+                peer=self.peer,
             )
         except ExchangeError as exc:
             codes = {
