@@ -1,0 +1,626 @@
+import { useState } from 'react';
+import { api, message, clock, useSnapshot, type Row } from './market';
+import {
+  draft,
+  changeKind,
+  sizeUnit,
+  strategy,
+  kinds,
+  feeds,
+  quoteSize,
+  amendments,
+  type Draft,
+  type Context,
+  type Kind,
+  type Feed,
+  type Leg,
+} from './strategies';
+
+type FieldProps = {
+  name: string;
+  value: string;
+  unit: string;
+  change: (v: string) => void;
+  hint?: string;
+};
+function Field({ name, value, unit, change, hint }: FieldProps) {
+  return (
+    <label className="field">
+      {name}
+      <input
+        aria-label={name}
+        inputMode="decimal"
+        placeholder={hint}
+        value={value}
+        onChange={(e) => change(e.target.value.trim())}
+      />
+      <small>{unit}</small>
+    </label>
+  );
+}
+
+function Prices({
+  name,
+  value,
+  update,
+  swap,
+  full,
+  quote,
+}: {
+  name: string;
+  value: Leg;
+  update: (value: Leg) => void;
+  swap: boolean;
+  full: boolean;
+  quote: string;
+}) {
+  return (
+    <div className="leg">
+      <div className="row">
+        <strong>{name}</strong>
+        {swap ? (
+          <select
+            aria-label={name + '参考价'}
+            value={value.feed}
+            onChange={(e) => update({ ...value, feed: e.target.value as Feed })}
+          >
+            {Object.entries(feeds).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <small>最新价</small>
+        )}
+        {!full && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={value.market}
+              onChange={(e) => update({ ...value, market: e.target.checked })}
+            />
+            {name}后市价
+          </label>
+        )}
+      </div>
+      <Field
+        name={name + '价'}
+        unit={quote}
+        value={value.trigger}
+        change={(trigger) => update({ ...value, trigger })}
+      />
+      {!value.market && !full && (
+        <Field
+          name={name + '委托价'}
+          unit={quote}
+          value={value.px}
+          change={(px) => update({ ...value, px })}
+        />
+      )}
+    </div>
+  );
+}
+export function StrategyTicket({
+  kind,
+  pick,
+  context: c,
+  refresh,
+}: {
+  kind: Kind;
+  pick: (value: Kind) => void;
+  context: Context;
+  refresh: () => void;
+}) {
+  const [d, set] = useState(draft);
+  const [notice, report] = useState('');
+  const [busy, lock] = useState(false);
+  const swap = c.instrument.instId.endsWith('-SWAP');
+  const [asset, quote] = c.instrument.instId.split('-');
+  const stops = kind === 'oco' || kind === 'conditional';
+  const all = swap && stops && d.closing && d.full;
+  const amount = quoteSize(d, kind, swap);
+  const { order, error } = strategy(kind, d, c);
+  function change(values: Partial<Draft>) {
+    report('');
+    set((prev) => ({ ...prev, ...values }));
+  }
+  const leg = (id: 'entry' | 'tp' | 'sl', name: string) => (
+    <Prices
+      key={id}
+      name={name}
+      value={d[id]}
+      swap={swap}
+      quote={quote}
+      full={all}
+      update={(v) =>
+        change({ [id]: v, ...(d.buy && !swap && d[id].market !== v.market ? { qty: '' } : {}) })
+      }
+    />
+  );
+  const action = swap
+    ? d.closing
+      ? d.buy
+        ? '买入平空'
+        : '卖出平多'
+      : d.buy
+        ? '买入开多'
+        : '卖出开空'
+    : d.buy
+      ? '买入'
+      : '卖出';
+  async function submit() {
+    if (!order || busy) return;
+    lock(true);
+    report('');
+    try {
+      const [ack] = await api('trade/order-algo', order);
+      report('已提交 · 策略单 ' + ack.algoId);
+      set((current) => ({ ...current, qty: '' }));
+    } catch (e) {
+      report(message(e));
+    } finally {
+      lock(false);
+      refresh();
+    }
+  }
+  return (
+    <section className="box ticket strategy">
+      <fieldset disabled={busy}>
+        <div className="strategy-head">
+          <select
+            aria-label="策略类型"
+            value={kind}
+            onChange={(e) => {
+              pick(e.target.value as Kind);
+              set(changeKind(d));
+              report('');
+            }}
+          >
+            {Object.entries(kinds).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+          {swap ? (
+            <select
+              aria-label="策略保证金模式"
+              value={d.mode}
+              onChange={(e) => change({ mode: e.target.value })}
+            >
+              <option value="isolated">逐仓</option>
+              <option value="cross">全仓</option>
+            </select>
+          ) : (
+            <small>
+              现货 · {asset}/{quote}
+            </small>
+          )}
+        </div>
+        {swap && (
+          <div className="row action-mode">
+            <div className="tools">
+              {['开仓', '平仓'].map((v, i) => (
+                <button
+                  key={v}
+                  className={d.closing === !!i ? 'on' : ''}
+                  onClick={() => change({ closing: !!i, full: false, qty: '' })}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+            <small>{c.mode === 'net_mode' ? '单向持仓' : c.mode ? '双向持仓' : '读取中'}</small>
+          </div>
+        )}
+        <div className="seg">
+          {[true, false].map((b) => (
+            <button
+              key={String(b)}
+              className={d.buy === b ? (b ? 'buyAct' : 'sellAct') : ''}
+              onClick={() => change({ buy: b, qty: '' })}
+            >
+              {swap
+                ? d.closing
+                  ? b
+                    ? '平空'
+                    : '平多'
+                  : b
+                    ? '开多'
+                    : '开空'
+                : b
+                  ? '买入'
+                  : '卖出'}
+            </button>
+          ))}
+        </div>
+        {kind === 'conditional' && (
+          <div className="tools">
+            {['tp', 'sl'].map((k) => (
+              <button
+                key={k}
+                onClick={() => change({ stop: k, qty: '' })}
+                className={d.stop === k ? 'on' : ''}
+              >
+                {k === 'tp' ? '止盈' : '止损'}
+              </button>
+            ))}
+          </div>
+        )}
+        {kind === 'trigger' && leg('entry', '触发')}
+        {kind === 'trigger' && !d.entry.market && (
+          <div className="tools">
+            {['', 'ioc', 'fok'].map((v, i) => (
+              <button
+                key={v}
+                className={v === d.advanced ? 'on' : ''}
+                onClick={() => change({ advanced: v })}
+              >
+                {['限价', 'IOC', 'FOK'][i]}
+              </button>
+            ))}
+          </div>
+        )}
+        {(kind === 'oco' || (kind === 'conditional' && d.stop === 'tp')) && leg('tp', '止盈')}
+        {(kind === 'oco' || (kind === 'conditional' && d.stop === 'sl')) && leg('sl', '止损')}
+        {kind === 'move_order_stop' && (
+          <>
+            <div className="tools">
+              {['回撤比例', '回撤价差'].map((v, i) => (
+                <button
+                  key={v}
+                  className={d.percent === !i ? 'on' : ''}
+                  onClick={() => change({ percent: !i, callback: '' })}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+            <Field
+              name="回撤幅度"
+              unit={d.percent ? '%' : quote}
+              value={d.callback}
+              change={(callback) => change({ callback })}
+            />
+            <Field
+              name="激活价"
+              hint="立即激活"
+              unit={quote}
+              value={d.activation}
+              change={(activation) => change({ activation })}
+            />
+          </>
+        )}
+        {swap && stops && d.closing && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={d.full}
+              onChange={(e) => change({ full: e.target.checked })}
+            />
+            触发时市价平掉全部可平仓位
+          </label>
+        )}
+        {!all && (
+          <Field
+            name={amount ? '委托金额' : '委托数量'}
+            value={d.qty}
+            unit={swap ? '张' : amount ? quote : asset}
+            change={(qty) => change({ qty })}
+          />
+        )}
+        <div className="row">
+          <small>最新价</small>
+          <span>
+            {c.last || '—'} {quote}
+          </span>
+        </div>
+        {swap &&
+          (['mark', 'index'] as const).map((feed) => (
+            <div className="row" key={feed}>
+              <small>{feeds[feed]}</small>
+              <span>
+                {c[feed] || '—'} {quote}
+              </span>
+            </div>
+          ))}
+        <button
+          className={'submit ' + (d.buy ? 'buyAct' : 'sellAct')}
+          disabled={!order || busy}
+          onClick={() => void submit()}
+        >
+          {busy ? '提交中…' : action + ' · ' + kinds[kind]}
+        </button>
+        <div role="status">
+          {notice ||
+            error ||
+            (kind === 'oco' ? '任一条件触发后，另一侧失效。' : '触发后生成普通委托。')}
+        </div>
+      </fieldset>
+    </section>
+  );
+}
+
+const states: Row = {
+  live: '当前策略',
+  effective: '已触发',
+  canceled: '已撤销',
+  order_failed: '触发失败',
+};
+function description(r: Row) {
+  if (r.ordType === 'move_order_stop')
+    return (
+      (r.callbackRatio
+        ? Number((Number(r.callbackRatio) * 100).toFixed(6)) + '%'
+        : r.callbackSpread) +
+      ' 回撤 · ' +
+      (r.moveTriggerPx || '等待激活')
+    );
+  const leg = (name: string, source: string, level: string, px: string) =>
+    name + ' ' + feeds[source as Feed] + ' ' + level + ' → ' + (px === '-1' ? '市价' : px);
+  if (r.ordType === 'trigger') return leg('触发', r.triggerPxType, r.triggerPx, r.ordPx);
+  return [
+    r.tpTriggerPx && leg('止盈', r.tpTriggerPxType, r.tpTriggerPx, r.tpOrdPx),
+    r.slTriggerPx && leg('止损', r.slTriggerPxType, r.slTriggerPx, r.slOrdPx),
+  ]
+    .filter(Boolean)
+    .join('  /  ');
+}
+function RecentChild({ r, epoch }: { r: Row; epoch: number }) {
+  const { data, error } = useSnapshot<Row>(
+    'trade/order?instId=' + encodeURIComponent(r.instId) + '&ordId=' + encodeURIComponent(r.ordId),
+    epoch,
+  );
+  const child = data?.[0];
+  const status: Row = {
+    live: '挂单中',
+    filled: '全部成交',
+    partially_filled: '部分成交',
+    canceled: '已撤销',
+  };
+  return (
+    <small>
+      {error ||
+        (child
+          ? status[child.state] + ' · 已成交 ' + child.accFillSz + ' · 均价 ' + (child.avgPx || '—')
+          : '查询中…')}
+    </small>
+  );
+}
+function Edit({
+  row,
+  market,
+  busy,
+  submit,
+  cancel,
+}: {
+  row: Row;
+  market: Row;
+  busy: boolean;
+  submit: (body: object) => void;
+  cancel: () => void;
+}) {
+  const [editing, set] = useState(row);
+  const fields: Row = {
+    triggerPx: '触发价',
+    ordPx: '委托价',
+    tpTriggerPx: '止盈价',
+    tpOrdPx: '止盈委托价',
+    slTriggerPx: '止损价',
+    slOrdPx: '止损委托价',
+    sz: '数量',
+  };
+  const changes = amendments(row, editing, market);
+  return (
+    <fieldset disabled={busy} className="amend-strategy">
+      {Object.keys(fields)
+        .filter((k) => row[k] && row[k] !== '-1')
+        .map((k) => (
+          <Field
+            key={k}
+            name={'新' + fields[k]}
+            unit={k === 'sz' ? sizeUnit(row) : row.instId.split('-')[1]}
+            value={editing[k]}
+            change={(v) => set({ ...editing, [k]: v })}
+          />
+        ))}
+      <button disabled={!changes} onClick={() => changes && submit(changes)}>
+        确认修改
+      </button>
+      <button onClick={cancel}>放弃</button>
+    </fieldset>
+  );
+}
+export function StrategyActivity({
+  kind,
+  market,
+  epoch,
+  refresh,
+  status,
+}: {
+  kind: Kind;
+  market: Row;
+  epoch: number;
+  refresh: () => void;
+  status: string;
+}) {
+  const [filter, select] = useState('live');
+  const [notice, report] = useState('');
+  const [active, open] = useState('');
+  const [busy, lock] = useState(false);
+  const [pages, move] = useState<string[]>([]);
+  const live = filter === 'live';
+  const path =
+    (live ? 'trade/orders-algo-pending?' : 'trade/orders-algo-history?state=' + filter + '&') +
+    'ordType=' +
+    kind +
+    '&instId=' +
+    encodeURIComponent(market.instId) +
+    '&limit=20' +
+    (pages.length ? '&after=' + pages.at(-1) : '');
+  const { data, error } = useSnapshot<Row>(path, epoch);
+  async function act(edit: boolean, body: object) {
+    if (busy) return;
+    lock(true);
+    report('');
+    try {
+      const [result] = await api(edit ? 'trade/amend-algos' : 'trade/cancel-algos', body);
+      report((edit ? '已修改' : '已撤销') + ' · 策略单 ' + result.algoId);
+      open('');
+    } catch (e) {
+      report(message(e));
+    } finally {
+      lock(false);
+      refresh();
+    }
+  }
+  return (
+    <section className="activity strategies">
+      <nav>
+        <strong>{kinds[kind]}</strong>
+        {Object.entries(states).map(([k, v]) => (
+          <button
+            disabled={busy}
+            key={k}
+            onClick={() => {
+              select(k);
+              open('');
+              report('');
+              move([]);
+            }}
+            className={k === filter ? 'pick' : ''}
+          >
+            {v}
+          </button>
+        ))}
+        <button onClick={refresh}>刷新 · {status}</button>
+      </nav>
+      <div role="status">{notice || error}</div>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              {['时间', '策略单号', '方向', '数量', '触发条件 → 委托价', '执行结果', '操作'].map(
+                (h) => (
+                  <th key={h}>{h}</th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {data?.map((r) => (
+              <StrategyLine
+                key={r.algoId}
+                {...{ r, market, busy, active, open, live, act, epoch }}
+              />
+            ))}
+          </tbody>
+        </table>
+        {!data?.length && !error && (
+          <div className="empty">
+            {data
+              ? '暂无' + (live ? '待触发' : states[filter]) + '的' + kinds[kind]
+              : '读取策略中…'}
+          </div>
+        )}
+      </div>
+      {(pages.length > 0 || data?.length === 20) && (
+        <div className="tools">
+          <button disabled={!pages.length} onClick={() => move(pages.slice(0, -1))}>
+            上一页
+          </button>
+          <button
+            disabled={data?.length !== 20}
+            onClick={() => data && move([...pages, data[data.length - 1].algoId])}
+          >
+            下一页
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+function StrategyLine({
+  r,
+  market,
+  busy,
+  active,
+  open,
+  live,
+  act,
+  epoch,
+}: {
+  r: Row;
+  epoch: number;
+  market: Row;
+  busy: boolean;
+  active: string;
+  open: (id: string) => void;
+  live: boolean;
+  act: (edit: boolean, body: object) => Promise<void>;
+}) {
+  const show = active === r.algoId;
+  const action = r.actualSide === 'tp' ? '止盈' : r.actualSide === 'sl' ? '止损' : '';
+  return (
+    <>
+      <tr>
+        <td>{clock(r.uTime)}</td>
+        <td>{r.algoId}</td>
+        <td className={r.side === 'buy' ? 'pos' : 'neg'}>
+          {r.side === 'buy' ? '买入' : '卖出'}{' '}
+          {r.posSide === 'long' ? '多仓' : r.posSide === 'short' ? '空仓' : ''}
+        </td>
+        <td>{r.closeFraction ? '全部' : r.sz + ' ' + sizeUnit(r)}</td>
+        <td>{description(r)}</td>
+        <td>
+          {r.failCode ||
+            (r.ordId
+              ? (action ? action + ' · ' : '') + '子单 ' + r.ordId
+              : live
+                ? '等待触发'
+                : '已撤销')}
+        </td>
+        <td>
+          {live ? (
+            <>
+              <button
+                disabled={busy}
+                onClick={() => void act(false, [{ instId: r.instId, algoId: r.algoId }])}
+              >
+                撤单
+              </button>
+              {r.ordType !== 'move_order_stop' && (
+                <button disabled={busy} onClick={() => open(show ? '' : r.algoId)}>
+                  {show ? '收起' : '修改'}
+                </button>
+              )}
+            </>
+          ) : (
+            r.ordId && (
+              <button onClick={() => open(show ? '' : r.algoId)}>{show ? '收起' : '查子单'}</button>
+            )
+          )}
+        </td>
+      </tr>
+      {show && (
+        <tr>
+          <td colSpan={7}>
+            {live ? (
+              <Edit
+                key={r.uTime}
+                row={r}
+                market={market}
+                busy={busy}
+                submit={(body) => void act(true, body)}
+                cancel={() => open('')}
+              />
+            ) : (
+              <RecentChild r={r} epoch={epoch} />
+            )}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

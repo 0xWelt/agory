@@ -832,3 +832,131 @@ td input {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.order-panel {
+  min-width: 0;
+}
+.order-tabs {
+  padding: 14px 0 0 16px;
+  gap: 22px;
+}
+.order-panel > .ticket {
+  padding-top: 12px;
+}
+.strategy .strategy-head,
+.strategy .action-mode,
+.strategy .leg > .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.strategy-head {
+  margin-bottom: 12px;
+}
+.strategy select {
+  margin: 0;
+  max-width: 100%;
+  padding: 7px 9px;
+}
+.strategy-head select:first-child {
+  font-weight: 650;
+  flex: 1;
+}
+.strategy .leg {
+  margin: 12px 0;
+}
+.strategy .leg strong {
+  font-weight: 600;
+}
+.strategy .leg select {
+  font-size: 12px;
+  padding: 4px 6px;
+}
+.strategy .seg {
+  margin-bottom: 12px;
+}
+.strategy .check {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--sub);
+  cursor: pointer;
+}
+.strategy .check input {
+  margin: 0;
+  accent-color: var(--up);
+}
+.strategy .check:has(:checked) {
+  color: var(--ink);
+}
+.strategy [role='status'] {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.6;
+  min-height: 20px;
+}
+.strategy .action-mode {
+  margin: 8px 0;
+}
+.strategies nav strong {
+  padding-bottom: 8px;
+}
+.strategies nav {
+  align-items: center;
+}
+.strategies {
+  margin-bottom: 8px;
+}
+.strategies :is(th, td):nth-child(5) {
+  padding-left: 16px;
+  text-align: left;
+}
+.strategy .row > span {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.amend-strategy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.amend-strategy label.field {
+  width: 180px;
+  margin: 0;
+}
+.amend-strategy button:first-of-type {
+  color: var(--up);
+}
+@media (max-width: 600px) {
+  .order-tabs {
+    padding-left: 9px;
+    gap: 12px;
+  }
+  .strategy select,
+  .strategy .check,
+  .strategy .leg strong,
+  .strategy .field {
+    font-size: 11px;
+  }
+  .strategy .field {
+    padding: 8px 6px;
+  }
+  .strategy .field input {
+    font-size: 13px;
+  }
+  .strategy .strategy-head small {
+    display: none;
+  }
+  .strategy .leg > .row {
+    gap: 4px;
+  }
+  .strategy .submit {
+    font-size: 13px;
+    padding-inline: 4px;
+  }
+}
