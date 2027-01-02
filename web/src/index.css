@@ -1205,3 +1205,51 @@ td input {
   padding-left: 18px;
   border-left: 1px solid #48505f;
 }
+
+.fund-panel {
+  margin-top: 12px;
+}
+.fund-heading,
+.fund-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fund-heading {
+  column-gap: 36px;
+  padding: 12px 14px;
+  background: #1b1f25;
+  border-radius: 7px;
+  margin-bottom: 8px;
+}
+.fund-heading b {
+  display: block;
+  margin-top: 4px;
+  font-size: 15px;
+}
+.fund-actions {
+  margin-left: auto;
+  color: var(--sub);
+}
+.fund-actions select,
+.desk .fund-actions button {
+  font: inherit;
+  border: 1px solid #3b4048;
+  background: var(--p);
+  color: var(--ink);
+  padding: 6px 10px;
+  border-radius: 5px;
+}
+.desk .fund-actions button:hover {
+  background: #343a43;
+}
+.fund-panel [role='alert'] {
+  padding: 12px 0;
+  color: var(--down);
+}
+@media (max-width: 600px) {
+  .fund-actions {
+    margin-left: 0;
+  }
+}

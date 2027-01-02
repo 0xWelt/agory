@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { SecurityFund } from './SecurityFund';
 import { PositionHeaders, PositionHistory } from './PositionHistory';
 import { useExecution } from './execution';
 import { Execution } from './ExecutionControls';
@@ -470,7 +471,8 @@ export function Positions({
   epoch: number;
   refresh: () => void;
 }) {
-  const [history, select] = useState(false);
+  const [view, select] = useState('当前持仓');
+  const history = view === '历史持仓';
   const [pending, track] = useState<CloseRequest>();
   const [checking, setChecking] = useState(false);
   const [notice, report] = useState('');
@@ -517,8 +519,13 @@ export function Positions({
   return (
     <section className="activity positions">
       <nav>
-        {['当前持仓', '历史持仓'].map((n, i) => (
-          <button key={n} className={history === !!i ? 'pick' : ''} onClick={() => select(!!i)}>
+        {['当前持仓', '历史持仓', '风险准备金'].map((n) => (
+          <button
+            key={n}
+            aria-pressed={view === n}
+            className={view === n ? 'pick' : ''}
+            onClick={() => select(n)}
+          >
             {n}
           </button>
         ))}
@@ -531,55 +538,59 @@ export function Positions({
           )}
         </div>
       )}
-      <div className="scroll">
-        <table>
-          <thead>
-            <PositionHeaders history={history} />
-          </thead>
-          <tbody>
-            {rows?.map((r, i) => {
-              if (history)
-                return (
-                  <PositionHistory
-                    key={[r.posId, r.cTime, r.uTime, i].join('-')}
-                    row={r}
-                    updated={time(r.uTime)}
-                  />
-                );
-              const short = r.posSide === 'short' || +r.pos < 0;
-              return (
-                <tr key={r.posId || [r.mgnMode, r.posSide, i].join('-')}>
-                  <td>{r.instId}</td>
-                  <td className={short ? 'neg' : 'pos'}>{short ? '空' : '多'}</td>
-                  <td>
-                    {r.mgnMode === 'cross' ? '全仓' : '逐仓'} {r.lever && r.lever + '×'}
-                  </td>
-                  <td>{r.pos.replace(/^-/, '')}</td>
-                  <td>{r.avgPx}</td>
-                  <td>{r.markPx || '—'}</td>
-                  <td>{r.margin || r.imr || '—'}</td>
-                  <td className={+r.upl < 0 ? 'neg' : +r.upl > 0 ? 'pos' : ''}>{r.upl || '—'}</td>
-                  <td>{percent(r.mgnRatio)}</td>
-                  <td>{r.liqPx || '—'}</td>
-                  <td>
-                    <PositionActions
+      {view === '风险准备金' ? (
+        <SecurityFund key={id} id={id} />
+      ) : (
+        <div className="scroll">
+          <table>
+            <thead>
+              <PositionHeaders history={history} />
+            </thead>
+            <tbody>
+              {rows?.map((r, i) => {
+                if (history)
+                  return (
+                    <PositionHistory
+                      key={[r.posId, r.cTime, r.uTime, i].join('-')}
                       row={r}
-                      refresh={refresh}
-                      closing={!!pending}
-                      close={(row) => void verify(closeRequest(row), true)}
+                      updated={time(r.uTime)}
                     />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {!rows?.length && (
-          <div className="empty">
-            {(history ? past.error : state.error) || (rows ? '暂无持仓' : '加载持仓中…')}
-          </div>
-        )}
-      </div>
+                  );
+                const short = r.posSide === 'short' || +r.pos < 0;
+                return (
+                  <tr key={r.posId || [r.mgnMode, r.posSide, i].join('-')}>
+                    <td>{r.instId}</td>
+                    <td className={short ? 'neg' : 'pos'}>{short ? '空' : '多'}</td>
+                    <td>
+                      {r.mgnMode === 'cross' ? '全仓' : '逐仓'} {r.lever && r.lever + '×'}
+                    </td>
+                    <td>{r.pos.replace(/^-/, '')}</td>
+                    <td>{r.avgPx}</td>
+                    <td>{r.markPx || '—'}</td>
+                    <td>{r.margin || r.imr || '—'}</td>
+                    <td className={+r.upl < 0 ? 'neg' : +r.upl > 0 ? 'pos' : ''}>{r.upl || '—'}</td>
+                    <td>{percent(r.mgnRatio)}</td>
+                    <td>{r.liqPx || '—'}</td>
+                    <td>
+                      <PositionActions
+                        row={r}
+                        refresh={refresh}
+                        closing={!!pending}
+                        close={(row) => void verify(closeRequest(row), true)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!rows?.length && (
+            <div className="empty">
+              {(history ? past.error : state.error) || (rows ? '暂无持仓' : '加载持仓中…')}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
