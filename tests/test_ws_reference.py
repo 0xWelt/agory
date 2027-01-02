@@ -44,7 +44,7 @@ def test_channel(subscription: str) -> None:
     with TestClient(app) as web, web.websocket_connect(path) as ws:
         ex = app.state.exchange
         for user in ('a', 'b', 'c', 'buyer', 'seller'):
-            ex.create_account(user)
+            ex.create_account(user, vip=4 if name == 'fills' and user == 'a' else 0)
             ex.credit(user, 'USDT', '10000')
             ex.credit(user, 'BTC', '100')
         spot(ex)
@@ -70,18 +70,11 @@ def test_channel(subscription: str) -> None:
             assert result['code'] == '0'
         ws.send_json({'op': 'subscribe', 'args': [arg]})
         ack = ws.receive_json()
-        if name == 'fills':
-            # These local Lv1 accounts have no VIP4 entitlement.
-            assert set(ack) == {'event', 'code', 'msg', 'connId'}
-            assert ack['event'] == 'error'
-            assert ack['code'] == '64003'
-            assert ack['connId']
-            return
         assert set(ack) == {'event', 'arg', 'connId'}
         assert ack['event'] == 'subscribe'
         assert ack['arg'] == arg
         assert ack['connId']
-        if path == '/ws/v5/private':
+        if path == '/ws/v5/private' and name != 'fills':
             assert ws.receive_json() == {
                 'event': 'channel-conn-count',
                 'channel': name,
@@ -110,7 +103,7 @@ def test_channel(subscription: str) -> None:
                 },
             )
             assert placed['code'] == '0'
-        if name == 'orders':
+        if name in ('orders', 'fills'):
             ex.place_order('a', SPOT, side='sell', price='100', size='1')
             ex.place_order('buyer', SPOT, side='buy', price='100', size='1')
         if name == 'liquidation-warning':

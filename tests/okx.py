@@ -22,7 +22,7 @@ EXPIRING = {'order', 'batch-orders', 'amend-order', 'amend-batch-orders'}
 
 # Minimum fields for the concrete success examples exercised here. A field can be
 # conditional in another product or account mode. Candle examples are tuples,
-# R33 has no maintenance events, and W17 tests the Lv1 rejection only.
+# R33 has no maintenance events.
 CANDLES: set[str] = {'R15', 'R16', 'R17', 'R18', 'R20', 'R22', 'W04', 'W14', 'W15'}
 EXAMPLE_FIELDS: dict[str, set[str]] = {
     key: set(names.split())
@@ -95,6 +95,7 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'W31': 'asks bids ts seqId prevSeqId',
         'W05': 'asks bids ts seqId prevSeqId checksum',
         'W13': 'instType instId details',
+        'W17': 'instId fillSz fillPx side ts ordId clOrdId tradeId execType count',
         'W19': 'pTime eventType',
     }.items()
     for key in keys.split()

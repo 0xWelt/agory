@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 88 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 88 REST operations, 26 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -613,7 +613,23 @@ The [`balance_and_position` channel](https://www.okx.com/docs-v5/en/#trading-acc
 
 The [position risk warning](https://www.okx.com/docs-v5/en/#trading-account-websocket-position-risk-warning) channel uses the [default liquidation gear](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-account-configuration) (`liquidationGear=-1`). A subscription checks current positions, then reports those at or below a 300% margin ratio at most once per open position per hour. Use `instType=SWAP` or `ANY`, optionally filtered by `instFamily` or `instId`. Isolated legs use their own margin. Cross positions use the shared ratio before applying filters. A missing mark suppresses the affected valuation. Local throttling resets on resubscription. A fast liquidation can precede the alert.
 
-The private [`fills` channel](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-fills-channel) requires VIP4 or higher. Agory simulates Lv1 accounts. A subscription to `fills` receives error `64003`. Use `orders` and reconcile its execution IDs with REST `GET /api/v5/trade/fills`. Both `orders` and `positions` require `instType`. Subscribe to `orders` before trading. No initial order history is pushed.
+The private [`fills` channel](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-fills-channel) requires VIP4 or higher. Ordinary accounts receive error `64003`. For an eligible account,
+subscribe to `{"channel":"fills"}` with an optional `instId`. No history
+is pushed. Taker executions at the same price in one matching pass share
+one record and the final trade ID. Maker executions are separate. Client
+order IDs outside the positive signed 64-bit decimal format appear as
+`"0"` on this channel only. Use `orders` and reconcile execution IDs
+with REST `GET /api/v5/trade/fills`, including non-order-book events.
+
+An operator can provision a local fixture with
+`ex.create_account('desk', vip=4)` before issuing a key. The optional
+Python argument accepts 0 (the default, Lv1) through 9. It cannot be
+set via v5. Standard members inherit the master tier at the next
+[UTC+8 midnight](https://www.okx.com/help/trading-fee-rules-faq).
+The tier is fixed for that fixture. Fees stay instrument-specific, and
+automatic volume grading and fill-ratio rate upgrades are not simulated.
+
+Both `orders` and `positions` require `instType`. Subscribe to `orders` before trading. No initial order history is pushed.
 
 WS order operations are `order`, `amend-order`, `cancel-order`, `batch-orders`, [`batch-amend-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-amend-multiple-orders) and [`batch-cancel-orders`](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-cancel-multiple-orders). The corresponding REST batch paths end in `amend-batch-orders` and `cancel-batch-orders`. Use a distinct alphanumeric request `id` of up to 32 characters. A malformed argument list returns an order reply with code `60013` and empty `data`.
 

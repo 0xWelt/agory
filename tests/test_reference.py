@@ -36,7 +36,7 @@ def test_reference_inventory() -> None:
         s.split()[0] for s in WS
     }
     expected = {case['id'] for case in [*REST.values(), *WS.values()]}
-    assert set(EXAMPLE_FIELDS) | CANDLES | {'R33', 'R59', 'W17'} == expected
+    assert set(EXAMPLE_FIELDS) | CANDLES | {'R33', 'R59'} == expected
     for group, prefix in ((REST, 'R'), (WS, 'W')):
         assert {entry['id'] for entry in group.values()} == {
             f'{prefix}{i:02}' for i in range(1, len(group) + 1)
