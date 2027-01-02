@@ -5,6 +5,7 @@ from typing import Any
 from agory import (
     account_mode,
     algo,
+    asset_bills,
     attached,
     caa,
     chase,
@@ -233,6 +234,7 @@ def _instructions(path: str) -> Schema:
     item['properties'] = {k: _field(k, body=True) for k in sorted(fields)}
     if path == funding.TRANSFER:
         props = item['properties']
+        props['amt']['description'] = 'Positive amount in units of ccy.'
         props['type'] = {'type': 'string', 'enum': ['0'], 'default': '0'}
         props['from']['enum'] = props['to']['enum'] = ['6', '18']
         props['loanTrans'] = {'type': 'boolean', 'const': False}
@@ -551,6 +553,7 @@ def _components() -> dict[str, Schema]:
             + execution
         ),
         'BillType': _object('type typeDesc', subTypeDetails=_array(_object('subType subTypeDesc'))),
+        'FundingBill': _object('billId ccy clientId balChg bal type notes ts'),
         'Bill': _object(
             'billId ccy ts bal balChg posBalChg type subType instId instType ordId clOrdId tag tradeId fillTime execType px sz pnl fee notes mgnMode'
         ),
@@ -613,7 +616,8 @@ def _response_item(path: str, *, write: bool) -> Schema:
         'fills-history': 'Fill',
         'balance': 'Balance',
         'subtypes': 'BillType',
-        'bills': 'Bill',
+        'bills': 'FundingBill' if path in asset_bills.PARAMS else 'Bill',
+        'bills-history': 'FundingBill',
         'bills-archive': 'Bill',
         'positions': 'Position',
         'positions-history': 'ClosedPosition',
@@ -687,7 +691,7 @@ def _strategy_query(operation: Schema, path: str) -> None:
 
 
 def _describe_query(operation: Schema, path: str, name: str) -> None:
-    fields = _QUERIES[name]
+    fields = asset_bills.PARAMS[path] if path in asset_bills.PARAMS else _QUERIES[name]
     operation['parameters'] = [_parameter(k) for k in fields.split()]
     fields_by_name = {p['name']: p['schema'] for p in operation['parameters']}
     if name in (
@@ -702,6 +706,14 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         'adjust-leverage-info',
     ):
         fields_by_name['instType']['enum'] = ['SWAP']
+    if path in asset_bills.PARAMS:
+        fields_by_name['thirdPartyType']['enum'] = ['1', '2', '5']
+        fields_by_name['limit']['default'] = '100'
+        fields_by_name['before']['description'] = 'Newer than this timestamp in milliseconds.'
+        fields_by_name['after']['description'] = 'Older than this timestamp in milliseconds.'
+        if path == asset_bills.HISTORY:
+            fields_by_name['pagingType'].update(enum=['1', '2'], default='1')
+            fields_by_name['after']['description'] += ' With pagingType=2 use a bill ID instead.'
     if path == funding.STATUS:
         operation['description'] = (
             'Query one transfer within two weeks. Supply transId or clientId. transId takes precedence.'
@@ -716,7 +728,7 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
         fields_by_name['tdMode']['enum'] = ['cross', 'isolated']
     if path in algo.READ:
         _strategy_query(operation, path)
-    if name in ('balance', 'max-withdrawal'):
+    if name in ('balance', 'balances', 'max-withdrawal'):
         operation['description'] += ' Supply up to 20 comma-separated currencies in ccy.'
     elif name in ('max-size', 'max-avail-size'):
         operation['description'] += ' Supply up to five comma-separated instrument IDs of one type.'

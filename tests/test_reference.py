@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.routing import WebSocketRoute
 
+from agory import funding
 from agory.server import create_app
 from agory.ws import OPS
 
@@ -16,6 +17,8 @@ from tests.test_private_http import signed
 
 
 if TYPE_CHECKING:
+    from agory import Exchange
+
     from tests.okx import Case, Row
 
 
@@ -309,7 +312,27 @@ def _settings_and_spot(wire: Wire) -> None:
     send('account/set-position-mode', {'posMode': 'net_mode'}, post=True)
 
 
-def test_signed_rest_examples() -> None:
+def _seed_funding(ex: Exchange, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as clock:
+        past = ex.store.clock() - 60_000
+        clock.setattr(ex.store, 'clock', lambda: past)
+        funding.move(ex, 'maker', {'ccy': 'BTC', 'amt': '1', 'from': '18', 'to': '6'})
+
+
+def _funding(wire: Wire) -> None:
+    send = wire.send
+    moved = send(
+        'asset/transfer',
+        {'ccy': 'USDT', 'amt': '1', 'from': '18', 'to': '6', 'clientId': 'sample'},
+        post=True,
+    )
+    assert send('asset/transfer-state', {'transId': moved['transId']})['state'] == 'success'
+    assert send('asset/balances', {'ccy': 'USDT'})['bal'] == '1'
+    assert send('asset/bills', {'clientId': 'sample'})['type'] == '130'
+    assert send('asset/bills-history', {'ccy': 'BTC'})['bal'] == '1'
+
+
+def test_signed_rest_examples(monkeypatch: pytest.MonkeyPatch) -> None:
     app = create_app()
     with TestClient(app) as web:
         ex = app.state.exchange
@@ -318,6 +341,7 @@ def test_signed_rest_examples() -> None:
         ex.credit('maker', 'BTC', '40')
         for name in ('maker', 'other'):
             ex.credit(name, 'USDT', '10000')
+        _seed_funding(ex, monkeypatch)
         creds = app.state.identity.new_key('maker', 'wire', trade=True)
         wire = Wire(web, creds)
         send = wire.send
@@ -341,13 +365,7 @@ def test_signed_rest_examples() -> None:
                 send('trade/close-position', isolated | {'posSide': 'net'}, post=True)
                 assert not ex.positions('maker')
         _strategies(wire)
-        moved = send(
-            'asset/transfer',
-            {'ccy': 'USDT', 'amt': '1', 'from': '18', 'to': '6', 'clientId': 'sample'},
-            post=True,
-        )
-        assert send('asset/transfer-state', {'transId': moved['transId']})['state'] == 'success'
-        assert send('asset/balances', {'ccy': 'USDT'})['bal'] == '1'
+        _funding(wire)
         live = ex.place_order('maker', SPOT, side='sell', price='102', size='1').order_id
         values = {
             'index': SPOT,
