@@ -23,7 +23,7 @@ export function useSwap(id: string, market: Epoch, account: Epoch, mode?: string
   const positions = useSnapshot<Row>(
     id && 'account/positions' + query + '&instType=SWAP',
     account('positions', 'account', 'orders') +
-      market('mark-price', 'index-tickers', 'funding-rate'),
+      market('mark-price', 'index-tickers', 'funding-rate', 'trades'),
   );
   const ready = usable(mark.data?.[0], 'markPx') && usable(index.data?.[0], 'idxPx');
   return {

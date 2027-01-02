@@ -219,6 +219,10 @@ export function billLabel(type: string, subType: string) {
     '161': '减少保证金',
     '173': '资金费支出',
     '174': '资金费收入',
+    '326': '移仓开多',
+    '327': '移仓开空',
+    '328': '移仓平多',
+    '329': '移仓平空',
   };
   return labels[subType] ?? type;
 }

@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { ApiError, api } from './market';
 import { activate, disconnect } from './signing';
 import { Funding } from './Funding';
+import { ValueSummary, Valuation } from './Valuation';
 import { amountIssue, resolveTransfer, transfer } from './transfers';
 
 afterEach(() => {
@@ -18,6 +19,31 @@ test('only an active wallet shows the transfer panel and it starts disabled', ()
   expect(html).toContain('资金账单');
   expect(html).toContain('划转数量');
   expect(html).toMatch(/disabled=""[^>]*>划入资金账户/);
+});
+
+test('both wallets keep decimal strings and unavailable valuations remain distinct from zero', () => {
+  const empty = render(<Valuation revision={0} />);
+  expect(empty).toContain('估值中');
+  expect(empty).toMatch(/aria-pressed="true">USDT/);
+  const quote = { totalBal: '', details: { trading: '', funding: '0' }, ts: '1700000000000' };
+  const partial = render(<ValueSummary unit="BTC" value={quote} />);
+  expect(partial).toContain('缺少有效行情');
+  expect(partial.match(/<dd>—<\/dd>/g)).toHaveLength(2);
+  expect(partial).toContain('<dd>0</dd>');
+  const full = render(
+    <ValueSummary
+      unit="USDT"
+      value={{
+        ...quote,
+        totalBal: '9007199254740993.00000001',
+        details: { trading: '9007199254740993', funding: '0.00000001' },
+      }}
+    />,
+  );
+  expect(full).toContain('9007199254740993.00000001');
+  expect(full).toContain('估值时间');
+  expect(full).not.toContain('缺少');
+  expect(render(<ValueSummary unit="USDT" error="查询失败" />)).toContain('查询失败');
 });
 
 test('maximum uses exact decimal comparisons and amounts remain strings', () => {

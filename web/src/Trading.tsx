@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Funding } from './Funding';
+import { Valuation } from './Valuation';
 import { linkedId } from './strategies';
 import { useExecution, type LiveRules } from './execution';
 import { Execution } from './ExecutionControls';
@@ -247,7 +248,7 @@ const tabs = [
   ],
   ['成交明细', 'trade/fills', 'ts instId side fillPx fillSz fee feeCcy ordId'],
   ['资金流水', 'account/bills', 'ts ccy type balChg posBalChg bal instId billId'],
-  ['资产', '', 'ccy availBal frozenBal cashBal'],
+  ['资产', '', 'ccy availBal frozenBal cashBal eq eqUsd upl isoUpl'],
   ['资金划转', '', ''],
 ];
 const labels: Row = {
@@ -277,7 +278,11 @@ const labels: Row = {
   posBalChg: '仓位余额变动',
   availBal: '可用',
   frozenBal: '冻结',
-  cashBal: '总额',
+  cashBal: '现金余额',
+  eq: '币种权益',
+  eqUsd: '折合权益 (USD)',
+  upl: '未实现盈亏',
+  isoUpl: '逐仓未实现盈亏',
 };
 const cancelReasons: Row = {
   '0': '系统撤单',
@@ -481,6 +486,9 @@ export function Activity({
           ↻
         </button>
       </nav>
+      {(name === '资产' || name === '资金划转') && (
+        <Valuation revision={epoch('account', 'orders', 'positions')} />
+      )}
       <Funding
         active={name === '资金划转'}
         refresh={refresh}

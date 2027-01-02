@@ -97,4 +97,10 @@ test('account history uses v5 subtypes, independent of journal notes', () => {
   expect(billLabel('8', '173')).toBe('资金费支出');
   expect(billLabel('1', '11')).toBe('转入');
   expect(billLabel('8', '')).toBe('8');
+  expect(['326', '327', '328', '329'].map((code) => billLabel('32', code))).toEqual([
+    '移仓开多',
+    '移仓开空',
+    '移仓平多',
+    '移仓平空',
+  ]);
 });

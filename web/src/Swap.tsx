@@ -460,6 +460,17 @@ function PositionActions({
     </fieldset>
   );
 }
+export function PositionReturn({ row, last }: { row: Row; last: boolean }) {
+  const pnl = last ? row.uplLastPx : row.upl;
+  const ratio = last ? row.uplRatioLastPx : row.uplRatio;
+  return (
+    <td className={+pnl < 0 ? 'neg' : +pnl > 0 ? 'pos' : ''}>
+      {pnl || '—'}
+      <span className="position-return">{percent(ratio)}</span>
+    </td>
+  );
+}
+
 export function Positions({
   id,
   state,
@@ -473,6 +484,7 @@ export function Positions({
 }) {
   const [view, select] = useState('当前持仓');
   const history = view === '历史持仓';
+  const [last, setLastPrice] = useState(false);
   const [pending, track] = useState<CloseRequest>();
   const [checking, setChecking] = useState(false);
   const [notice, report] = useState('');
@@ -529,6 +541,16 @@ export function Positions({
             {n}
           </button>
         ))}
+        {view === '当前持仓' && (
+          <div className="pnl-basis" role="group" aria-label="未实现盈亏计价方式">
+            <button aria-pressed={!last} onClick={() => setLastPrice(false)}>
+              按标记价
+            </button>
+            <button aria-pressed={last} onClick={() => setLastPrice(true)}>
+              按最新价
+            </button>
+          </div>
+        )}
       </nav>
       {notice && (
         <div role="status">
@@ -566,9 +588,12 @@ export function Positions({
                     </td>
                     <td>{r.pos.replace(/^-/, '')}</td>
                     <td>{r.avgPx}</td>
+                    <td>{r.bePx || '—'}</td>
                     <td>{r.markPx || '—'}</td>
+                    <td>{r.last || '—'}</td>
+                    <td>{r.notionalUsd || '—'}</td>
                     <td>{r.margin || r.imr || '—'}</td>
-                    <td className={+r.upl < 0 ? 'neg' : +r.upl > 0 ? 'pos' : ''}>{r.upl || '—'}</td>
+                    <PositionReturn row={r} last={last} />
                     <td>{percent(r.mgnRatio)}</td>
                     <td>{r.liqPx || '—'}</td>
                     <td>
