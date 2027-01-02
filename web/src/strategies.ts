@@ -21,6 +21,7 @@ export const draft = () => ({
   buy: true,
   closing: false,
   full: false,
+  resting: false,
   mode: 'isolated',
   advanced: '',
   ...chaseDraft(),
@@ -78,6 +79,8 @@ export function strategy(kind: Kind, d: Draft, c: Context): { error?: string; or
   if (swap && kind === 'trigger' && !hedge)
     return { error: '计划委托需要双向持仓，请在普通委托中切换' };
   const closeAll = swap && d.closing && d.full && (kind === 'conditional' || kind === 'oco');
+  if (d.resting && (!swap || kind !== 'oco' || !d.closing || d.full))
+    return { error: '限价止盈需选择永续 OCO 平仓并填写张数' };
   const order: Request = { instId: m.instId, ordType: kind, side, tdMode: swap ? d.mode : 'cash' };
   if (swap) {
     order.posSide = posSide;
@@ -147,6 +150,14 @@ export function strategy(kind: Kind, d: Draft, c: Context): { error?: string; or
     const spec = d[k],
       source = swap ? spec.feed : 'last',
       name = k === 'entry' ? '触发' : k === 'tp' ? '止盈' : '止损';
+    if (k === 'tp' && d.resting) {
+      if (!aligned(spec.px, m.tickSz)) return { error: '止盈限价须符合价格步长' };
+      order.tpOrdKind = 'limit';
+      order.tpOrdPx = spec.px;
+      order.reduceOnly = true;
+      order.cxlOnClosePos = true;
+      continue;
+    }
     const current = c[source];
     if (!current || !positive(current)) return { error: '等待' + feeds[source] };
     if (!aligned(spec.trigger, m.tickSz)) return { error: '请输入有效的' + name + '价' };
@@ -182,10 +193,17 @@ export function sizeUnit(row: Row) {
   return quoteOrder(row) ? quote : base;
 }
 
+export function linkedId(value: unknown, key: 'ordId' | 'algoId') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+  const id = (value as Record<string, unknown>)[key];
+  return typeof id === 'string' ? id : '';
+}
+
 export function amendments(row: Row, values: Row, market: Row, cover?: Row[]): Request | undefined {
   const body: Request = { instId: row.instId, algoId: row.algoId };
   if (slicing(row.ordType) || ['move_order_stop', 'chase'].includes(row.ordType)) return;
   if (!row.closeFraction && values.sz !== row.sz) {
+    if (linkedId(row.linkedOrd, 'ordId')) return;
     const quote = quoteOrder(row);
     if (
       !aligned(values.sz, quote ? '0.00000001' : market.lotSz, quote ? '0.00000001' : market.minSz)

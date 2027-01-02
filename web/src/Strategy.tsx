@@ -3,6 +3,8 @@ import { chaseValues, chaseSummary, nestedChase, spawnId } from './chase';
 import { api, message, clock, useSnapshot, type Row } from './market';
 import {
   draft,
+  leg as blankLeg,
+  linkedId,
   changeKind,
   sizeUnit,
   strategy,
@@ -104,6 +106,9 @@ export function StrategyTicket({
       values.advanced === 'chase'
     )
       protect.reset();
+    if (d.resting && (values.closing === false || ('buy' in values && values.buy !== d.buy))) {
+      values = { ...values, resting: false, tp: blankLeg(), sl: blankLeg() };
+    }
     set((prev) => ({ ...prev, ...values }));
   }
   const leg = (id: 'entry' | 'tp' | 'sl', name: string) => (
@@ -270,7 +275,33 @@ export function StrategyTicket({
           />
         )}
         {chasing && <ChaseTicket d={d} quote={quote} change={change} />}
-        {(kind === 'oco' || (kind === 'conditional' && d.stop === 'tp')) && leg('tp', '止盈')}
+        {swap && d.closing && kind === 'oco' && (
+          <div className="tools">
+            {[false, true].map((resting) => (
+              <button
+                key={String(resting)}
+                type="button"
+                aria-pressed={d.resting === resting}
+                className={d.resting === resting ? 'on' : ''}
+                onClick={() => {
+                  if (resting !== d.resting) change({ resting, tp: blankLeg(), full: false });
+                }}
+              >
+                {resting ? '限价止盈' : '触发止盈'}
+              </button>
+            ))}
+          </div>
+        )}
+        {d.resting ? (
+          <Field
+            name="止盈限价"
+            value={d.tp.px}
+            unit={quote}
+            change={(px) => change({ tp: { ...d.tp, px } })}
+          />
+        ) : (
+          (kind === 'oco' || (kind === 'conditional' && d.stop === 'tp')) && leg('tp', '止盈')
+        )}
         {(kind === 'oco' || (kind === 'conditional' && d.stop === 'sl')) && leg('sl', '止损')}
         {kind === 'move_order_stop' && (
           <>
@@ -300,7 +331,7 @@ export function StrategyTicket({
             />
           </>
         )}
-        {swap && stops && d.closing && (
+        {swap && stops && d.closing && !d.resting && (
           <label className="check">
             <input
               type="checkbox"
@@ -362,9 +393,11 @@ export function StrategyTicket({
                 ? kind === 'trigger'
                   ? '触发后启动追逐限价。'
                   : '只挂单，跟随同侧最优价。'
-                : kind === 'oco'
-                  ? '任一条件触发后，另一侧失效。'
-                  : '触发后生成普通委托。')}
+                : d.resting
+                  ? '止盈立即挂单，止损触发时撤销未成交部分。'
+                  : kind === 'oco'
+                    ? '任一条件触发后，另一侧失效。'
+                    : '触发后生成普通委托。')}
         </div>
       </fieldset>
     </section>
@@ -461,7 +494,7 @@ function Edit({
     slOrdPx: '止损委托价',
     ...(chase && Number(chase.chaseVal) > 0 ? { chaseVal: '追价间距' } : {}),
     ...(chase?.maxChaseVal ? { maxChaseVal: '最大追价' } : {}),
-    sz: '数量',
+    ...(linkedId(row.linkedOrd, 'ordId') ? {} : { sz: '数量' }),
   };
   const cover = attachments(row.attachAlgoOrds, true);
   const [pending, update] = useState(cover);
@@ -536,10 +569,12 @@ export function StrategyActivity({
   const [busy, lock] = useState(false);
   const [pages, move] = useState<string[]>([]);
   const live = filter === 'live';
+  const paired = kind === 'oco' && market.instId.endsWith('-SWAP');
+  const title = paired ? '止盈止损与 OCO' : kinds[kind];
   const path =
     (live ? 'trade/orders-algo-pending?' : 'trade/orders-algo-history?state=' + filter + '&') +
     'ordType=' +
-    kind +
+    (paired ? 'conditional,oco' : kind) +
     '&instId=' +
     encodeURIComponent(market.instId) +
     '&limit=20' +
@@ -563,7 +598,7 @@ export function StrategyActivity({
   return (
     <section className="activity strategies">
       <nav>
-        <strong>{kinds[kind]}</strong>
+        <strong>{title}</strong>
         {Object.keys(states).map((k) => (
           <button
             disabled={busy}
@@ -610,9 +645,7 @@ export function StrategyActivity({
         </table>
         {!data?.length && !error && (
           <div className="empty">
-            {data
-              ? '暂无' + (live ? '进行中' : label(kind, filter)) + '的' + kinds[kind]
-              : '读取策略中…'}
+            {data ? '暂无' + (live ? '进行中' : label(kind, filter)) + '的' + title : '读取策略中…'}
           </div>
         )}
       </div>
@@ -684,6 +717,9 @@ function StrategyLine({
         </td>
         <td>
           {description(r)}
+          {linkedId(r.linkedOrd, 'ordId') && (
+            <small className="child-size">关联限价止盈 {linkedId(r.linkedOrd, 'ordId')}</small>
+          )}
           {cover.length > 0 && <ProtectionSummary rows={cover} />}
         </td>
         <td>
