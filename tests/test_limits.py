@@ -17,13 +17,13 @@ from tests.test_swap import SPOT, SYM, Clock
 from tests.test_ws import PRIVATE, login
 
 
-# R01-R94 in the external reference, checked against each endpoint's rate block.
+# R01-R96 in the external reference, checked against each endpoint's rate block.
 GROUPS = {
     2: 'R72 R90 R91',
     6: 'R71 R74 R78 R79 R85',
     1: 'R33 R56 R57 R75 R76 R81 R83 R84 R86 R87 R88 R89',
-    5: 'R03 R04 R05 R12 R42 R62 R63 R64 R65 R92 R93 R94',
-    10: 'R01 R02 R10 R11 R14 R17 R26 R27 R29 R32 R35 R60 R66 R70 R73',
+    5: 'R03 R04 R05 R12 R42 R62 R63 R64 R65 R92 R93 R94 R96',
+    10: 'R01 R02 R10 R11 R14 R17 R26 R27 R29 R32 R35 R60 R66 R70 R73 R95',
     20: 'R06 R07 R08 R09 R16 R18 R19 R20 R21 R22 R23 R24 R28 R30 R31 R38 R40 R41 R48 R50 R51 R52 R53 R54 R55 R58 R59 R61 R67 R68 R69 R77 R80 R82',
     40: 'R13 R15 R37',
     60: 'R34 R36 R39 R44 R47 R49',
@@ -161,7 +161,7 @@ def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> 
     with Exchange() as ex:
         ex.add_spot(SPOT)
         ex.add_swap(SYM)
-        actor = '192.0.2.1' if 13 <= n <= 33 or 59 <= n <= 61 or 91 <= n <= 94 else 'alice'
+        actor = '192.0.2.1' if 13 <= n <= 33 or 59 <= n <= 61 or 91 <= n <= 96 else 'alice'
 
         def charge(symbol: str = SPOT, kind: str = 'SPOT', principal: str = actor) -> None:
             params = {'instId': symbol, 'instType': kind}
@@ -179,7 +179,7 @@ def test_each_rule_at_last_allowed_first_denied_and_recovery(operation: str) -> 
         charge(principal='other')
         if n in (6, 28):
             charge(kind='SWAP')
-        elif n in (26, 27, 29, 30, 36, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 94):
+        elif n in (26, 27, 29, 30, 36, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 94, 95):
             charge(symbol=SYM)
         else:
             with pytest.raises(ExchangeError):

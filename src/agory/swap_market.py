@@ -4,7 +4,7 @@ from collections import deque
 from itertools import islice, takewhile
 from typing import TYPE_CHECKING
 
-from agory import tiers
+from agory import interest, tiers
 from agory.bars import DAY, interval, number, recent_start
 from agory.history import months_ago, nearest_newer
 from agory.models import ExchangeError, Instrument, fmt
@@ -56,7 +56,10 @@ def _reference(ex: Exchange, symbol: str, name: str) -> dict[str, object]:
     if name == 'open-interest':
         # One contract is counted once, on the long side of each matched pair.
         oi = sum(max(0, p.size) for p in ex.store.records(Position, symbol=symbol, active=True))
-        row.update(oi=fmt(oi), oiCcy=fmt(oi), oiUsd='')
+        trades = ex.trades(symbol, limit=1)
+        row.update(
+            oi=fmt(oi), oiCcy=fmt(oi), oiUsd=interest.usd(oi, trades[0].price if trades else 0)
+        )
     elif name == 'mark-price':
         row.update(markPx=fmt(status.mark_price) if status.valid else '')
     else:

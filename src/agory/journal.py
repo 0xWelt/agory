@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agory import conditions, flows, rollups
+from agory import conditions, exposure, flows, rollups
 from agory.bands import BandQuote
 from agory.book import Order, OrderBook
 from agory.codec import decoder, encode_record
@@ -89,12 +89,15 @@ class Journal:
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA synchronous=FULL')
-        self.db.executescript(_SCHEMA + rollups.SCHEMA + conditions.SCHEMA + flows.SCHEMA)
+        self.db.executescript(
+            _SCHEMA + rollups.SCHEMA + conditions.SCHEMA + flows.SCHEMA + exposure.SCHEMA
+        )
         self.db.row_factory = sqlite3.Row
-        if rollups.missing(self.db) or flows.missing(self.db):
+        if rollups.missing(self.db) or flows.missing(self.db) or exposure.missing(self.db):
             with self.transaction(write=True):
                 rollups.replay(self.db)
                 flows.replay(self.db)
+                exposure.replay(self.db)
 
     def pin(self) -> None:
         """A deferred BEGIN does not acquire its read snapshot until the first read."""
@@ -328,9 +331,10 @@ class Journal:
         if not self.db.in_transaction:
             raise RuntimeError('Expected a record within a transaction')
         fields = (type(record).__name__, key, owner, symbol, int(active))
+        payload = encode_record(record)
         seq = self.db.execute(
             'INSERT INTO events(kind,key,owner,symbol,active,payload) VALUES(?,?,?,?,?,?)',
-            (*fields, encode_record(record)),
+            (*fields, payload),
         ).lastrowid
         self.db.execute('INSERT OR REPLACE INTO latest VALUES(?,?,?,?,?,?)', (*fields, seq))
         # A savepoint rollback can reuse an earlier sequence number.
@@ -342,6 +346,9 @@ class Journal:
             self._changed_books.add(symbol)
         elif isinstance(record, BandQuote):
             self.pending_quotes.add(symbol)
+        if fields[0] == 'Position':
+            assert seq is not None
+            exposure.append(self.db, seq, symbol, key, owner, payload)
         if isinstance(record, (Trade, PricePoint)):
             assert seq is not None
             rollups.append(self.db, seq, symbol, record)
@@ -499,6 +506,8 @@ class Journal:
             self.db.execute('DELETE FROM taker_flow')
             rollups.replay(self.db)
             flows.replay(self.db)
+            self.db.execute('DELETE FROM position_steps')
+            exposure.replay(self.db)
             self.db.execute('DELETE FROM latest')
             self.db.execute(
                 'INSERT OR REPLACE INTO latest SELECT kind,key,owner,symbol,active,seq FROM events ORDER BY seq'

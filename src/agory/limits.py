@@ -28,6 +28,8 @@ class Rule:
 # Each key includes its HTTP method. A query and a placement share a path,
 # but must never share a window. The caller supplies the IP or authenticated UID.
 RULES = {
+    'GET /api/v5/rubik/stat/contracts/open-interest-history': Rule(10, 'instId'),
+    'GET /api/v5/rubik/stat/contracts/open-interest-volume': Rule(5),
     'GET /api/v5/rubik/stat/trading-data/support-coin': Rule(5),
     'GET /api/v5/rubik/stat/taker-volume': Rule(5),
     'GET /api/v5/rubik/stat/taker-volume-contract': Rule(5, 'instId'),

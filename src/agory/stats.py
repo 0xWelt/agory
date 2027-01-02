@@ -4,7 +4,7 @@ from heapq import merge
 from itertools import groupby
 from typing import TYPE_CHECKING, NamedTuple
 
-from agory import flows
+from agory import flows, interest
 from agory.bars import DAY, interval, number, recent_start
 from agory.models import ExchangeError, Instrument, fmt
 
@@ -18,10 +18,20 @@ ROOT = '/api/v5/rubik/stat/'
 COINS = ROOT + 'trading-data/support-coin'
 TAKER = ROOT + 'taker-volume'
 CONTRACT = TAKER + '-contract'
-PATHS = (COINS, TAKER, CONTRACT)
+OI = ROOT + 'contracts/open-interest-history'
+VOLUME = ROOT + 'contracts/open-interest-volume'
+SERIES = {
+    TAKER: 'ts sellVol buyVol',
+    CONTRACT: 'ts sellVol buyVol',
+    OI: 'ts oi oiCcy oiUsd',
+    VOLUME: 'ts oi vol',
+}
+PATHS = (COINS, *SERIES)
 FILTERS = '!instId period end begin limit'
 PARAMS = {
     'support-coin': '',
+    'open-interest-history': FILTERS,
+    'open-interest-volume': '!ccy begin end period',
     'taker-volume': '!ccy !instType begin end period',
     'taker-volume-contract': FILTERS + ' unit',
 }
@@ -74,7 +84,9 @@ def contract_window(ex: Exchange, p: Mapping[str, str]) -> Window:
     return Window([symbol], period, start, end, limit)
 
 
-def coin_window(ex: Exchange, p: Mapping[str, str], *, spot: bool = False) -> Window:
+def coin_window(
+    ex: Exchange, p: Mapping[str, str], *, spot: bool = False, taker: bool = False
+) -> Window:
     symbols = [
         m.symbol for m in ex.store.records(Instrument) if m.swap != spot and m.base == p['ccy']
     ]
@@ -87,7 +99,13 @@ def coin_window(ex: Exchange, p: Mapping[str, str], *, spot: bool = False) -> Wi
     first = max(interval(now - _WINDOWS[period], period)[1], _number(p, 'begin', 0, contract=False))
     last = min(now, _number(p, 'end', now, contract=False))
     start, end = interval(now, period)
-    return Window(symbols, period, first, last, _WINDOWS[period] // (end - start) if spot else 72)
+    return Window(
+        symbols,
+        period,
+        first,
+        last,
+        72 if taker and not spot else _WINDOWS[period] // (end - start),
+    )
 
 
 def _totals(ex: Exchange, window: Window, *, quote: bool) -> list[list[str]]:
@@ -123,6 +141,9 @@ def snapshot(ex: Exchange, path: str, p: Mapping[str, str]) -> list[dict[str, ob
                     'option': [],
                 }
             ]
+        if path in (OI, VOLUME):
+            window = contract_window(ex, p) if path == OI else coin_window(ex, p)
+            return [*interest.rows(ex, window, contract=path == OI)]
         if path == CONTRACT:
             window = contract_window(ex, p)
             if p.get('unit', '1') not in ('0', '1', '2'):
@@ -133,4 +154,4 @@ def snapshot(ex: Exchange, path: str, p: Mapping[str, str]) -> list[dict[str, ob
                 '51000', 'Parameter Parameter instType error，support [SPOT,CONTRACTS] error'
             )
         spot = p['instType'] == 'SPOT'
-        return [*_totals(ex, coin_window(ex, p, spot=spot), quote=not spot)]
+        return [*_totals(ex, coin_window(ex, p, spot=spot, taker=True), quote=not spot)]

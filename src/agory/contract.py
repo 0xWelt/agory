@@ -861,6 +861,22 @@ def _account_query(operation: Schema, path: str, fields_by_name: Schema) -> None
         fields_by_name['before']['description'] = 'Newer than this timestamp in milliseconds.'
 
 
+def _series_query(operation: Schema, path: str, fields: Schema) -> None:
+    columns = ', '.join(stats.SERIES[path].split())
+    operation['description'] = f'Rows in [{columns}] order, newest first.'
+    if 'instId' in fields:
+        fields['period'].update(enum=list(stats.PERIODS), default='5m')
+        fields['limit']['default'] = '100'
+        operation['description'] += ' Both time bounds are exclusive.'
+    else:
+        fields['period'].update(enum=list(stats.COIN_PERIODS), default='5m')
+        operation['description'] += ' Both time bounds are inclusive.'
+    if 'unit' in fields:
+        fields['unit'].update(enum=['0', '1', '2'], default='1')
+    if 'instType' in fields:
+        fields['instType']['enum'] = ['SPOT', 'CONTRACTS']
+
+
 def _describe_query(operation: Schema, path: str, name: str) -> None:
     fields = _QUERY_PATHS[path] if path in _QUERY_PATHS else _QUERIES[name]
     operation['parameters'] = [_parameter(k) for k in fields.split()]
@@ -878,17 +894,8 @@ def _describe_query(operation: Schema, path: str, name: str) -> None:
     ):
         fields_by_name['instType']['enum'] = ['SWAP']
     _account_query(operation, path, fields_by_name)
-    if path in (stats.TAKER, stats.CONTRACT):
-        operation['description'] = 'Taker volumes in [ts, sellVol, buyVol] order, newest first.'
-        if path == stats.CONTRACT:
-            fields_by_name['period'].update(enum=list(stats.PERIODS), default='5m')
-            fields_by_name['unit'].update(enum=['0', '1', '2'], default='1')
-            fields_by_name['limit']['default'] = '100'
-            operation['description'] += ' Both time bounds are exclusive.'
-        else:
-            fields_by_name['period'].update(enum=list(stats.COIN_PERIODS), default='5m')
-            fields_by_name['instType']['enum'] = ['SPOT', 'CONTRACTS']
-            operation['description'] += ' Both time bounds are inclusive.'
+    if path in stats.SERIES:
+        _series_query(operation, path, fields_by_name)
     if name == 'insurance-fund':
         operation['description'] = 'USDT perpetual security fund movements over the last 30 days.'
         fields_by_name['type']['enum'] = list(fund.TYPES)
@@ -935,8 +942,9 @@ def _response_data(path: str, *, write: bool) -> Schema:
         return _object(
             '', **{name: _array({'type': 'string'}) for name in ('spot', 'contract', 'option')}
         )
-    if path in (stats.TAKER, stats.CONTRACT):
-        return _array({**_array({'type': 'string'}), 'minItems': 3, 'maxItems': 3})
+    if path in stats.SERIES:
+        width = len(stats.SERIES[path].split())
+        return _array({**_array({'type': 'string'}), 'minItems': width, 'maxItems': width})
     if path == account_mode.PRECHECK:
         return _array(_switch_info())
     if path == contract_data.UNDERLYING:

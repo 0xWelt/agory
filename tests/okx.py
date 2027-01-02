@@ -95,6 +95,8 @@ EXAMPLE_FIELDS: dict[str, set[str]] = {
         'R92': 'contract option spot',
         'R93': 'ts sellVol buyVol',
         'R94': 'ts sellVol buyVol',
+        'R95': 'ts oi oiCcy oiUsd',
+        'R96': 'ts oi vol',
         'R50 R51 R52': 'algoId algoClOrdId sCode sMsg',
         'R53 R54 R55 W27': 'instId algoId ordType state triggerPx ordPx sz uTime',
         'W02': 'instId tradeId px sz side ts count seqId',
