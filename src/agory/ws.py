@@ -23,7 +23,15 @@ from agory.portfolio import Portfolio
 from agory.private import EXPIRING, MAX_BODY, expiry, parse_body
 from agory.risk_warning import Warnings
 from agory.sessions import same_origin
-from agory.streams import PAGE, Frame, MarketCursor, business_channel, market_update
+from agory.streams import (
+    DEPTH,
+    DEPTH_PRIORITY,
+    PAGE,
+    Frame,
+    MarketCursor,
+    business_channel,
+    market_update,
+)
 from agory.trading import SINGLE_ORDERS, TRADE, order_event, trade_request
 
 
@@ -45,6 +53,21 @@ OPS = {
     'batch-amend-orders': TRADE + 'amend-batch-orders',
     'batch-cancel-orders': TRADE + 'cancel-batch-orders',
 }
+
+
+JOURNAL_DRIVEN = frozenset(
+    {
+        'orders',
+        'balance_and_position',
+        *DEPTH,
+        'tickers',
+        'trades',
+        'trades-all',
+        'liquidation-orders',
+        'instruments',
+        'open-interest',
+    }
+)
 
 
 def invalid() -> ExchangeError:
@@ -193,23 +216,7 @@ class Subscription:
         if (
             self.seen == seq
             and not self.cursor.repeat(channel, ms)
-            and (
-                self.time_slot == now
-                or channel
-                in (
-                    'orders',
-                    'balance_and_position',
-                    'books',
-                    'books5',
-                    'bbo-tbt',
-                    'tickers',
-                    'trades',
-                    'trades-all',
-                    'liquidation-orders',
-                    'instruments',
-                    'open-interest',
-                )
-            )
+            and (self.time_slot == now or channel in JOURNAL_DRIVEN)
         ):
             return []
         if not owner:
@@ -340,6 +347,11 @@ class Socket:
                 self.wake,
                 enabled=bool(after & {'orders', 'balance_and_position', 'liquidation-warning'}),
             )
+        if self.stream == 'public' and len(pending) > 1:
+            keys = sorted(
+                pending, key=lambda key: DEPTH_PRIORITY.get(pending[key].arg['channel'], len(DEPTH))
+            )
+            pending = {key: pending[key] for key in keys}
         self.subs = pending
 
     def wake(self) -> None:
@@ -366,6 +378,11 @@ class Socket:
                     isinstance(v, str) and v for v in arg.values()
                 ):
                     raise invalid()
+            if self.stream == 'public' and op == 'subscribe':
+                args = sorted(
+                    args, key=lambda arg: DEPTH_PRIORITY.get(arg.get('channel', ''), len(DEPTH))
+                )
+            for arg in args:
                 topic = {k: v for k, v in arg.items() if k != 'extraParams'}
                 key = json.dumps(topic, sort_keys=True)
                 frames.append({'event': op, 'arg': topic, 'connId': self.id})
@@ -486,7 +503,7 @@ class Socket:
     def poll_interval(self) -> float:
         if not self.subs:
             return 1.0
-        if any(sub.arg['channel'] == 'bbo-tbt' for sub in self.subs.values()):
+        if any(sub.arg['channel'] in ('bbo-tbt', 'bbo-rpi-tbt') for sub in self.subs.values()):
             return 0.01
         if self.stream != 'private':
             return 0.1

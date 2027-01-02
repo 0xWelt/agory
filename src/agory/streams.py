@@ -18,10 +18,14 @@ if TYPE_CHECKING:
     from agory.exchange import Exchange
 
 type Frame = dict[str, Any]
-DEPTH = {'books': 400, 'books5': 5, 'bbo-tbt': 1}
+# In the documented delivery order for one symbol on one connection.
+DEPTH = {'bbo-tbt': 1, 'bbo-rpi-tbt': 1, 'books': 400, 'books-rpi': 400, 'books5': 5}
+DEPTH_PRIORITY = {channel: i for i, channel in enumerate(DEPTH)}
 # Milliseconds between pushes, independent of how often the client sends data.
 MIN_PERIOD = {
     'books': 100,
+    'books-rpi': 100,
+    'bbo-rpi-tbt': 10,
     'books5': 100,
     'bbo-tbt': 10,
     'tickers': 100,
@@ -35,9 +39,7 @@ REPEAT = {
     'mark-price': 10000,
     'index-tickers': 60000,
     'funding-rate': 30000,
-    'books': 60000,
-    'books5': 60000,
-    'bbo-tbt': 60000,
+    **dict.fromkeys(DEPTH, 60000),
 }
 PAGE = 256
 MARKET = '/api/v5/market/'
@@ -68,22 +70,25 @@ class MarketCursor:
 def _book(ex: Exchange, arg: dict[str, str], cursor: MarketCursor) -> list[Frame]:
     channel = arg['channel']
     symbol, limit = arg['instId'], DEPTH[channel]
-    view = DepthView() if ex.store.writing else ex.depths[symbol, limit]
-    book = view.snapshot(ex.store.book(symbol), limit)
+    view = DepthView() if ex.store.writing else ex.depths[symbol, channel]
+    book = view.snapshot(ex.store.book(symbol), limit, channel)
     now = ex.store.clock()
     idle = cursor.book == book
     if idle and not cursor.repeat(channel, now):
         return []
-    update = channel == 'books' and cursor.book is not None
+    incremental = channel in ('books', 'books-rpi')
+    update = incremental and cursor.book is not None
     seq = cursor.sequence if idle else view.sequence
     row: Frame = {'ts': str(now), 'seqId': seq}
+    if incremental:
+        row['prevSeqId'] = cursor.sequence
     if channel == 'books':
-        row.update(prevSeqId=cursor.sequence, checksum=0)
+        row['checksum'] = 0
     row.update(view.fields(cursor.book if update else None))
     cursor.book = book
     cursor.sequence = seq
     frame: Frame = {'arg': arg.copy(), 'data': [row]}
-    if channel == 'books':
+    if incremental:
         frame['action'] = 'update' if update else 'snapshot'
     return [frame]
 

@@ -2,7 +2,7 @@
 
 This guide describes the **source checkout**. For installed packages, use the guide for [0.3.0](https://github.com/0xWelt/agory/blob/v0.3.0/docs/API.md) or [0.2.0](https://github.com/0xWelt/agory/blob/v0.2.0/docs/API.md). See [migration steps](upgrade-from-0.2.0.md) before upgrading.
 
-Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 68 REST operations, 23 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
+Agory implements a subset of [OKX Global v5](https://www.okx.com/docs-v5/en/) for local spot and linear USDT perpetual markets. The tables below list 69 REST operations, 25 WebSocket channel families available to local accounts and 6 WebSocket trading operations. Check [Swagger UI](http://127.0.0.1:8000/docs) or [OpenAPI](http://127.0.0.1:8000/openapi.json) for the request parameters accepted by the running build.
 
 The [reference cases](../tests/okx_v5.json) link to the official parameter tables checked on 2027-01-02. The [REST tests](../tests/test_reference.py) and [WebSocket tests](../tests/test_ws_reference.py) check local examples against those tables. The [installed package check](../.github/smoke.py) signs real loopback requests, compares events with fills and positions, then restarts the server. These tests cover selected scenarios. They do not access a live OKX account.
 
@@ -57,6 +57,7 @@ A successful submission acknowledges acceptance. Read `state`, `accFillSz` and `
 | `GET /api/v5/market/ticker` | One local market by `instId` |
 | `GET /api/v5/market/tickers` | All markets for an instrument type |
 | `GET /api/v5/market/books` | Up to 400 price levels per side, including the journal sequence |
+| `GET /api/v5/market/books-rpi` | Up to 400 consolidated levels per side, default 1, on the next 200 ms refresh |
 | `GET /api/v5/market/books-full` | Up to 5,000 levels per side |
 | `GET /api/v5/market/trades` | Last 500 trades at most |
 | `GET /api/v5/market/history-trades` | Up to 100 trades per page for the last 3 months. Cursor is a trade ID, or a timestamp with `type=2` and `after` |
@@ -339,7 +340,7 @@ For each [private channel](https://www.okx.com/docs-v5/en/#overview-websocket-co
 
 | Socket | Channels or operations |
 | --- | --- |
-| `/ws/v5/public` | `instruments`, `tickers`, `books`, `books5`, `bbo-tbt`, `price-limit`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
+| `/ws/v5/public` | `instruments`, `tickers`, `books`, `books-rpi`, `books5`, `bbo-tbt`, `bbo-rpi-tbt`, `price-limit`, `trades`, `index-tickers`, `mark-price`, `funding-rate`, `open-interest`, `liquidation-orders` |
 | `/ws/v5/business` | `candle1m`, `index-candle1m`, `mark-price-candle1m` and their supported bar intervals, plus `trades-all`. After login, `orders-algo` and `algo-advance` |
 | `/ws/v5/private` | `account`, `positions`, `balance_and_position`, `liquidation-warning`, `orders`, and the single and batch order placement, amendment and cancellation operations |
 
@@ -380,6 +381,8 @@ Pushes follow the local clock. Changed quotes use 100 ms for tickers, index and 
 Read the instrument list from `GET /api/v5/public/instruments`. The [`instruments` subscription](https://www.okx.com/docs-v5/log_en/#2022-12-28) only reports subsequent changes.
 
 For [`books`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel), start with a snapshot (`prevSeqId=-1`). Replace levels or delete zero sizes. Each update must link its `prevSeqId` to the previous `seqId`. IDs need not be consecutive. Discard the local book and resubscribe if the link is broken. The [deprecated checksum](https://www.okx.com/docs-v5/log_en/#2026-06-23-deprecation-of-checksum-field-in-order-book-channels) is always zero. A minute without changes produces empty arrays and repeats the sequence ID. `books5` and `bbo-tbt` deliver complete snapshots instead.
+
+[`books-rpi`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-rpi-order-book) uses the same snapshot and delta sequence rules as `books` and omits `checksum`. On REST and WebSocket each row is `[price, totalQty, nonRpiQty, count]`. Only visible RPI quotes contribute to total quantity and order count. The [separate `bbo-rpi-tbt` snapshot](https://www.okx.com/docs-v5/log_en/#2026-10-27) shows the best RPI level including hidden orders, using `[price, rpiQty, "0", rpiOrderCount]`. An empty side is `[]`.
 
 [`trades`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-trades-channel) groups executions by taker order and price. Local executions have a single source. The last trade ID identifies each group, and `count` gives its size in matches. [`trades-all`](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-all-trades-channel) on the business connection delivers individual executions. Both start with new trades only. After reconnecting, query trade history to recover missed executions.
 

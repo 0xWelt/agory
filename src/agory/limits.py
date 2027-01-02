@@ -27,6 +27,7 @@ class Rule:
 # Each key includes its HTTP method. A query and a placement share a path,
 # but must never share a window. The caller supplies the IP or authenticated UID.
 RULES = {
+    'GET /api/v5/market/books-rpi': Rule(20),
     'GET /api/v5/public/price-limit': Rule(20),
     'GET /api/v5/account/subtypes': Rule(20),
     'GET /api/v5/public/position-tiers': Rule(10),

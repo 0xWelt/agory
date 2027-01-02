@@ -451,6 +451,12 @@
       "reference": "public-data-rest-api-get-limit-price",
       "params": "!instId",
       "data": "instType instId buyLmt sellLmt ts enabled:boolean"
+    },
+    "GET /api/v5/market/books-rpi": {
+      "id": "R69",
+      "reference": "order-book-trading-market-data-get-rpi-order-book",
+      "params": "!instId sz",
+      "data": "asks:array bids:array ts seqId:integer"
     }
   },
   "ws": {
@@ -644,6 +650,18 @@
       "reference": "public-data-websocket-price-limit-channel",
       "params": "!channel !instId",
       "data": "instType instId buyLmt sellLmt ts enabled:boolean"
+    },
+    "/ws/v5/public channel books-rpi": {
+      "id": "W31",
+      "reference": "order-book-trading-market-data-ws-order-book-channel",
+      "params": "!channel !instId",
+      "data": "asks:array bids:array ts seqId:integer prevSeqId:integer"
+    },
+    "/ws/v5/public channel bbo-rpi-tbt": {
+      "id": "W32",
+      "reference": "order-book-trading-market-data-ws-order-book-channel",
+      "params": "!channel !instId",
+      "data": "asks:array bids:array ts seqId:integer"
     }
   }
 }
