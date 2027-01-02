@@ -149,6 +149,21 @@ including movements before the 30-day window. The local ledger groups movements 
 the next 08:00 UTC boundary. It reports signed losses from liquidation or funding,
 and omits days with zero net transfers. An empty ledger gives an empty `details` list.
 
+On forced closes the simulator follows the linear contract
+[clearance fee calculation](https://www.okx.com/help/v-tiered-maintenance-margin-ratio-rules).
+The executed quantity determines the tier. The mark at the start of a liquidation
+and the maintenance rate apply to the whole sweep. Each fill pays the difference
+between successive cumulative charges, rounded up to the smallest local USDT unit.
+Unfilled size incurs no charge. Ordinary closes only pay the trading fee.
+
+The account's `fee` includes the trading charge. Position updates and history
+show cumulative clearance fees as a negative `liqPenalty` when charged. Both
+affect `realizedPnl`. Any net liquidation charges after covering the shortfall
+go to the security fund as `liquidation_balance_deposit`. A net loss is
+`bankruptcy_loss`. The local book executes against resting orders. External
+takeover pricing and the exact rounding convention remain unverified. Older
+positions retain previously posted balances and start with no clearance fee.
+
 An operator can allocate simulated reserves in Python on the exchange instance.
 
 ```python

@@ -71,6 +71,7 @@ class Position:
     id: str = ''
     fees: int = 0
     peak: int = 0
+    penalty: int = 0
 
     @property
     def avg_price(self) -> int:
@@ -191,6 +192,7 @@ class PositionClose:
     funding: int = 0
     fees: int = 0
     peak: int = 0
+    penalty: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -658,11 +660,9 @@ def absorb(ex: Ledger, p: Position, loss: int, reference: str) -> tuple[Position
     return p, loss
 
 
-def cover(ex: Ledger, p: Position, debt: int, reference: str) -> None:
-    if debt:
-        ex._post(
-            'bankruptcy', reference, [Movement(INSURANCE, CCY, -debt), Movement(p.owner, CCY, debt)]
-        )
+def clearance_rate(symbol: str, mark: int, quantity: int) -> int:
+    """Keep both fixed-point factors until the cumulative quantity is known."""
+    return mark * tiers.current(symbol, quantity).maintenance
 
 
 class InsolventOrderError(ExchangeError):
@@ -685,7 +685,7 @@ def cancel_for_close(ex: Ledger, position: Position, child: Order, now: int) -> 
         ex.store.put(item.id, updated, owner=item.owner, symbol=item.symbol, active=False)
 
 
-def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
+def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int, penalty: int) -> Order:
     p = position(ex, o)
     closed = min(t.size, abs(p.size)) if closing(p, o) else 0
     opened = t.size - closed
@@ -708,16 +708,19 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
         margin=p.margin - released,
         realized_pnl=0 if closed and opened else p.realized_pnl + pnl,
         fees=value * rate // UNIT if closed and opened else p.fees + fee,
+        penalty=0 if closed and opened else p.penalty + penalty,
         peak=abs(size) if closed and opened else max(abs(size), p.peak),
         opened=t.time if not p.size or (closed and opened) else p.opened,
         id=p.id or str(ex.store.sequence + 1),
         funding=0 if closed and opened else p.funding,
         updated=t.time,
     )
-    updated, debt = absorb(ex, updated, max(0, fee - pnl - released - value * rate // UNIT), t.id)
+    charges = fee + penalty
+    updated, debt = absorb(
+        ex, updated, max(0, charges - pnl - released - value * rate // UNIT), t.id
+    )
     if debt and not o.liquidation:
         raise InsolventOrderError(o)
-    cover(ex, p, debt, t.id)
     remaining = o.remaining - t.size
     # Keep enough for the resting remainder. Market orders retain their unused
     # reservation until the final fill or cancellation.
@@ -729,10 +732,14 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
         t.id,
         [
             Movement(
-                p.owner, CCY, consumed + released - margin + pnl - fee, margin - released - consumed
+                p.owner,
+                CCY,
+                consumed + released - margin + pnl - charges + debt,
+                margin - released - consumed,
             ),
             Movement(CLEARING, CCY, -pnl),
-            Movement(FEES, CCY, fee),
+            # Only net liquidation proceeds or an actual shortfall reach the fund.
+            Movement(INSURANCE, CCY, charges - debt) if o.liquidation else Movement(FEES, CCY, fee),
         ],
     )
     if closed:
@@ -757,6 +764,7 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
             p.funding,
             p.fees + fee - value * rate // UNIT,
             p.peak,
+            p.penalty + penalty,
         )
         ex.store.put(event.id, event, owner=p.owner, symbol=p.symbol)
     if closed and closed == abs(p.size):
@@ -769,7 +777,7 @@ def pay(ex: Ledger, market: Instrument, o: Order, t: Trade, rate: int) -> Order:
 
 
 def settle(
-    ex: SwapLedger, market: Instrument, maker: Order, taker: Order, trade: Trade
+    ex: SwapLedger, market: Instrument, maker: Order, taker: Order, trade: Trade, clearance: int = 0
 ) -> tuple[Order, Order]:
     # Reject any new exposure that would already fail maintenance at the
     # local mark. A stale mark permits paired reductions only.
@@ -783,15 +791,23 @@ def settle(
         if not status.valid:
             raise ExchangeError('51008', 'A fresh spot index is required to increase exposure')
     observe(ex, market, maker, taker, trade)
+    # One mark and tier per sweep. Split fills must not add rounding dust.
+    penalty = 0
+    if clearance:
+        penalty = ceil_div((taker.filled + trade.size) * clearance, UNIT**2) - ceil_div(
+            taker.filled * clearance, UNIT**2
+        )
     return settle_side(ex, market, maker, trade, market.maker), settle_side(
-        ex, market, taker, trade, market.taker
+        ex, market, taker, trade, market.taker, penalty
     )
 
 
-def settle_side(ex: SwapLedger, market: Instrument, order: Order, trade: Trade, rate: int) -> Order:
+def settle_side(
+    ex: SwapLedger, market: Instrument, order: Order, trade: Trade, rate: int, penalty: int = 0
+) -> Order:
     p = position(ex, order)
     opening = not closing(p, order) or trade.size > abs(p.size)
-    paid = pay(ex, market, order, trade, rate)
+    paid = pay(ex, market, order, trade, rate, penalty)
     if opening:
         positions = ex.positions(order.owner)
         current = next(item for item in positions if item.key == p.key)
@@ -954,13 +970,18 @@ def liquidate(ex: Exchange, p: Position, now: int) -> None:
         ex.store.db.execute('SAVEPOINT liquidation')
         try:
             first = ex.store.sequence
-            ex._execute(market, order, matched)
+            ex._execute(market, order, matched, liquidation_mark=p.mark_price)
         except InsolventOrderError as error:
             ex.store.db.execute('ROLLBACK TO liquidation')
             ex._cancel(ex.get_order(error.owner, error.order_id), 'insufficient_margin')
         else:
             liquidation_event(
-                ex, p, now, matched.filled, order.id, before - ex.balance(INSURANCE, CCY).total
+                ex,
+                p,
+                now,
+                matched.filled,
+                order.id,
+                max(0, before - ex.balance(INSURANCE, CCY).total),
             )
             ex._check_triggers(first)
             return

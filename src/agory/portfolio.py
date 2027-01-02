@@ -70,7 +70,12 @@ def _closed(ex: Exchange, owner: str, old: Frame, now: int) -> Frame:
     )
     history = account_data(ex, owner, ACCOUNT + 'positions-history', {'posId': old['posId']})
     if history:
-        row.update({k: history[0][k] for k in ('pnl', 'fee', 'fundingFee', 'realizedPnl', 'uTime')})
+        row.update(
+            {
+                k: history[0][k]
+                for k in ('pnl', 'fee', 'fundingFee', 'liqPenalty', 'realizedPnl', 'uTime')
+            }
+        )
     return row
 
 

@@ -39,8 +39,8 @@ def movements(ex: Exchange, symbol: str) -> Iterator[tuple[int, str, int]]:
             kind = 'rebalance'
         elif source == symbol and bill.reason in ('bankruptcy', 'funding'):
             kind = 'bankruptcy_loss'
-        elif source == symbol and bill.reason == 'liquidation_balance_deposit':
-            kind = 'liquidation_balance_deposit'
+        elif source == symbol and bill.reason == 'liquidation':
+            kind = 'liquidation_balance_deposit' if bill.available_change > 0 else 'bankruptcy_loss'
         else:
             continue
         yield bill.time, kind, bill.available_change + bill.frozen_change

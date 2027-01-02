@@ -452,7 +452,9 @@ class Exchange(swap.SwapLedger):
         self.store.put(fill.id, fill, owner=order.owner, symbol=order.symbol)
         return order
 
-    def _execute(self, market: Instrument, taker: Order, matched: Plan) -> None:
+    def _execute(
+        self, market: Instrument, taker: Order, matched: Plan, *, liquidation_mark: int = 0
+    ) -> None:
         settlement = swap if market.swap else spot
         taker = settlement.reserve(self, market, taker, matched)
         # A crossing post-only order was never available to takers. Record
@@ -462,6 +464,11 @@ class Exchange(swap.SwapLedger):
             return
         self._save(taker)
         exits: list[Order] | None = [] if market.swap and matched.actions else None
+        clearance = (
+            swap.clearance_rate(taker.symbol, liquidation_mark, matched.filled)
+            if taker.liquidation
+            else 0
+        )
         for action in matched.actions:
             maker = action.maker
             if action.cancel_maker:
@@ -477,7 +484,10 @@ class Exchange(swap.SwapLedger):
                 rpi=maker.kind == 'rpi',
             )
             self.store.put(trade.id, trade, symbol=market.symbol)
-            paid_maker, paid_taker = settlement.settle(self, market, maker, taker, trade)
+            if market.swap:
+                paid_maker, paid_taker = swap.settle(self, market, maker, taker, trade, clearance)
+            else:
+                paid_maker, paid_taker = spot.settle(self, market, maker, taker, trade)
             self._record_fill(maker, paid_maker, trade, maker=True, exits=exits)
             taker = self._record_fill(
                 taker,
