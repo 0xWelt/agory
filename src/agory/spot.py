@@ -95,6 +95,8 @@ def prepare(
     """Plan a cash sweep against the band before touching collateral or depth."""
     band = 0
     if order.kind == 'market':
+        if order.budget and market.market_amount:
+            market.check_amount(order.budget, market=True)
         band = bands.aggressive(ledger, market, order.side, ledger.store.clock())
     if order.budget:
         order = replace(order, size=book.available(order))
@@ -113,6 +115,13 @@ def prepare(
         and (worst > band if order.buying else worst < band)
     ):
         matched = Plan(matched.actions, 'price_limit')
+    if market.market_amount and order.kind == 'market' and not order.budget:
+        # A base-sized order has no quote amount. Check all executable lots
+        # before any STP cancellation, fill or posting becomes visible.
+        market.check_amount(
+            sum(multiply(item.maker.price, item.size) for item in matched.actions),
+            market=True,
+        )
     if _protected(order, book, matched):
         matched = Plan((), 'price_protection')
     if order.budget:

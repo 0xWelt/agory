@@ -155,8 +155,8 @@ def _instrument(m: Instrument, group: str) -> dict[str, object]:
         'ruleType': 'normal',
         'maxLmtSz': '',
         'maxMktSz': '',
-        'maxLmtAmt': '',
-        'maxMktAmt': '',
+        'maxLmtAmt': fmt(m.limit_amount) if m.limit_amount else '',
+        'maxMktAmt': fmt(m.market_amount) if m.market_amount else '',
     }
 
 

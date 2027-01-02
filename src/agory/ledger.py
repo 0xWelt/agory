@@ -104,6 +104,23 @@ class Ledger:
             raise ExchangeError('51001', 'Unknown instrument')
         return market
 
+    def set_order_amounts(
+        self, symbol: str, *, limit: str | None, market: str | None
+    ) -> Instrument:
+        """Set both per-order USD limits for a USDT listing. None clears a cap."""
+        with self.store.transaction(write=True):
+            product = self.instrument(symbol)
+            if product.quote != 'USDT' or (product.swap and market is not None):
+                raise ValueError('Expected a USDT pair and a spot-only market order amount')
+            updated = replace(
+                product,
+                limit_amount=0 if limit is None else fixed(limit),
+                market_amount=0 if market is None else fixed(market),
+            )
+            if updated != product:
+                self.store.put(symbol, updated, symbol=symbol)
+            return updated
+
     def create_account(
         self, name: str, *, master: str = '', label: str = '', vip: int = 0
     ) -> Account:
