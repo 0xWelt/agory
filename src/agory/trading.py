@@ -655,7 +655,7 @@ def _withdrawals(ex: Exchange, owner: str, ccy: str) -> list[Row]:
     return result
 
 
-def _bill_details(ex: Exchange, b: Bill) -> Row | None:
+def bill_details(ex: Exchange, b: Bill) -> Row | None:
     # Holds, releases and loss coverage are ledger movements, not user trades.
     change = b.available_change + b.frozen_change
     row: Row = {
@@ -817,7 +817,7 @@ def _history(ex: Exchange, owner: str, name: str, p: Mapping[str, str]) -> list[
                     yield fill_row(ex, fill)
         else:
             for bill in ex.store.by_id(Bill, owner, after=after, before=before, ascending=newer):
-                if max(first, begin) <= bill.time <= end and (item := _bill_details(ex, bill)):
+                if max(first, begin) <= bill.time <= end and (item := bill_details(ex, bill)):
                     yield item
 
     page = list(islice(filter(matches, eligible()), limit))
