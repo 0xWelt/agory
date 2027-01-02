@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from agory import bands, chase, market_orders, pending, split, spot, swap, trailing
+from agory import attached, bands, chase, market_orders, pending, split, spot, swap, trailing
 from agory.book import Order, plan
 from agory.codec import decoder
 from agory.conditions import Trigger, crossed, stream
@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 
 def save(ex: Exchange, item: Trigger) -> None:
+    if item.cover and item.state == 'canceled':
+        attached.release(ex, item)
     ex.store.put(item.id, item, owner=item.owner, symbol=item.symbol, active=item.active)
 
 
@@ -170,6 +172,10 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
     now = ex.store.clock()
     final = replace(parent, updated=now, triggered=now, request='', amendment='')
     db = ex.store.db
+    # A failed child must release the reserved name as well. For a live
+    # child prepare() takes it over in this same transaction.
+    if parent.cover:
+        attached.release(ex, parent)
     db.execute('SAVEPOINT trigger_child')
     try:
         if market.swap:
@@ -184,6 +190,12 @@ def _place_child(ex: Exchange, market: Instrument, parent: Trigger) -> Plan | No
         order = _child(ex, market, parent, now)
         if order.kind != 'market':
             bands.check(ex, market, order.side, order.price, False)
+        if parent.cover:
+            # The protective prices of a market entry use the book, not its
+            # temporary exchange price band.
+            entry = replace(order, price=0) if order.kind == 'market' else order
+            prepared = attached.prepare(ex, market, entry, (parent.cover,))
+            order = replace(order, attachments=prepared.attachments)
         matched = ex._match(market, order, ban_amend=False)
         actual = ex.get_order(parent.owner, order.id)
     except ExchangeError as err:

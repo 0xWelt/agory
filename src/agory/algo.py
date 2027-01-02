@@ -43,7 +43,7 @@ QUERIES = {
 }
 BODIES = {
     PLACE: (
-        'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType advChaseParams reduceOnly tgtCcy '
+        'instId tdMode side posSide ordType sz tag algoClOrdId tradeQuoteCcy triggerPx orderPx triggerPxType advanceOrdType advChaseParams attachAlgoOrds reduceOnly tgtCcy '
         + stops.FIELDS
         + ' '
         + trailing.FIELDS
@@ -56,7 +56,7 @@ BODIES = {
         'instId tdMode side ordType',
     ),
     AMEND: (
-        'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType advChaseParams '
+        'instId algoId algoClOrdId cxlOnFail reqId newSz newTriggerPx newOrdPx newTriggerPxType advChaseParams attachAlgoOrds '
         + stops.CHANGES,
         'instId',
     ),
@@ -76,7 +76,7 @@ def _validate(p: Row, path: str) -> None:
     if p.keys() - set(allowed.split()) or any(
         not isinstance(value, bool if key in ('cxlOnFail', 'reduceOnly', 'cxlOnClosePos') else str)
         for key, value in p.items()
-        if key not in ('advChaseParams', 'triggerParams')
+        if key not in ('advChaseParams', 'triggerParams', 'attachAlgoOrds')
     ):
         raise ExchangeError('51000', 'Invalid strategy order parameter')
     for name, length in (('algoClOrdId', 32), ('reqId', 32), ('tag', 16)):
@@ -115,8 +115,8 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         raise ExchangeError('51068', 'Duplicate attached strategy ID')
     if client and (existing := lookup(ex, owner, '', client)) and existing.active:
         raise ExchangeError('51065', 'algoClOrdId already exists')
-    if 'advChaseParams' in p and p['ordType'] != 'trigger':
-        raise ExchangeError('51000', 'Unexpected advChaseParams')
+    if p['ordType'] != 'trigger' and ('advChaseParams' in p or 'attachAlgoOrds' in p):
+        raise ExchangeError('51000', 'Unexpected trigger parameters')
     if handler := _EXECUTION.get(p['ordType']):
         pos, lever = stops.mode_for(ex, owner, market, p)
         return handler(ex, owner, market, p, pos, lever)
@@ -134,7 +134,8 @@ def _place(ex: Exchange, owner: str, p: Row) -> Trigger:
         raise ExchangeError('51000', 'Unexpected trailing order parameters')
     if p['ordType'] in stops.KINDS:
         return stops.place(ex, owner, market, p)
-    return _place_trigger(ex, owner, market, p, client)
+    parent = _place_trigger(ex, owner, market, p, client)
+    return attached.link(ex, market, parent, p)
 
 
 def _place_trigger(ex: Exchange, owner: str, market: Instrument, p: Row, client: str) -> Trigger:
@@ -191,6 +192,8 @@ def _place_trigger(ex: Exchange, owner: str, market: Instrument, p: Row, client:
 def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
     settings = chase.amend(old, p)
     if old.stops:
+        if 'attachAlgoOrds' in p:
+            raise ExchangeError('51000', 'Unexpected trigger attachment')
         return stops.amend(ex, old, p)
     if p.keys() & set(stops.CHANGES.split()):
         raise ExchangeError('51000', 'Invalid trigger amendment')
@@ -208,7 +211,7 @@ def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
         None if settings else p.get('newOrdPx', ''),
         ref,
     )
-    return replace(
+    parent = replace(
         old,
         size=qty,
         threshold=threshold,
@@ -220,6 +223,7 @@ def _amend(ex: Exchange, old: Trigger, p: Row) -> Trigger:
         amendment='0',
         chase=settings,
     )
+    return attached.link(ex, market, parent, p, amend=True)
 
 
 def _current(ex: Exchange, owner: str, p: Row, path: str) -> Trigger:
@@ -347,7 +351,7 @@ def row(order: Trigger, *, event: bool = False, listing: bool = False) -> Row:
         'tradeQuoteCcy': order.symbol.partition('-')[2] if order.mode == 'cash' else '',
         'cTime': str(order.created),
         'uTime': str(order.updated),
-        'attachAlgoOrds': [],
+        'attachAlgoOrds': [dict(order.cover.fields)] if order.cover else [],
     }
     if order.kind == chase.KIND:
         value.update(chase.fields(order))

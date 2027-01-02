@@ -163,6 +163,16 @@ With a perpetual in long/short mode, send `advanceOrdType="chase"` and a single 
 
 Before activation, `amend-algos` accepts `newChaseVal` and `newMaxChaseVal` inside `advChaseParams`. Supply `newTriggerPx` and the intended `newTriggerPxType`. Keep the same units and the original choice between following directly and using an offset. A maximum can change only when one was set at placement. The local chase variant omits `newOrdPx` because it has no fixed order price.
 
+### Trigger orders with attached protection
+
+In futures mode a trigger can pass one `attachAlgoOrds` entry to its ordinary child. The child can carry fixed TP/SL, dynamic perpetual TP/SL or a trailing stop. A pending trigger reserves its attachment's client ID. It releases the ID on cancellation or failure. A successful trigger passes responsibility for the attachment to the ordinary child, which arms protection on completion under the same fill rules as a direct entry.
+
+```json
+{"instId":"BTC-USDT-SWAP","tdMode":"isolated","posSide":"long","ordType":"trigger","side":"buy","sz":"1","triggerPx":"101","orderPx":"100","attachAlgoOrds":[{"attachAlgoClOrdId":"cover2","tpTriggerRatio":"0.03","tpOrdPx":"-1","slTriggerRatio":"-0.02","slOrdPx":"-1"}]}
+```
+
+When amending an untriggered order, include the new trigger and execution prices with the nested `new…` fields. The trigger has a single attachment without an attachment ID. Once triggered, query the ordinary order for its `attachAlgoId`. A trigger that starts a chase cannot carry protection.
+
 ## Perpetual chase orders
 
 A [chase order](https://www.okx.com/help/how-to-use-chase-order) immediately creates a post-only limit order. Supply a same-side quote first. Send this signed instruction to `POST /api/v5/trade/order-algo`.
